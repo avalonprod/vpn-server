@@ -20,7 +20,11 @@ import (
 	"github.com/spaceszone/vpn-server/internal/store"
 )
 
-const minPasswordLen = 8
+const (
+	minPasswordLen = 8
+	// emailSendTimeout — потолок на фоновую отправку письма.
+	emailSendTimeout = 30 * time.Second
+)
 
 // AuthService — регистрация, активация, вход и приём приглашений.
 type AuthService struct {
@@ -45,7 +49,43 @@ type RegisterInput struct {
 type RegisterResult struct {
 	Admin        *model.Admin        `json:"admin"`
 	Organization *model.Organization `json:"organization"`
-	EmailSent    bool                `json:"email_sent"`
+	Activation   ActivationStatus    `json:"activation"`
+}
+
+// ActivationStatus — состояние ссылки активации для интерфейса:
+// сколько она живёт и когда можно просить письмо повторно.
+type ActivationStatus struct {
+	// EmailQueued — письмо поставлено в отправку. Она идёт фоном,
+	// результат виден в логах, а не в этом ответе.
+	EmailQueued bool `json:"email_queued"`
+	// ExpiresAt — до какого момента работает ссылка из письма.
+	ExpiresAt time.Time `json:"expires_at"`
+	// ExpiresInSeconds — то же самое в секундах, чтобы фронтенду
+	// не пришлось сверять часы.
+	ExpiresInSeconds int `json:"expires_in_seconds"`
+	// ResendAvailableInSeconds — пауза до кнопки «Отправить ещё раз».
+	ResendAvailableInSeconds int `json:"resend_available_in_seconds"`
+}
+
+// activationStatus собирает состояние активации на текущий момент.
+func (s *AuthService) activationStatus(expiresAt, sentAt time.Time) ActivationStatus {
+	now := time.Now().UTC()
+
+	resendIn := s.cfg.ResendCooldown - now.Sub(sentAt)
+	if resendIn < 0 {
+		resendIn = 0
+	}
+	expiresIn := expiresAt.Sub(now)
+	if expiresIn < 0 {
+		expiresIn = 0
+	}
+
+	return ActivationStatus{
+		EmailQueued:              true,
+		ExpiresAt:                expiresAt,
+		ExpiresInSeconds:         int(expiresIn.Round(time.Second).Seconds()),
+		ResendAvailableInSeconds: int(resendIn.Round(time.Second).Seconds()),
+	}
 }
 
 // AuthResult — результат успешной аутентификации.
@@ -117,6 +157,7 @@ func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*Register
 		EmailVerified:       false,
 		ActivationToken:     activationToken,
 		ActivationExpiresAt: now.Add(s.cfg.ActivationTTL),
+		ActivationSentAt:    now,
 		CreatedAt:           now,
 		UpdatedAt:           now,
 	}
@@ -145,14 +186,80 @@ func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*Register
 		return nil, err
 	}
 
-	emailSent := true
-	if err := s.sendActivationEmail(ctx, owner, org, activationToken); err != nil {
-		// Аккаунт уже создан — регистрацию не валим, но фиксируем проблему.
-		slog.Error("activation email failed", "email", email, "error", err)
-		emailSent = false
+	s.sendActivationEmailAsync(owner, org, activationToken)
+
+	return &RegisterResult{
+		Admin:        owner,
+		Organization: org,
+		Activation:   s.activationStatus(owner.ActivationExpiresAt, owner.ActivationSentAt),
+	}, nil
+}
+
+// ResendActivation отправляет письмо активации повторно.
+// Между отправками выдерживается пауза ResendCooldown.
+func (s *AuthService) ResendActivation(ctx context.Context, email string) (*ActivationStatus, error) {
+	admin, err := s.store.Admins.GetByEmail(ctx, normalizeEmail(email))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	// Пароль уже создан — активировать нечего.
+	if admin.PasswordHash != "" {
+		return nil, ErrAlreadyActivated
 	}
 
-	return &RegisterResult{Admin: owner, Organization: org, EmailSent: emailSent}, nil
+	now := time.Now().UTC()
+	if wait := s.cfg.ResendCooldown - now.Sub(admin.ActivationSentAt); wait > 0 {
+		return nil, &TooManyRequestsError{
+			Message:    fmt.Sprintf("activation email was already sent, try again in %d seconds", int(wait.Round(time.Second).Seconds())),
+			RetryAfter: wait,
+		}
+	}
+
+	// Новый токен: старая ссылка перестаёт работать, срок жизни считается заново.
+	token, err := randomToken()
+	if err != nil {
+		return nil, err
+	}
+	expiresAt := now.Add(s.cfg.ActivationTTL)
+
+	if err := s.store.Admins.Update(ctx, admin.ID, bson.M{
+		"activation_token":      token,
+		"activation_expires_at": expiresAt,
+		"activation_sent_at":    now,
+		"updated_at":            now,
+	}); err != nil {
+		return nil, err
+	}
+
+	org, err := s.store.Organizations.GetByID(ctx, admin.OrganizationID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	if org == nil {
+		org = &model.Organization{}
+	}
+
+	s.sendActivationEmailAsync(admin, org, token)
+
+	status := s.activationStatus(expiresAt, now)
+	return &status, nil
+}
+
+// sendActivationEmailAsync отправляет письмо фоном: почтовый сервер бывает
+// медленным или недоступным, и HTTP-запрос не должен этого ждать.
+func (s *AuthService) sendActivationEmailAsync(admin *model.Admin, org *model.Organization, token string) {
+	go func() {
+		// Контекст запроса уже закрыт — берём свой.
+		ctx, cancel := context.WithTimeout(context.Background(), emailSendTimeout)
+		defer cancel()
+
+		if err := s.sendActivationEmail(ctx, admin, org, token); err != nil {
+			slog.Error("activation email failed", "email", admin.Email, "error", err)
+		}
+	}()
 }
 
 // selectedServers — результат разбора выбранных локаций.

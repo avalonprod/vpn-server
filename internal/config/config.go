@@ -36,6 +36,8 @@ type SMTP struct {
 	Password string
 	From     string
 	FromName string
+	// Timeout — потолок на отправку одного письма.
+	Timeout time.Duration
 }
 
 type Config struct {
@@ -55,6 +57,8 @@ type Config struct {
 
 	InviteTTL     time.Duration
 	ActivationTTL time.Duration
+	// ResendCooldown — пауза между повторными отправками письма активации.
+	ResendCooldown time.Duration
 
 	// DefaultCurrency — валюта для локаций без явного поля currency.
 	DefaultCurrency string
@@ -87,12 +91,14 @@ func Load() (*Config, error) {
 			Password: env("SMTP_PASSWORD", ""),
 			From:     env("SMTP_FROM", ""),
 			FromName: env("SMTP_FROM_NAME", "VPN"),
+			Timeout:  envDuration("SMTP_TIMEOUT", 10*time.Second),
 		},
 		PublicURL:                 strings.TrimRight(env("APP_PUBLIC_URL", "http://localhost:8080"), "/"),
 		FrontendCreatePasswordURL: env("FRONTEND_CREATE_PASSWORD_URL", "http://localhost:3000/create-password"),
 		FrontendLoginURL:          env("FRONTEND_LOGIN_URL", "http://localhost:3000/login"),
 		InviteTTL:                 envDuration("INVITE_TTL", 72*time.Hour),
 		ActivationTTL:             envDuration("ACTIVATION_TTL", 48*time.Hour),
+		ResendCooldown:            envDuration("ACTIVATION_RESEND_COOLDOWN", 60*time.Second),
 		DefaultCurrency:           strings.ToUpper(env("DEFAULT_CURRENCY", "USD")),
 	}
 

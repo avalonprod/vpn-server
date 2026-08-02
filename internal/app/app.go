@@ -64,6 +64,7 @@ func Run() error {
 		Password: cfg.SMTP.Password,
 		From:     cfg.SMTP.From,
 		FromName: cfg.SMTP.FromName,
+		Timeout:  cfg.SMTP.Timeout,
 	})
 	if cfg.SMTP.Host == "" {
 		log.Warn("smtp is not configured, activation emails will be written to the log")
@@ -74,6 +75,7 @@ func Run() error {
 		JWTTTL:                    cfg.JWT.TTL,
 		InviteTTL:                 cfg.InviteTTL,
 		ActivationTTL:             cfg.ActivationTTL,
+		ResendCooldown:            cfg.ResendCooldown,
 		PublicURL:                 cfg.PublicURL,
 		FrontendLoginURL:          cfg.FrontendLoginURL,
 		FrontendCreatePasswordURL: cfg.FrontendCreatePasswordURL,

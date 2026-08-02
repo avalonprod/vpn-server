@@ -15,6 +15,8 @@ type Config struct {
 
 	// ActivationTTL — срок жизни ссылки активации из письма.
 	ActivationTTL time.Duration
+	// ResendCooldown — пауза между повторными отправками письма активации.
+	ResendCooldown time.Duration
 	// PublicURL — внешний адрес бэкенда для ссылки активации.
 	PublicURL string
 	// FrontendCreatePasswordURL — страница создания пароля на фронтенде.
@@ -44,6 +46,9 @@ func New(st *store.Store, mailer Mailer, cfg Config) *Service {
 	}
 	if cfg.ActivationTTL <= 0 {
 		cfg.ActivationTTL = 48 * time.Hour
+	}
+	if cfg.ResendCooldown <= 0 {
+		cfg.ResendCooldown = 60 * time.Second
 	}
 	if cfg.DefaultCurrency == "" {
 		cfg.DefaultCurrency = "USD"

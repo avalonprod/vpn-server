@@ -18,10 +18,13 @@ type Admin struct {
 	AcceptedTerms  bool          `bson:"accepted_terms"    json:"accepted_terms"`
 
 	// Активация почты.
-	EmailVerified       bool       `bson:"email_verified"        json:"email_verified"`
-	ActivationToken     string     `bson:"activation_token"      json:"-"`
-	ActivationExpiresAt time.Time  `bson:"activation_expires_at" json:"-"`
-	ActivatedAt         *time.Time `bson:"activated_at"          json:"activated_at,omitempty"`
+	EmailVerified       bool      `bson:"email_verified"        json:"email_verified"`
+	ActivationToken     string    `bson:"activation_token"      json:"-"`
+	ActivationExpiresAt time.Time `bson:"activation_expires_at" json:"-"`
+	// ActivationSentAt — когда последний раз отправляли письмо активации.
+	// По нему считается пауза перед кнопкой «Отправить ещё раз».
+	ActivationSentAt time.Time  `bson:"activation_sent_at"    json:"-"`
+	ActivatedAt      *time.Time `bson:"activated_at"          json:"activated_at,omitempty"`
 
 	CreatedAt time.Time `bson:"created_at"        json:"created_at"`
 	UpdatedAt time.Time `bson:"updated_at"        json:"updated_at"`

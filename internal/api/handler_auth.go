@@ -68,6 +68,27 @@ func (a *API) activate(w http.ResponseWriter, r *http.Request) {
 	redirectWithQuery(w, r, a.services.Auth.FrontendCreatePasswordURL(), map[string]string{"token": token})
 }
 
+type resendActivationRequest struct {
+	Email string `json:"email"`
+}
+
+// POST /api/v1/auth/activation/resend — кнопка «Отправить ещё раз».
+// Между отправками выдерживается пауза, иначе 429.
+func (a *API) resendActivation(w http.ResponseWriter, r *http.Request) {
+	var in resendActivationRequest
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+
+	status, err := a.services.Auth.ResendActivation(r.Context(), in.Email)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
 // GET /api/v1/auth/activation/{token} — данные для страницы создания пароля.
 func (a *API) activationInfo(w http.ResponseWriter, r *http.Request) {
 	info, err := a.services.Auth.ActivationInfo(r.Context(), chi.URLParam(r, "token"))

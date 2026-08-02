@@ -47,6 +47,7 @@ func (a *API) Router() http.Handler {
 		r.Route("/auth", func(r chi.Router) {
 			r.Post("/register", a.register)
 			r.Get("/activate", a.activate)
+			r.Post("/activation/resend", a.resendActivation)
 			r.Get("/activation/{token}", a.activationInfo)
 			r.Post("/set-password", a.setPassword)
 			r.Post("/login", a.login)

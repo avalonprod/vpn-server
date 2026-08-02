@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"time"
 )
 
 var (
@@ -25,6 +26,18 @@ var (
 	// ErrPasswordNotSet — пароль ещё не создан по ссылке из письма.
 	ErrPasswordNotSet = errors.New("password is not set, use the link from the activation email")
 )
+
+// ErrAlreadyActivated — пароль уже создан, активация не нужна.
+var ErrAlreadyActivated = errors.New("account is already activated")
+
+// TooManyRequestsError — действие запрошено слишком часто.
+// RetryAfter — сколько ждать до следующей попытки.
+type TooManyRequestsError struct {
+	Message    string
+	RetryAfter time.Duration
+}
+
+func (e *TooManyRequestsError) Error() string { return e.Message }
 
 // ValidationError — ошибка валидации входных данных.
 type ValidationError struct {

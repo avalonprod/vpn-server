@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 
@@ -27,11 +29,26 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 
 // writeError переводит доменную ошибку в HTTP-ответ.
 func writeError(w http.ResponseWriter, err error) {
-	var validationErr *service.ValidationError
+	var (
+		validationErr *service.ValidationError
+		tooManyErr    *service.TooManyRequestsError
+	)
 
 	switch {
 	case errors.As(err, &validationErr):
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: validationErr.Message})
+	case errors.As(err, &tooManyErr):
+		retryAfter := int(tooManyErr.RetryAfter.Round(time.Second).Seconds())
+		if retryAfter < 1 {
+			retryAfter = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error":       tooManyErr.Message,
+			"retry_after": retryAfter,
+		})
+	case errors.Is(err, service.ErrAlreadyActivated):
+		writeJSON(w, http.StatusConflict, errorResponse{Error: service.ErrAlreadyActivated.Error()})
 	case errors.Is(err, service.ErrUnauthorized):
 		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "unauthorized"})
 	case errors.Is(err, service.ErrInvalidCredentials):

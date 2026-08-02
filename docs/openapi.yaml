@@ -154,6 +154,66 @@ paths:
               schema: { type: string }
               example: http://localhost:3000/create-password?token=3d738ec28678d64b
 
+  /api/v1/auth/activation/resend:
+    post:
+      tags: [auth]
+      summary: Отправить письмо активации ещё раз
+      description: |
+        Кнопка «Отправить ещё раз» на экране «проверьте почту». Между отправками
+        выдерживается пауза `ACTIVATION_RESEND_COOLDOWN` (по умолчанию 60 секунд):
+        раньше — 429 с заголовком `Retry-After` и полем `retry_after` в теле.
+
+        Каждая отправка выдаёт новый токен, поэтому ссылки из предыдущих писем
+        перестают работать, а срок жизни отсчитывается заново. Повторять можно
+        сколько угодно раз, пока пароль не создан.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  description: Почта компании, указанная при регистрации.
+      responses:
+        "200":
+          description: Письмо поставлено в отправку
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActivationStatus" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "404":
+          description: Аккаунт с такой почтой не найден
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+        "409":
+          description: Пароль уже создан, активация не нужна
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: account is already activated }
+        "429":
+          description: Слишком рано, дождитесь окончания паузы
+          headers:
+            Retry-After:
+              description: Через сколько секунд можно повторить
+              schema: { type: integer }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: activation email was already sent, try again in 43 seconds
+                  retry_after: { type: integer, example: 43 }
+
   /api/v1/auth/activation/{token}:
     get:
       tags: [auth]
@@ -845,10 +905,32 @@ components:
       properties:
         admin: { $ref: "#/components/schemas/Admin" }
         organization: { $ref: "#/components/schemas/Organization" }
-        email_sent:
+        activation: { $ref: "#/components/schemas/ActivationStatus" }
+
+    ActivationStatus:
+      type: object
+      description: |
+        Состояние ссылки активации: сколько она живёт и когда можно
+        запросить письмо повторно.
+      properties:
+        email_queued:
           type: boolean
           description: |
-            `false` — аккаунт создан, но письмо не ушло (проблема с SMTP).
+            Письмо поставлено в отправку. Отправка идёт фоном, поэтому ответ
+            не ждёт почтовый сервер; результат виден в логах приложения.
+        expires_at:
+          type: string
+          format: date-time
+          description: До какого момента работает ссылка из письма.
+        expires_in_seconds:
+          type: integer
+          description: Столько же в секундах — для таймера на экране.
+          example: 172800
+        resend_available_in_seconds:
+          type: integer
+          description: |
+            Через сколько секунд станет доступна кнопка «Отправить ещё раз».
+          example: 60
 
     ActivationInfo:
       type: object
