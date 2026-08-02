@@ -22,6 +22,8 @@ var (
 	ErrActivationInvalid = errors.New("activation link is invalid or expired")
 	// ErrEmailNotVerified — почта ещё не подтверждена по ссылке из письма.
 	ErrEmailNotVerified = errors.New("email is not verified")
+	// ErrPasswordNotSet — пароль ещё не создан по ссылке из письма.
+	ErrPasswordNotSet = errors.New("password is not set, use the link from the activation email")
 )
 
 // ValidationError — ошибка валидации входных данных.

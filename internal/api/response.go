@@ -48,6 +48,8 @@ func writeError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: service.ErrActivationInvalid.Error()})
 	case errors.Is(err, service.ErrEmailNotVerified):
 		writeJSON(w, http.StatusForbidden, errorResponse{Error: service.ErrEmailNotVerified.Error()})
+	case errors.Is(err, service.ErrPasswordNotSet):
+		writeJSON(w, http.StatusForbidden, errorResponse{Error: service.ErrPasswordNotSet.Error()})
 	default:
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal server error"})
 	}

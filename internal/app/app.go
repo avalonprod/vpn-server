@@ -20,7 +20,6 @@ import (
 	"github.com/spaceszone/vpn-server/pkg/mongodb"
 )
 
-// Run поднимает приложение и блокируется до сигнала завершения.
 func Run() error {
 	cfg, err := config.Load()
 	if err != nil {
@@ -41,6 +40,7 @@ func Run() error {
 	if err != nil {
 		return err
 	}
+
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -70,13 +70,14 @@ func Run() error {
 	}
 
 	services := service.New(st, mail, service.Config{
-		JWTSecret:        cfg.JWT.Secret,
-		JWTTTL:           cfg.JWT.TTL,
-		InviteTTL:        cfg.InviteTTL,
-		ActivationTTL:    cfg.ActivationTTL,
-		PublicURL:        cfg.PublicURL,
-		FrontendLoginURL: cfg.FrontendLoginURL,
-		DefaultCurrency:  cfg.DefaultCurrency,
+		JWTSecret:                 cfg.JWT.Secret,
+		JWTTTL:                    cfg.JWT.TTL,
+		InviteTTL:                 cfg.InviteTTL,
+		ActivationTTL:             cfg.ActivationTTL,
+		PublicURL:                 cfg.PublicURL,
+		FrontendLoginURL:          cfg.FrontendLoginURL,
+		FrontendCreatePasswordURL: cfg.FrontendCreatePasswordURL,
+		DefaultCurrency:           cfg.DefaultCurrency,
 	})
 
 	srv := &http.Server{

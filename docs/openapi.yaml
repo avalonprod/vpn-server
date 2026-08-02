@@ -14,8 +14,9 @@ info:
     **Авторизация.** JWT в заголовке `Authorization: Bearer <token>`.
     Токен выдаётся при логине и при принятии приглашения.
 
-    **Регистрация.** Пароль владельца генерирует backend и отправляет письмом
-    вместе со ссылкой активации. До подтверждения почты логин отдаёт 403.
+    **Регистрация.** С лендинга приходят данные команды, на почту уходит письмо
+    со ссылкой активации. По ней владелец попадает на страницу создания пароля
+    и задаёт его сам. До создания пароля логин отдаёт 403.
 
 servers:
   # Относительный адрес: запросы из Swagger UI идут на тот же хост и порт,
@@ -95,15 +96,23 @@ paths:
   /api/v1/auth/register:
     post:
       tags: [auth]
-      summary: Регистрация команды
+      summary: Регистрация команды с лендинга
       description: |
-        Создаёт организацию и её владельца. Пароль в запросе не передаётся —
-        backend генерирует его сам и отправляет письмом вместе со ссылкой
-        активации. Токен в ответе не выдаётся: сначала нужно подтвердить почту.
+        Создаёт организацию и её владельца. Пароля в запросе нет — на почту
+        уходит письмо со ссылкой активации, по которой владелец сам задаёт
+        пароль. Токен в ответе не выдаётся.
 
-        `total_amount` и `currency` необязательны: сумму и валюту backend берёт
-        из каталога локаций, присланные значения только сверяются
-        (при расхождении — 400).
+        Полный сценарий: `register` → письмо → `activate` → страница создания
+        пароля на фронтенде → `set-password` → `login`.
+
+        Сумму и валюту заказа считает backend по каталогу локаций —
+        с фронтенда приходят только коды выбранных серверов (`server_codes`).
+        Результат возвращается в `organization.total_amount` и
+        `organization.currency`. Все выбранные локации должны быть в одной
+        валюте, иначе 400.
+
+        Тело запроса разбирается строго: лишние поля (например, `total_amount`
+        или `currency`) вернут 400.
       security: []
       requestBody:
         required: true
@@ -122,12 +131,15 @@ paths:
   /api/v1/auth/activate:
     get:
       tags: [auth]
-      summary: Подтверждение почты по ссылке из письма
+      summary: Кнопка «Активировать» из письма
       description: |
-        Ссылка одноразовая и живёт `ACTIVATION_TTL` (по умолчанию 48 часов).
-        Всегда редиректит на страницу логина фронтенда:
-        `?activated=1` при успехе, `?error=invalid_activation_token` — если
-        ссылка просрочена или уже использована.
+        Подтверждает почту и редиректит на страницу создания пароля
+        (`FRONTEND_CREATE_PASSWORD_URL`), передавая тот же токен в query.
+        При просроченной или использованной ссылке редиректит на форму логина
+        с `?error=invalid_activation_token`.
+
+        Ссылка живёт `ACTIVATION_TTL` (по умолчанию 48 часов) и гасится,
+        когда пароль создан.
       security: []
       parameters:
         - name: token
@@ -136,11 +148,61 @@ paths:
           schema: { type: string }
       responses:
         "302":
-          description: Редирект на фронтенд
+          description: Редирект на страницу создания пароля
           headers:
             Location:
               schema: { type: string }
-              example: http://localhost:3000/login?activated=1
+              example: http://localhost:3000/create-password?token=3d738ec28678d64b
+
+  /api/v1/auth/activation/{token}:
+    get:
+      tags: [auth]
+      summary: Данные для страницы создания пароля
+      description: |
+        Фронтенд вызывает с токеном из query-параметра, чтобы показать,
+        для кого создаётся пароль, и убедиться, что ссылка ещё жива.
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          description: Токен из ссылки активации
+          schema: { type: string }
+      responses:
+        "200":
+          description: Ссылка действительна
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActivationInfo" }
+        "400": { $ref: "#/components/responses/ActivationInvalid" }
+
+  /api/v1/auth/set-password:
+    post:
+      tags: [auth]
+      summary: Создать пароль по токену из письма
+      description: |
+        Шаг после активации: фронтенд отправляет пароль вместе с токеном.
+        Токен гасится, повторно использовать ссылку нельзя. Дальше фронтенд
+        ведёт пользователя на форму логина — в ответе есть её адрес.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetPasswordRequest" }
+      responses:
+        "200":
+          description: Пароль создан
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: password_created }
+                  login_url:
+                    type: string
+                    example: http://localhost:3000/login
+        "400": { $ref: "#/components/responses/ActivationInvalid" }
 
   /api/v1/auth/login:
     post:
@@ -166,11 +228,15 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
               example: { error: invalid email or password }
         "403":
-          description: Почта не подтверждена
+          description: Пароль ещё не создан или почта не подтверждена
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
-              example: { error: email is not verified }
+              examples:
+                passwordNotSet:
+                  value: { error: "password is not set, use the link from the activation email" }
+                emailNotVerified:
+                  value: { error: email is not verified }
 
   /api/v1/auth/invites/{token}:
     get:
@@ -570,6 +636,12 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: email already in use }
+    ActivationInvalid:
+      description: Ссылка активации не найдена, просрочена или уже использована
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: activation link is invalid or expired }
     InviteInvalid:
       description: Приглашение не найдено, просрочено или уже принято
       content:
@@ -746,6 +818,7 @@ components:
 
     RegisterRequest:
       type: object
+      additionalProperties: false
       required: [name, company_email, company_name, team_size, server_codes, accepted_terms]
       properties:
         name: { type: string, description: Имя владельца, example: Roman }
@@ -762,17 +835,6 @@ components:
           description: Коды локаций из `GET /api/v1/locations`.
           items: { type: string }
           example: [almaty, frankfurt]
-        total_amount:
-          type: number
-          format: double
-          description: Необязательно. Сверяется с суммой по каталогу.
-          example: 12
-        currency:
-          type: string
-          description: |
-            Необязательно. Сверяется с валютой выбранных локаций.
-            Выбирать локации в разных валютах нельзя — вернётся 400.
-          example: USD
         accepted_terms:
           type: boolean
           description: Согласие с условиями, обязательно `true`.
@@ -787,6 +849,22 @@ components:
           type: boolean
           description: |
             `false` — аккаунт создан, но письмо не ушло (проблема с SMTP).
+
+    ActivationInfo:
+      type: object
+      properties:
+        email: { type: string, format: email }
+        name: { type: string, example: Roman }
+        organization_name: { type: string, example: Acme }
+        expires_at: { type: string, format: date-time }
+
+    SetPasswordRequest:
+      type: object
+      required: [token, password, password_confirm]
+      properties:
+        token: { type: string, description: Токен из ссылки активации }
+        password: { type: string, format: password, minLength: 8 }
+        password_confirm: { type: string, format: password }
 
     LoginRequest:
       type: object

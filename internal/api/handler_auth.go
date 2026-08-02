@@ -48,25 +48,67 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-// GET /api/v1/auth/activate?token=... — подтверждение почты по ссылке из письма.
-// Всегда редиректит на страницу логина фронтенда.
+// GET /api/v1/auth/activate?token=... — кнопка «Активировать» из письма.
+// Подтверждает почту и редиректит на страницу создания пароля,
+// прокидывая тот же токен. При ошибке — на форму логина.
 func (a *API) activate(w http.ResponseWriter, r *http.Request) {
-	target, err := url.Parse(a.services.Auth.FrontendLoginURL())
+	token := r.URL.Query().Get("token")
+
+	if err := a.services.Auth.Activate(r.Context(), token); err != nil {
+		reason := "activation_failed"
+		if errors.Is(err, service.ErrActivationInvalid) {
+			reason = "invalid_activation_token"
+		} else {
+			slog.Error("activation failed", "error", err)
+		}
+		redirectWithQuery(w, r, a.services.Auth.FrontendLoginURL(), map[string]string{"error": reason})
+		return
+	}
+
+	redirectWithQuery(w, r, a.services.Auth.FrontendCreatePasswordURL(), map[string]string{"token": token})
+}
+
+// GET /api/v1/auth/activation/{token} — данные для страницы создания пароля.
+func (a *API) activationInfo(w http.ResponseWriter, r *http.Request) {
+	info, err := a.services.Auth.ActivationInfo(r.Context(), chi.URLParam(r, "token"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+// POST /api/v1/auth/set-password — фронтенд присылает пароль и токен из письма.
+func (a *API) setPassword(w http.ResponseWriter, r *http.Request) {
+	var in service.SetPasswordInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+
+	if err := a.services.Auth.SetPassword(r.Context(), in); err != nil {
+		writeError(w, err)
+		return
+	}
+
+	// Дальше фронтенд ведёт пользователя на форму логина.
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":    "password_created",
+		"login_url": a.services.Auth.FrontendLoginURL(),
+	})
+}
+
+// redirectWithQuery добавляет параметры к адресу фронтенда и редиректит.
+func redirectWithQuery(w http.ResponseWriter, r *http.Request, rawURL string, params map[string]string) {
+	target, err := url.Parse(rawURL)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 
 	query := target.Query()
-	if err := a.services.Auth.Activate(r.Context(), r.URL.Query().Get("token")); err != nil {
-		if errors.Is(err, service.ErrActivationInvalid) {
-			query.Set("error", "invalid_activation_token")
-		} else {
-			slog.Error("activation failed", "error", err)
-			query.Set("error", "activation_failed")
-		}
-	} else {
-		query.Set("activated", "1")
+	for key, value := range params {
+		query.Set(key, value)
 	}
 	target.RawQuery = query.Encode()
 

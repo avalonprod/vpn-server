@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"net/mail"
 	"net/url"
 	"strings"
@@ -30,20 +29,19 @@ type AuthService struct {
 	cfg    Config
 }
 
-// RegisterInput — данные регистрации команды.
-// Пароль владельца backend генерирует сам и отправляет письмом.
+// RegisterInput — данные регистрации команды с лендинга.
+// Пароля здесь нет: владелец задаёт его сам по ссылке из письма.
 type RegisterInput struct {
 	Name          string   `json:"name"`          // имя владельца
 	CompanyEmail  string   `json:"company_email"` // почта компании, она же логин
 	CompanyName   string   `json:"company_name"`
 	TeamSize      int      `json:"team_size"`
 	ServerCodes   []string `json:"server_codes"` // выбранные локации из каталога
-	TotalAmount   float64  `json:"total_amount"` // сумма с фронта, сверяется с каталогом
-	Currency      string   `json:"currency"`     // необязательно, тоже сверяется
 	AcceptedTerms bool     `json:"accepted_terms"`
 }
 
-// RegisterResult — ответ на регистрацию. Токена нет: сначала активация почты.
+// RegisterResult — ответ на регистрацию. Токена нет: сначала активация
+// почты и создание пароля.
 type RegisterResult struct {
 	Admin        *model.Admin        `json:"admin"`
 	Organization *model.Organization `json:"organization"`
@@ -66,7 +64,7 @@ type Claims struct {
 }
 
 // Register создаёт организацию и её владельца, после чего отправляет
-// письмо с логином, паролем и ссылкой активации.
+// письмо со ссылкой активации.
 func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*RegisterResult, error) {
 	companyName := strings.TrimSpace(in.CompanyName)
 	ownerName := strings.TrimSpace(in.Name)
@@ -88,28 +86,15 @@ func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*Register
 		return nil, invalid("terms must be accepted")
 	}
 
+	// Сумму и валюту считает backend по каталогу: с фронта приходят
+	// только коды выбранных локаций.
 	selected, err := s.selectServers(ctx, in.ServerCodes)
 	if err != nil {
 		return nil, err
 	}
-	// Сумма с фронта — не источник правды, только сверка.
-	if in.TotalAmount != 0 && math.Abs(in.TotalAmount-selected.Total) > 0.01 {
-		return nil, invalid("total_amount does not match selected servers: expected %.2f %s",
-			selected.Total, selected.Currency)
-	}
-	// Валюту тоже сверяем, если фронт её прислал.
-	if in.Currency != "" && normalizeCurrency(in.Currency) != selected.Currency {
-		return nil, invalid("currency does not match selected servers: expected %s", selected.Currency)
-	}
 
-	password, err := generatePassword()
-	if err != nil {
-		return nil, err
-	}
-	hash, err := hashPassword(password)
-	if err != nil {
-		return nil, err
-	}
+	// Пароль владелец задаёт сам на странице создания пароля,
+	// сюда он не приходит и здесь не генерируется.
 	activationToken, err := randomToken()
 	if err != nil {
 		return nil, err
@@ -124,8 +109,8 @@ func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*Register
 		OrganizationID: orgID,
 		Name:           ownerName,
 		Email:          email,
-		PasswordHash:   hash,
-		Role:           model.RoleOwner,
+		// PasswordHash пустой до тех пор, пока владелец не задаст пароль.
+		Role: model.RoleOwner,
 		// У владельца нет списка доступов — ему разрешено всё.
 		Permissions:         []model.Permission{},
 		AcceptedTerms:       true,
@@ -161,7 +146,7 @@ func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*Register
 	}
 
 	emailSent := true
-	if err := s.sendActivationEmail(ctx, owner, org, password, activationToken); err != nil {
+	if err := s.sendActivationEmail(ctx, owner, org, activationToken); err != nil {
 		// Аккаунт уже создан — регистрацию не валим, но фиксируем проблему.
 		slog.Error("activation email failed", "email", email, "error", err)
 		emailSent = false
@@ -245,12 +230,11 @@ func normalizeCurrency(currency string) string {
 	return strings.ToUpper(strings.TrimSpace(currency))
 }
 
-func (s *AuthService) sendActivationEmail(ctx context.Context, owner *model.Admin, org *model.Organization, password, token string) error {
+func (s *AuthService) sendActivationEmail(ctx context.Context, owner *model.Admin, org *model.Organization, token string) error {
 	body, err := renderActivationEmail(activationEmailData{
 		OwnerName:     owner.Name,
 		CompanyName:   org.Name,
 		Login:         owner.Email,
-		Password:      password,
 		ActivationURL: s.cfg.PublicURL + "/api/v1/auth/activate?token=" + url.QueryEscape(token),
 	})
 	if err != nil {
@@ -259,31 +243,109 @@ func (s *AuthService) sendActivationEmail(ctx context.Context, owner *model.Admi
 	return s.mailer.Send(ctx, owner.Email, "Активация аккаунта", body)
 }
 
-// Activate подтверждает почту по токену из письма.
-func (s *AuthService) Activate(ctx context.Context, token string) error {
+// activationAdmin находит владельца по токену активации и проверяет срок.
+func (s *AuthService) activationAdmin(ctx context.Context, token string) (*model.Admin, error) {
 	if strings.TrimSpace(token) == "" {
-		return ErrActivationInvalid
+		return nil, ErrActivationInvalid
 	}
 
 	admin, err := s.store.Admins.GetByActivationToken(ctx, token)
 	if errors.Is(err, store.ErrNotFound) {
-		return ErrActivationInvalid
+		return nil, ErrActivationInvalid
 	}
+	if err != nil {
+		return nil, err
+	}
+	if time.Now().UTC().After(admin.ActivationExpiresAt) {
+		return nil, ErrActivationInvalid
+	}
+	return admin, nil
+}
+
+// Activate подтверждает почту по ссылке из письма.
+// Токен не гасится: он ещё нужен фронтенду, чтобы создать пароль.
+func (s *AuthService) Activate(ctx context.Context, token string) error {
+	admin, err := s.activationAdmin(ctx, token)
+	if err != nil {
+		return err
+	}
+	if admin.EmailVerified {
+		return nil
+	}
+
+	now := time.Now().UTC()
+	return s.store.Admins.Update(ctx, admin.ID, bson.M{
+		"email_verified": true,
+		"activated_at":   now,
+		"updated_at":     now,
+	})
+}
+
+// ActivationInfo — данные для страницы создания пароля.
+type ActivationInfo struct {
+	Email            string    `json:"email"`
+	Name             string    `json:"name"`
+	OrganizationName string    `json:"organization_name"`
+	ExpiresAt        time.Time `json:"expires_at"`
+}
+
+// ActivationInfo возвращает данные владельца по токену,
+// чтобы фронтенд мог показать, для кого создаётся пароль.
+func (s *AuthService) ActivationInfo(ctx context.Context, token string) (*ActivationInfo, error) {
+	admin, err := s.activationAdmin(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+
+	info := &ActivationInfo{
+		Email:     admin.Email,
+		Name:      admin.Name,
+		ExpiresAt: admin.ActivationExpiresAt,
+	}
+	if org, err := s.store.Organizations.GetByID(ctx, admin.OrganizationID); err == nil {
+		info.OrganizationName = org.Name
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	return info, nil
+}
+
+// SetPasswordInput — создание пароля по токену из письма.
+type SetPasswordInput struct {
+	Token           string `json:"token"`
+	Password        string `json:"password"`
+	PasswordConfirm string `json:"password_confirm"`
+}
+
+// SetPassword задаёт пароль владельца и гасит токен активации.
+// После этого можно логиниться парой email/пароль.
+func (s *AuthService) SetPassword(ctx context.Context, in SetPasswordInput) error {
+	admin, err := s.activationAdmin(ctx, in.Token)
+	if err != nil {
+		return err
+	}
+	if err := validatePassword(in.Password, in.PasswordConfirm); err != nil {
+		return err
+	}
+
+	hash, err := hashPassword(in.Password)
 	if err != nil {
 		return err
 	}
 
 	now := time.Now().UTC()
-	if now.After(admin.ActivationExpiresAt) {
-		return ErrActivationInvalid
-	}
-
-	return s.store.Admins.Update(ctx, admin.ID, bson.M{
+	set := bson.M{
+		"password_hash": hash,
+		// Пароль задан по ссылке из письма — почта тем самым подтверждена.
 		"email_verified":   true,
-		"activated_at":     now,
 		"activation_token": "",
 		"updated_at":       now,
-	})
+	}
+	if admin.ActivatedAt == nil {
+		set["activated_at"] = now
+	}
+
+	return s.store.Admins.Update(ctx, admin.ID, set)
 }
 
 // Login проверяет пару email/пароль и выдаёт токен.
@@ -296,6 +358,10 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (*AuthR
 		return nil, err
 	}
 
+	// Пароль ещё не создан по ссылке из письма.
+	if admin.PasswordHash == "" {
+		return nil, ErrPasswordNotSet
+	}
 	if bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(password)) != nil {
 		return nil, ErrInvalidCredentials
 	}
@@ -479,24 +545,6 @@ func validateEmail(email string) error {
 
 func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
-}
-
-// passwordAlphabet — без похожих символов (0/O, 1/l/I), чтобы пароль
-// из письма можно было спокойно перепечатать руками.
-const passwordAlphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-
-// generatePassword создаёт пароль владельца, который уходит письмом.
-func generatePassword() (string, error) {
-	const length = 14
-
-	buf := make([]byte, length)
-	if _, err := rand.Read(buf); err != nil {
-		return "", fmt.Errorf("service: generate password: %w", err)
-	}
-	for i, b := range buf {
-		buf[i] = passwordAlphabet[int(b)%len(passwordAlphabet)]
-	}
-	return string(buf), nil
 }
 
 // randomToken генерирует случайный токен приглашения.

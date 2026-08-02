@@ -47,7 +47,10 @@ type Config struct {
 
 	// PublicURL — внешний адрес бэкенда, из него собирается ссылка активации.
 	PublicURL string
-	// FrontendLoginURL — куда редиректить после активации почты.
+	// FrontendCreatePasswordURL — страница фронтенда, где владелец задаёт пароль.
+	// Именно сюда ведёт кнопка активации из письма (через backend).
+	FrontendCreatePasswordURL string
+	// FrontendLoginURL — форма логина. Туда уходят ошибки активации.
 	FrontendLoginURL string
 
 	InviteTTL     time.Duration
@@ -85,11 +88,12 @@ func Load() (*Config, error) {
 			From:     env("SMTP_FROM", ""),
 			FromName: env("SMTP_FROM_NAME", "VPN"),
 		},
-		PublicURL:        strings.TrimRight(env("APP_PUBLIC_URL", "http://localhost:8080"), "/"),
-		FrontendLoginURL: env("FRONTEND_LOGIN_URL", "http://localhost:3000/login"),
-		InviteTTL:        envDuration("INVITE_TTL", 72*time.Hour),
-		ActivationTTL:    envDuration("ACTIVATION_TTL", 48*time.Hour),
-		DefaultCurrency:  strings.ToUpper(env("DEFAULT_CURRENCY", "USD")),
+		PublicURL:                 strings.TrimRight(env("APP_PUBLIC_URL", "http://localhost:8080"), "/"),
+		FrontendCreatePasswordURL: env("FRONTEND_CREATE_PASSWORD_URL", "http://localhost:3000/create-password"),
+		FrontendLoginURL:          env("FRONTEND_LOGIN_URL", "http://localhost:3000/login"),
+		InviteTTL:                 envDuration("INVITE_TTL", 72*time.Hour),
+		ActivationTTL:             envDuration("ACTIVATION_TTL", 48*time.Hour),
+		DefaultCurrency:           strings.ToUpper(env("DEFAULT_CURRENCY", "USD")),
 	}
 
 	if cfg.JWT.Secret == "" {

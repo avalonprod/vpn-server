@@ -17,7 +17,9 @@ type Config struct {
 	ActivationTTL time.Duration
 	// PublicURL — внешний адрес бэкенда для ссылки активации.
 	PublicURL string
-	// FrontendLoginURL — куда редиректить после подтверждения почты.
+	// FrontendCreatePasswordURL — страница создания пароля на фронтенде.
+	FrontendCreatePasswordURL string
+	// FrontendLoginURL — форма логина на фронтенде.
 	FrontendLoginURL string
 	// DefaultCurrency — валюта для локаций, у которых поле currency не задано.
 	DefaultCurrency string
@@ -58,3 +60,6 @@ func New(st *store.Store, mailer Mailer, cfg Config) *Service {
 
 // FrontendLoginURL — адрес формы логина на фронтенде.
 func (s *AuthService) FrontendLoginURL() string { return s.cfg.FrontendLoginURL }
+
+// FrontendCreatePasswordURL — адрес страницы создания пароля на фронтенде.
+func (s *AuthService) FrontendCreatePasswordURL() string { return s.cfg.FrontendCreatePasswordURL }
