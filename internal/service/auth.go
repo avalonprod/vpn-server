@@ -87,7 +87,7 @@ func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*Register
 		return nil, invalid("terms must be accepted")
 	}
 
-	selected, total, err := selectServers(in.ServerCodes)
+	selected, total, err := s.selectServers(ctx, in.ServerCodes)
 	if err != nil {
 		return nil, err
 	}
@@ -165,25 +165,44 @@ func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*Register
 }
 
 // selectServers разворачивает коды локаций в выбранные серверы и считает сумму.
-func selectServers(codes []string) ([]model.SelectedServer, float64, error) {
+// Каталог берётся из базы, цены копируются на момент регистрации.
+func (s *AuthService) selectServers(ctx context.Context, codes []string) ([]model.SelectedServer, float64, error) {
 	if len(codes) == 0 {
 		return nil, 0, invalid("server_codes must contain at least one server")
 	}
 
-	selected := make([]model.SelectedServer, 0, len(codes))
+	// Порядок кодов из запроса сохраняем, дубликаты убираем.
+	wanted := make([]string, 0, len(codes))
 	seen := make(map[string]struct{}, len(codes))
-	var total float64
-
 	for _, raw := range codes {
 		code := strings.ToLower(strings.TrimSpace(raw))
+		if code == "" {
+			return nil, 0, invalid("server_codes must not contain empty values")
+		}
 		if _, ok := seen[code]; ok {
 			continue
 		}
-		location, ok := model.FindServerLocation(code)
-		if !ok {
-			return nil, 0, invalid("unknown server code: %s", raw)
-		}
 		seen[code] = struct{}{}
+		wanted = append(wanted, code)
+	}
+
+	found, err := s.store.Locations.ListByCodes(ctx, wanted)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	byCode := make(map[string]model.ServerLocation, len(found))
+	for _, location := range found {
+		byCode[location.Code] = location
+	}
+
+	selected := make([]model.SelectedServer, 0, len(wanted))
+	var total float64
+	for _, code := range wanted {
+		location, ok := byCode[code]
+		if !ok {
+			return nil, 0, invalid("unknown server code: %s", code)
+		}
 		selected = append(selected, model.SelectedServer{
 			Code:    location.Code,
 			Name:    location.Name,

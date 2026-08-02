@@ -36,6 +36,10 @@ func (a *API) Router() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 
+	// Документация API
+	r.Get("/openapi.yaml", a.openAPISpec)
+	r.Get("/docs", a.swaggerUI)
+
 	r.Route("/api/v1", func(r chi.Router) {
 		// Публичные маршруты.
 		r.Get("/locations", a.listLocations)

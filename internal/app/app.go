@@ -78,6 +78,12 @@ func Run() error {
 		FrontendLoginURL: cfg.FrontendLoginURL,
 	})
 
+	seedCtx, cancelSeed := context.WithTimeout(ctx, cfg.Mongo.Timeout)
+	defer cancelSeed()
+	if err := services.Locations.EnsureDefaults(seedCtx); err != nil {
+		return err
+	}
+
 	srv := &http.Server{
 		Addr:         cfg.HTTP.Addr,
 		Handler:      api.New(services).Router(),

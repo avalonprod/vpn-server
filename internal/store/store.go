@@ -19,6 +19,7 @@ type Store struct {
 	Invites       *InviteStore
 	Users         *UserStore
 	Servers       *ServerStore
+	Locations     *LocationStore
 }
 
 // New создаёт хранилища поверх базы.
@@ -29,6 +30,7 @@ func New(db *mongo.Database) *Store {
 		Invites:       &InviteStore{col: db.Collection("invites")},
 		Users:         &UserStore{col: db.Collection("users")},
 		Servers:       &ServerStore{col: db.Collection("servers")},
+		Locations:     &LocationStore{col: db.Collection("locations")},
 	}
 }
 
@@ -38,7 +40,7 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		ensureIndexes(context.Context) error
 	}
 
-	for _, st := range []indexer{s.Admins, s.Invites, s.Users, s.Servers} {
+	for _, st := range []indexer{s.Admins, s.Invites, s.Users, s.Servers, s.Locations} {
 		if err := st.ensureIndexes(ctx); err != nil {
 			return fmt.Errorf("store: ensure indexes: %w", err)
 		}

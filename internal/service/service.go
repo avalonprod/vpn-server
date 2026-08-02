@@ -23,10 +23,11 @@ type Config struct {
 
 // Service — точка доступа ко всем сервисам приложения.
 type Service struct {
-	Auth    *AuthService
-	Admins  *AdminService
-	Users   *UserService
-	Servers *ServerService
+	Auth      *AuthService
+	Admins    *AdminService
+	Users     *UserService
+	Servers   *ServerService
+	Locations *LocationService
 }
 
 // New собирает сервисы поверх хранилища и почты.
@@ -42,10 +43,11 @@ func New(st *store.Store, mailer Mailer, cfg Config) *Service {
 	}
 
 	return &Service{
-		Auth:    &AuthService{store: st, mailer: mailer, cfg: cfg},
-		Admins:  &AdminService{store: st, cfg: cfg},
-		Users:   &UserService{store: st},
-		Servers: &ServerService{store: st},
+		Auth:      &AuthService{store: st, mailer: mailer, cfg: cfg},
+		Admins:    &AdminService{store: st, cfg: cfg},
+		Users:     &UserService{store: st},
+		Servers:   &ServerService{store: st},
+		Locations: &LocationService{store: st},
 	}
 }
 

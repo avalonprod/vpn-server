@@ -8,7 +8,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/spaceszone/vpn-server/internal/model"
 	"github.com/spaceszone/vpn-server/internal/service"
 )
 
@@ -76,7 +75,12 @@ func (a *API) activate(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/v1/locations — каталог локаций для выбора при регистрации.
 func (a *API) listLocations(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"locations": model.ServerLocations()})
+	locations, err := a.services.Locations.List(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"locations": locations})
 }
 
 // GET /api/v1/auth/invites/{token} — данные приглашения.

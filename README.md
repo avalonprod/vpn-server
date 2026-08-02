@@ -15,8 +15,10 @@ Go + MongoDB + JWT.
 ## Структура
 
 ```
-Dockerfile         многоступенчатая сборка: go build -> alpine с бинарником
-docker-compose.yml api + mongo
+Dockerfile              многоступенчатая сборка: go build -> alpine с бинарником
+docker-compose.yml      разработка: api + mongo
+docker-compose.prod.yml прод: только api, база внешняя
+docs/openapi.yaml  OpenAPI-спецификация, вшивается в бинарник
 cmd/api            точка входа
 internal/app       инициализация приложения (конфиг, mongo, http, graceful shutdown)
 internal/config    конфиг из переменных окружения
@@ -30,25 +32,45 @@ pkg/mailer         отправка писем по SMTP
 
 ## Запуск
 
-Всё в docker (так же запускается на проде):
+Два compose-файла: для разработки и для прода.
+
+| Файл | Что поднимает | Команды |
+|---|---|---|
+| `docker-compose.yml` | API + MongoDB | `make up`, `make down`, `make logs` |
+| `docker-compose.prod.yml` | только API, база внешняя | `make prod-up`, `make prod-down`, `make prod-logs` |
+
+### Разработка
 
 ```bash
-cp .env.example .env      # задайте JWT_SECRET и остальные переменные
+cp .env.example .env      # задайте JWT_SECRET
 make up                   # собрать образ и поднять api + mongo
-make logs                 # логи приложения
-make down                 # остановить
 ```
 
-`docker compose` сам подхватывает `.env` из корня проекта. Внутри сети compose
-приложение ходит в базу по имени сервиса (`mongodb://mongo:27017`), наружу
-торчит только порт API — его можно поменять через `HTTP_PORT`.
+База поднимается рядом, приложение ходит в неё по имени сервиса
+(`mongodb://mongo:27017`) — `MONGO_URI` задавать не нужно. Порты меняются
+через `HTTP_PORT` и `MONGO_PORT`.
 
-Локально без контейнера (нужна только база):
+Без контейнера (в docker только база):
 
 ```bash
 make mongo
 make run
 ```
+
+### Продакшен
+
+```bash
+make prod-up
+```
+
+Разворачивается только API — MongoDB подключается снаружи, её адрес
+обязательно задаётся в `MONGO_URI`. Обязательные переменные (`MONGO_URI`,
+`JWT_SECRET`, `APP_PUBLIC_URL`, `FRONTEND_LOGIN_URL`, `SMTP_HOST`) не имеют
+значений по умолчанию: если какой-то нет, compose откажется стартовать
+с явным сообщением, а не поднимет сервис с полурабочей конфигурацией.
+`restart: always` и ротация логов (5 файлов по 10 МБ) включены.
+
+`docker compose` сам подхватывает `.env` из корня проекта.
 
 Пока `SMTP_HOST` пустой, письма не отправляются, а печатаются в лог —
 можно разрабатывать без почтового сервера. Указанный SMTP используется
@@ -103,6 +125,19 @@ SMTP_FROM=you@yourdomain.com
 - менять доступы админов может владелец или админ с `super_admin`;
 - владельца нельзя ни удалить, ни изменить его доступы; свои доступы менять нельзя;
 - удалить организацию может только владелец.
+
+## Документация API
+
+- Swagger UI: http://localhost:8080/docs
+- Спецификация: http://localhost:8080/openapi.yaml (исходник — `docs/openapi.yaml`)
+
+Спецификация вшита в бинарник через `go:embed`, отдельного шага генерации нет —
+файл правится руками. Адрес сервера в ней относительный (`/`), поэтому
+«Try it out» бьёт в тот же хост и порт, с которого открыта страница.
+Для защищённых ручек нажмите **Authorize** и вставьте JWT из ответа `/auth/login`.
+
+Тест `TestEveryRouteIsDocumented` обходит роутер и падает, если появился
+эндпоинт, которого нет в `docs/openapi.yaml`.
 
 ## API
 

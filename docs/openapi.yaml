@@ -1,0 +1,870 @@
+openapi: 3.0.3
+
+info:
+  title: VPN Server API
+  version: 0.1.0
+  description: |
+    API админ-панели VPN-сервиса для команд.
+
+    **Роли.** Их две: `owner` (владелец, создаёт организацию при регистрации,
+    доступ ко всему) и `admin` (доступы задаются списком `permissions`).
+    `super_admin` — не роль, а разрешение: даёт доступ ко всему, кроме удаления
+    организации.
+
+    **Авторизация.** JWT в заголовке `Authorization: Bearer <token>`.
+    Токен выдаётся при логине и при принятии приглашения.
+
+    **Регистрация.** Пароль владельца генерирует backend и отправляет письмом
+    вместе со ссылкой активации. До подтверждения почты логин отдаёт 403.
+
+servers:
+  # Относительный адрес: запросы из Swagger UI идут на тот же хост и порт,
+  # с которого открыта страница.
+  - url: /
+    description: Текущий хост
+
+tags:
+  - name: auth
+    description: Регистрация, активация, вход, приглашения
+  - name: admins
+    description: Админы организации и приглашения
+  - name: users
+    description: Пользователи VPN
+  - name: servers
+    description: VPN-серверы организации
+  - name: meta
+    description: Справочники и health-check
+
+paths:
+  /health:
+    get:
+      tags: [meta]
+      summary: Health-check
+      security: []
+      responses:
+        "200":
+          description: Сервис жив
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+
+  /api/v1/locations:
+    get:
+      tags: [meta]
+      summary: Каталог локаций для выбора при регистрации
+      description: |
+        Локации хранятся в базе (коллекция `locations`). Возвращаются только
+        активные, отсортированные по цене.
+      security: []
+      responses:
+        "200":
+          description: Список локаций
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  locations:
+                    type: array
+                    items: { $ref: "#/components/schemas/ServerLocation" }
+
+  /api/v1/permissions:
+    get:
+      tags: [meta]
+      summary: Справочник доступов и ролей
+      responses:
+        "200":
+          description: Доступные значения
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  permissions:
+                    type: array
+                    items: { $ref: "#/components/schemas/Permission" }
+                  roles:
+                    type: array
+                    items: { $ref: "#/components/schemas/Role" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/auth/register:
+    post:
+      tags: [auth]
+      summary: Регистрация команды
+      description: |
+        Создаёт организацию и её владельца. Пароль в запросе не передаётся —
+        backend генерирует его сам и отправляет письмом вместе со ссылкой
+        активации. Токен в ответе не выдаётся: сначала нужно подтвердить почту.
+
+        `total_amount` необязателен: сумму считает backend по каталогу локаций,
+        присланное значение только сверяется (при расхождении — 400).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterRequest" }
+      responses:
+        "201":
+          description: Организация создана, письмо отправлено
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegisterResult" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/EmailExists" }
+
+  /api/v1/auth/activate:
+    get:
+      tags: [auth]
+      summary: Подтверждение почты по ссылке из письма
+      description: |
+        Ссылка одноразовая и живёт `ACTIVATION_TTL` (по умолчанию 48 часов).
+        Всегда редиректит на страницу логина фронтенда:
+        `?activated=1` при успехе, `?error=invalid_activation_token` — если
+        ссылка просрочена или уже использована.
+      security: []
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "302":
+          description: Редирект на фронтенд
+          headers:
+            Location:
+              schema: { type: string }
+              example: http://localhost:3000/login?activated=1
+
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      summary: Вход в админ-панель
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Токен выдан
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthResult" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401":
+          description: Неверная пара email/пароль
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: invalid email or password }
+        "403":
+          description: Почта не подтверждена
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: email is not verified }
+
+  /api/v1/auth/invites/{token}:
+    get:
+      tags: [auth]
+      summary: Данные приглашения по токену
+      description: Нужно, чтобы показать форму принятия приглашения.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/InviteToken"
+      responses:
+        "200":
+          description: Приглашение действительно
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invite" }
+        "400": { $ref: "#/components/responses/InviteInvalid" }
+
+  /api/v1/auth/invites/{token}/accept:
+    post:
+      tags: [auth]
+      summary: Принять приглашение и создать админа
+      description: |
+        Приглашённый задаёт собственный пароль. Почта считается подтверждённой:
+        ссылка пришла на неё. В ответе сразу выдаётся токен.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/InviteToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AcceptInviteRequest" }
+      responses:
+        "201":
+          description: Админ создан, токен выдан
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthResult" }
+        "400": { $ref: "#/components/responses/InviteInvalid" }
+        "409": { $ref: "#/components/responses/EmailExists" }
+
+  /api/v1/me:
+    get:
+      tags: [auth]
+      summary: Текущий админ и его эффективные доступы
+      description: |
+        `permissions` — доступы с учётом роли: у владельца и у админа
+        с `super_admin` возвращается полный список.
+      responses:
+        "200":
+          description: Текущий пользователь
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  admin: { $ref: "#/components/schemas/Admin" }
+                  permissions:
+                    type: array
+                    items: { $ref: "#/components/schemas/Permission" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/admins:
+    get:
+      tags: [admins]
+      summary: Список админов организации
+      responses:
+        "200":
+          description: Админы
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  admins:
+                    type: array
+                    items: { $ref: "#/components/schemas/Admin" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/admins/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ObjectID"
+    patch:
+      tags: [admins]
+      summary: Изменить доступы админа
+      description: |
+        Доступно владельцу и админу с `super_admin`. Владельца менять нельзя,
+        свои доступы — тоже.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdatePermissionsRequest" }
+      responses:
+        "200":
+          description: Обновлённый админ
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Admin" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [admins]
+      summary: Удалить админа
+      description: |
+        Требует доступ `delete_admins`. Владельца удалить нельзя,
+        себя — тоже (400).
+      responses:
+        "204": { description: Админ удалён }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/admins/invites:
+    get:
+      tags: [admins]
+      summary: Список приглашений
+      description: Требует доступ `invite_admins`.
+      responses:
+        "200":
+          description: Приглашения
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invites:
+                    type: array
+                    items: { $ref: "#/components/schemas/Invite" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [admins]
+      summary: Пригласить нового админа
+      description: |
+        Требует доступ `invite_admins`. Роль не указывается — приглашённый
+        всегда становится `admin`. Нельзя выдать доступ, которого нет
+        у самого приглашающего (403).
+
+        Токен возвращается один раз: письмо с приглашением пока не отправляется,
+        ссылку нужно передать приглашённому самостоятельно.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateInviteRequest" }
+      responses:
+        "201":
+          description: Приглашение создано
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InviteResult" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/EmailExists" }
+
+  /api/v1/admins/invites/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ObjectID"
+    delete:
+      tags: [admins]
+      summary: Отозвать приглашение
+      description: Требует доступ `invite_admins`.
+      responses:
+        "204": { description: Приглашение удалено }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/users:
+    get:
+      tags: [users]
+      summary: Список пользователей
+      description: Требует доступ `manage_users`.
+      responses:
+        "200":
+          description: Пользователи
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  users:
+                    type: array
+                    items: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [users]
+      summary: Создать пользователя
+      description: |
+        Требует доступ `manage_users`. Все `server_ids` должны принадлежать
+        организации, иначе 400.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateUserRequest" }
+      responses:
+        "201":
+          description: Пользователь создан
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/EmailExists" }
+
+  /api/v1/users/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ObjectID"
+    get:
+      tags: [users]
+      summary: Пользователь по id
+      responses:
+        "200":
+          description: Пользователь
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [users]
+      summary: Обновить пользователя
+      description: Все поля опциональны, обновляются только переданные.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateUserRequest" }
+      responses:
+        "200":
+          description: Обновлённый пользователь
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/EmailExists" }
+    delete:
+      tags: [users]
+      summary: Удалить пользователя
+      responses:
+        "204": { description: Пользователь удалён }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/servers:
+    get:
+      tags: [servers]
+      summary: Список серверов
+      description: Требует доступ `manage_servers`.
+      responses:
+        "200":
+          description: Серверы
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  servers:
+                    type: array
+                    items: { $ref: "#/components/schemas/Server" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [servers]
+      summary: Добавить сервер
+      description: |
+        Требует доступ `manage_servers`. `port` по умолчанию 51820,
+        `status` — `active`, `endpoint` при отсутствии собирается как `host:port`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateServerRequest" }
+      responses:
+        "201":
+          description: Сервер добавлен
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Server" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/servers/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ObjectID"
+    get:
+      tags: [servers]
+      summary: Сервер по id
+      responses:
+        "200":
+          description: Сервер
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Server" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [servers]
+      summary: Обновить сервер
+      description: Все поля опциональны, обновляются только переданные.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateServerRequest" }
+      responses:
+        "200":
+          description: Обновлённый сервер
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Server" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [servers]
+      summary: Удалить сервер
+      responses:
+        "204": { description: Сервер удалён }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    ObjectID:
+      name: id
+      in: path
+      required: true
+      description: MongoDB ObjectID (24 hex-символа)
+      schema:
+        type: string
+        pattern: "^[0-9a-fA-F]{24}$"
+        example: 6a6e485f826620294c3d52ca
+    InviteToken:
+      name: token
+      in: path
+      required: true
+      description: Токен приглашения из ссылки
+      schema: { type: string }
+
+  responses:
+    ValidationError:
+      description: Некорректные данные запроса
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: name is required }
+    Unauthorized:
+      description: Токен отсутствует, невалиден или истёк
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: unauthorized }
+    Forbidden:
+      description: Недостаточно доступов
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: not enough permissions }
+    NotFound:
+      description: Объект не найден в этой организации
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: not found }
+    EmailExists:
+      description: Email уже занят
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: email already in use }
+    InviteInvalid:
+      description: Приглашение не найдено, просрочено или уже принято
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: "invite is invalid, expired or already accepted" }
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+
+    Role:
+      type: string
+      description: |
+        `owner` — владелец организации, доступ ко всему.
+        `admin` — доступы задаются списком `permissions`.
+      enum: [owner, admin]
+
+    Permission:
+      type: string
+      description: |
+        `super_admin` даёт доступ ко всему, кроме удаления организации.
+      enum:
+        - manage_users
+        - manage_servers
+        - invite_admins
+        - delete_admins
+        - manage_billing
+        - super_admin
+
+    ServerStatus:
+      type: string
+      enum: [active, disabled, maintenance]
+
+    ObjectId:
+      type: string
+      pattern: "^[0-9a-fA-F]{24}$"
+      example: 6a6e485f826620294c3d52ca
+
+    Admin:
+      type: object
+      properties:
+        id: { $ref: "#/components/schemas/ObjectId" }
+        organization_id: { $ref: "#/components/schemas/ObjectId" }
+        name: { type: string, example: Roman }
+        email: { type: string, format: email }
+        role: { $ref: "#/components/schemas/Role" }
+        permissions:
+          type: array
+          description: У владельца пустой — доступ определяется ролью.
+          items: { $ref: "#/components/schemas/Permission" }
+        accepted_terms: { type: boolean }
+        email_verified: { type: boolean }
+        activated_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    SelectedServer:
+      type: object
+      description: Локация, выбранная при регистрации, с ценой на тот момент.
+      properties:
+        code: { type: string, example: almaty }
+        name: { type: string, example: Алматы }
+        city: { type: string, example: Almaty }
+        country: { type: string, example: Kazakhstan }
+        price: { type: number, format: double, example: 5 }
+
+    Organization:
+      type: object
+      properties:
+        id: { $ref: "#/components/schemas/ObjectId" }
+        name: { type: string, example: Acme }
+        email: { type: string, format: email }
+        owner_id: { $ref: "#/components/schemas/ObjectId" }
+        team_size: { type: integer, example: 12 }
+        selected_servers:
+          type: array
+          items: { $ref: "#/components/schemas/SelectedServer" }
+        total_amount: { type: number, format: double, example: 12 }
+        currency: { type: string, example: USD }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ServerLocation:
+      type: object
+      description: |
+        Локация из каталога (коллекция `locations`). При первом запуске
+        каталог наполняется набором по умолчанию, дальше живёт в базе.
+        Отдаются только активные локации.
+      properties:
+        id: { $ref: "#/components/schemas/ObjectId" }
+        code: { type: string, example: frankfurt }
+        name: { type: string, example: Франкфурт }
+        city: { type: string, example: Frankfurt }
+        country: { type: string, example: Germany }
+        price_per_month: { type: number, format: double, example: 7 }
+
+    Invite:
+      type: object
+      properties:
+        id: { $ref: "#/components/schemas/ObjectId" }
+        organization_id: { $ref: "#/components/schemas/ObjectId" }
+        email: { type: string, format: email }
+        name: { type: string }
+        permissions:
+          type: array
+          items: { $ref: "#/components/schemas/Permission" }
+        invited_by: { $ref: "#/components/schemas/ObjectId" }
+        expires_at: { type: string, format: date-time }
+        accepted_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    InviteResult:
+      type: object
+      properties:
+        invite: { $ref: "#/components/schemas/Invite" }
+        token:
+          type: string
+          description: Одноразовый токен приглашения, возвращается только здесь.
+
+    WireGuardConfig:
+      type: object
+      properties:
+        private_key: { type: string }
+        public_key: { type: string }
+        address: { type: string, example: 10.0.0.2/32 }
+        dns: { type: string, example: 1.1.1.1 }
+        allowed_ips: { type: string, example: 0.0.0.0/0 }
+
+    User:
+      type: object
+      properties:
+        id: { $ref: "#/components/schemas/ObjectId" }
+        organization_id: { $ref: "#/components/schemas/ObjectId" }
+        name: { type: string, example: John }
+        email: { type: string, format: email }
+        config: { $ref: "#/components/schemas/WireGuardConfig" }
+        server_ids:
+          type: array
+          description: Серверы, доступные этому пользователю.
+          items: { $ref: "#/components/schemas/ObjectId" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Server:
+      type: object
+      properties:
+        id: { $ref: "#/components/schemas/ObjectId" }
+        organization_id: { $ref: "#/components/schemas/ObjectId" }
+        name: { type: string, example: NL-1 }
+        country: { type: string, example: Netherlands }
+        city: { type: string, example: Amsterdam }
+        host: { type: string, example: 1.2.3.4 }
+        port: { type: integer, example: 51820 }
+        public_key: { type: string }
+        endpoint: { type: string, example: 1.2.3.4:51820 }
+        status: { $ref: "#/components/schemas/ServerStatus" }
+        max_users: { type: integer, example: 100 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    RegisterRequest:
+      type: object
+      required: [name, company_email, company_name, team_size, server_codes, accepted_terms]
+      properties:
+        name: { type: string, description: Имя владельца, example: Roman }
+        company_email:
+          type: string
+          format: email
+          description: Почта компании, она же логин владельца.
+          example: team@acme.com
+        company_name: { type: string, example: Acme }
+        team_size: { type: integer, minimum: 1, example: 12 }
+        server_codes:
+          type: array
+          minItems: 1
+          description: Коды локаций из `GET /api/v1/locations`.
+          items: { type: string }
+          example: [almaty, frankfurt]
+        total_amount:
+          type: number
+          format: double
+          description: Необязательно. Сверяется с суммой по каталогу.
+          example: 12
+        accepted_terms:
+          type: boolean
+          description: Согласие с условиями, обязательно `true`.
+          example: true
+
+    RegisterResult:
+      type: object
+      properties:
+        admin: { $ref: "#/components/schemas/Admin" }
+        organization: { $ref: "#/components/schemas/Organization" }
+        email_sent:
+          type: boolean
+          description: |
+            `false` — аккаунт создан, но письмо не ушло (проблема с SMTP).
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, format: password }
+
+    AuthResult:
+      type: object
+      properties:
+        token: { type: string, description: JWT для заголовка Authorization }
+        expires_at: { type: string, format: date-time }
+        admin: { $ref: "#/components/schemas/Admin" }
+        organization: { $ref: "#/components/schemas/Organization" }
+
+    AcceptInviteRequest:
+      type: object
+      required: [password, password_confirm, accepted_terms]
+      properties:
+        name:
+          type: string
+          description: Необязательно, по умолчанию берётся из приглашения.
+        password: { type: string, format: password, minLength: 8 }
+        password_confirm: { type: string, format: password }
+        accepted_terms: { type: boolean, example: true }
+
+    CreateInviteRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+        name: { type: string }
+        permissions:
+          type: array
+          items: { $ref: "#/components/schemas/Permission" }
+          example: [manage_users, manage_servers]
+
+    UpdatePermissionsRequest:
+      type: object
+      required: [permissions]
+      properties:
+        permissions:
+          type: array
+          items: { $ref: "#/components/schemas/Permission" }
+
+    CreateUserRequest:
+      type: object
+      required: [name, email]
+      properties:
+        name: { type: string, example: John }
+        email: { type: string, format: email }
+        config: { $ref: "#/components/schemas/WireGuardConfig" }
+        server_ids:
+          type: array
+          items: { $ref: "#/components/schemas/ObjectId" }
+
+    UpdateUserRequest:
+      type: object
+      description: Обновляются только переданные поля.
+      properties:
+        name: { type: string }
+        email: { type: string, format: email }
+        config: { $ref: "#/components/schemas/WireGuardConfig" }
+        server_ids:
+          type: array
+          items: { $ref: "#/components/schemas/ObjectId" }
+
+    CreateServerRequest:
+      type: object
+      required: [name, host]
+      properties:
+        name: { type: string, example: NL-1 }
+        country: { type: string }
+        city: { type: string }
+        host: { type: string, example: 1.2.3.4 }
+        port: { type: integer, minimum: 1, maximum: 65535, default: 51820 }
+        public_key: { type: string }
+        endpoint:
+          type: string
+          description: Если пусто, собирается как `host:port`.
+        status: { $ref: "#/components/schemas/ServerStatus" }
+        max_users: { type: integer, example: 100 }
+
+    UpdateServerRequest:
+      type: object
+      description: Обновляются только переданные поля.
+      properties:
+        name: { type: string }
+        country: { type: string }
+        city: { type: string }
+        host: { type: string }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        public_key: { type: string }
+        endpoint: { type: string }
+        status: { $ref: "#/components/schemas/ServerStatus" }
+        max_users: { type: integer, minimum: 0 }
+
+security:
+  - bearerAuth: []
