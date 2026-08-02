@@ -9,11 +9,12 @@ import (
 // SelectedServer — локация, выбранная при регистрации.
 // Цена копируется из каталога на момент регистрации.
 type SelectedServer struct {
-	Code    string  `bson:"code"    json:"code"`
-	Name    string  `bson:"name"    json:"name"`
-	City    string  `bson:"city"    json:"city"`
-	Country string  `bson:"country" json:"country"`
-	Price   float64 `bson:"price"   json:"price"`
+	Code     string  `bson:"code"     json:"code"`
+	Name     string  `bson:"name"     json:"name"`
+	City     string  `bson:"city"     json:"city"`
+	Country  string  `bson:"country"  json:"country"`
+	Price    float64 `bson:"price"    json:"price"`
+	Currency string  `bson:"currency" json:"currency"`
 }
 
 // Organization — команда (тенант). Создаётся владельцем при регистрации.

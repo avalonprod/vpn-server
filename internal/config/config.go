@@ -52,6 +52,9 @@ type Config struct {
 
 	InviteTTL     time.Duration
 	ActivationTTL time.Duration
+
+	// DefaultCurrency — валюта для локаций без явного поля currency.
+	DefaultCurrency string
 }
 
 // Load читает .env (если есть) и собирает конфиг из окружения.
@@ -86,6 +89,7 @@ func Load() (*Config, error) {
 		FrontendLoginURL: env("FRONTEND_LOGIN_URL", "http://localhost:3000/login"),
 		InviteTTL:        envDuration("INVITE_TTL", 72*time.Hour),
 		ActivationTTL:    envDuration("ACTIVATION_TTL", 48*time.Hour),
+		DefaultCurrency:  strings.ToUpper(env("DEFAULT_CURRENCY", "USD")),
 	}
 
 	if cfg.JWT.Secret == "" {

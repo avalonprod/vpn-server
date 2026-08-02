@@ -39,6 +39,7 @@ type RegisterInput struct {
 	TeamSize      int      `json:"team_size"`
 	ServerCodes   []string `json:"server_codes"` // выбранные локации из каталога
 	TotalAmount   float64  `json:"total_amount"` // сумма с фронта, сверяется с каталогом
+	Currency      string   `json:"currency"`     // необязательно, тоже сверяется
 	AcceptedTerms bool     `json:"accepted_terms"`
 }
 
@@ -87,13 +88,18 @@ func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*Register
 		return nil, invalid("terms must be accepted")
 	}
 
-	selected, total, err := s.selectServers(ctx, in.ServerCodes)
+	selected, err := s.selectServers(ctx, in.ServerCodes)
 	if err != nil {
 		return nil, err
 	}
 	// Сумма с фронта — не источник правды, только сверка.
-	if in.TotalAmount != 0 && math.Abs(in.TotalAmount-total) > 0.01 {
-		return nil, invalid("total_amount does not match selected servers: expected %.2f", total)
+	if in.TotalAmount != 0 && math.Abs(in.TotalAmount-selected.Total) > 0.01 {
+		return nil, invalid("total_amount does not match selected servers: expected %.2f %s",
+			selected.Total, selected.Currency)
+	}
+	// Валюту тоже сверяем, если фронт её прислал.
+	if in.Currency != "" && normalizeCurrency(in.Currency) != selected.Currency {
+		return nil, invalid("currency does not match selected servers: expected %s", selected.Currency)
 	}
 
 	password, err := generatePassword()
@@ -142,9 +148,9 @@ func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*Register
 		Email:           email,
 		OwnerID:         ownerID,
 		TeamSize:        in.TeamSize,
-		SelectedServers: selected,
-		TotalAmount:     total,
-		Currency:        "USD",
+		SelectedServers: selected.Servers,
+		TotalAmount:     selected.Total,
+		Currency:        selected.Currency,
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}
@@ -164,11 +170,18 @@ func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*Register
 	return &RegisterResult{Admin: owner, Organization: org, EmailSent: emailSent}, nil
 }
 
+// selectedServers — результат разбора выбранных локаций.
+type selectedServers struct {
+	Servers  []model.SelectedServer
+	Total    float64
+	Currency string
+}
+
 // selectServers разворачивает коды локаций в выбранные серверы и считает сумму.
-// Каталог берётся из базы, цены копируются на момент регистрации.
-func (s *AuthService) selectServers(ctx context.Context, codes []string) ([]model.SelectedServer, float64, error) {
+// Каталог берётся из базы, цены и валюта копируются на момент регистрации.
+func (s *AuthService) selectServers(ctx context.Context, codes []string) (*selectedServers, error) {
 	if len(codes) == 0 {
-		return nil, 0, invalid("server_codes must contain at least one server")
+		return nil, invalid("server_codes must contain at least one server")
 	}
 
 	// Порядок кодов из запроса сохраняем, дубликаты убираем.
@@ -177,7 +190,7 @@ func (s *AuthService) selectServers(ctx context.Context, codes []string) ([]mode
 	for _, raw := range codes {
 		code := strings.ToLower(strings.TrimSpace(raw))
 		if code == "" {
-			return nil, 0, invalid("server_codes must not contain empty values")
+			return nil, invalid("server_codes must not contain empty values")
 		}
 		if _, ok := seen[code]; ok {
 			continue
@@ -188,7 +201,7 @@ func (s *AuthService) selectServers(ctx context.Context, codes []string) ([]mode
 
 	found, err := s.store.Locations.ListByCodes(ctx, wanted)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 
 	byCode := make(map[string]model.ServerLocation, len(found))
@@ -196,24 +209,40 @@ func (s *AuthService) selectServers(ctx context.Context, codes []string) ([]mode
 		byCode[location.Code] = location
 	}
 
-	selected := make([]model.SelectedServer, 0, len(wanted))
-	var total float64
+	result := &selectedServers{Servers: make([]model.SelectedServer, 0, len(wanted))}
 	for _, code := range wanted {
 		location, ok := byCode[code]
 		if !ok {
-			return nil, 0, invalid("unknown server code: %s", code)
+			return nil, invalid("unknown server code: %s", code)
 		}
-		selected = append(selected, model.SelectedServer{
-			Code:    location.Code,
-			Name:    location.Name,
-			City:    location.City,
-			Country: location.Country,
-			Price:   location.PricePerMonth,
+
+		currency := normalizeCurrency(location.Currency)
+		if currency == "" {
+			currency = s.cfg.DefaultCurrency
+		}
+		// Складывать цены в разных валютах нельзя.
+		if result.Currency == "" {
+			result.Currency = currency
+		} else if result.Currency != currency {
+			return nil, invalid("selected servers have different currencies: %s and %s", result.Currency, currency)
+		}
+
+		result.Servers = append(result.Servers, model.SelectedServer{
+			Code:     location.Code,
+			Name:     location.Name,
+			City:     location.City,
+			Country:  location.Country,
+			Price:    location.PricePerMonth,
+			Currency: currency,
 		})
-		total += location.PricePerMonth
+		result.Total += location.PricePerMonth
 	}
 
-	return selected, total, nil
+	return result, nil
+}
+
+func normalizeCurrency(currency string) string {
+	return strings.ToUpper(strings.TrimSpace(currency))
 }
 
 func (s *AuthService) sendActivationEmail(ctx context.Context, owner *model.Admin, org *model.Organization, password, token string) error {

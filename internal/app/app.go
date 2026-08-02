@@ -76,6 +76,7 @@ func Run() error {
 		ActivationTTL:    cfg.ActivationTTL,
 		PublicURL:        cfg.PublicURL,
 		FrontendLoginURL: cfg.FrontendLoginURL,
+		DefaultCurrency:  cfg.DefaultCurrency,
 	})
 
 	srv := &http.Server{

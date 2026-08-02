@@ -101,8 +101,9 @@ paths:
         backend генерирует его сам и отправляет письмом вместе со ссылкой
         активации. Токен в ответе не выдаётся: сначала нужно подтвердить почту.
 
-        `total_amount` необязателен: сумму считает backend по каталогу локаций,
-        присланное значение только сверяется (при расхождении — 400).
+        `total_amount` и `currency` необязательны: сумму и валюту backend берёт
+        из каталога локаций, присланные значения только сверяются
+        (при расхождении — 400).
       security: []
       requestBody:
         required: true
@@ -637,6 +638,7 @@ components:
         city: { type: string, example: Almaty }
         country: { type: string, example: Kazakhstan }
         price: { type: number, format: double, example: 5 }
+        currency: { type: string, example: USD }
 
     Organization:
       type: object
@@ -671,6 +673,12 @@ components:
         city: { type: string, example: Frankfurt }
         country: { type: string, example: Germany }
         price_per_month: { type: number, format: double, example: 7 }
+        currency:
+          type: string
+          description: |
+            Код валюты цены (ISO 4217). Если в документе не задан, подставляется
+            `DEFAULT_CURRENCY` из конфига (по умолчанию `USD`).
+          example: USD
 
     Invite:
       type: object
@@ -759,6 +767,12 @@ components:
           format: double
           description: Необязательно. Сверяется с суммой по каталогу.
           example: 12
+        currency:
+          type: string
+          description: |
+            Необязательно. Сверяется с валютой выбранных локаций.
+            Выбирать локации в разных валютах нельзя — вернётся 400.
+          example: USD
         accepted_terms:
           type: boolean
           description: Согласие с условиями, обязательно `true`.
