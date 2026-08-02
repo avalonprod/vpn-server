@@ -15,6 +15,8 @@ Go + MongoDB + JWT.
 ## Структура
 
 ```
+Dockerfile         многоступенчатая сборка: go build -> alpine с бинарником
+docker-compose.yml api + mongo
 cmd/api            точка входа
 internal/app       инициализация приложения (конфиг, mongo, http, graceful shutdown)
 internal/config    конфиг из переменных окружения
@@ -28,18 +30,31 @@ pkg/mailer         отправка писем по SMTP
 
 ## Запуск
 
+Всё в docker (так же запускается на проде):
+
 ```bash
-cp .env.example .env      # задайте JWT_SECRET
-make infra                # MongoDB + MailHog в docker (опционально)
+cp .env.example .env      # задайте JWT_SECRET и остальные переменные
+make up                   # собрать образ и поднять api + mongo
+make logs                 # логи приложения
+make down                 # остановить
+```
+
+`docker compose` сам подхватывает `.env` из корня проекта. Внутри сети compose
+приложение ходит в базу по имени сервиса (`mongodb://mongo:27017`), наружу
+торчит только порт API — его можно поменять через `HTTP_PORT`.
+
+Локально без контейнера (нужна только база):
+
+```bash
+make mongo
 make run
 ```
 
 Пока `SMTP_HOST` пустой, письма не отправляются, а печатаются в лог —
-можно разрабатывать без почтового сервера. Для локальной проверки писем
-поднимается MailHog: `SMTP_HOST=localhost`, `SMTP_PORT=1025`,
-входящие письма видны на http://localhost:8025.
+можно разрабатывать без почтового сервера. Указанный SMTP используется
+и локально, и на бою — отдельного почтового контейнера в compose нет.
 
-Для боевой отправки через Google:
+Настройки для Google:
 
 ```
 SMTP_HOST=smtp.gmail.com

@@ -1,0 +1,10 @@
+.git
+.gitignore
+.env
+.DS_Store
+bin/
+README.md
+Makefile
+docker-compose.yml
+Dockerfile
+.dockerignore

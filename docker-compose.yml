@@ -1,4 +1,31 @@
 services:
+  api:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-8080}:8080"
+    environment:
+      # Внутри сети compose база доступна по имени сервиса
+      HTTP_ADDR: ":8080"
+      MONGO_URI: ${MONGO_URI:-mongodb://mongo:27017}
+      MONGO_DB: ${MONGO_DB:-vpn}
+      APP_ENV: ${APP_ENV:-production}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL}
+      FRONTEND_LOGIN_URL: ${FRONTEND_LOGIN_URL}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_TTL: ${JWT_TTL:-24h}
+      INVITE_TTL: ${INVITE_TTL:-72h}
+      ACTIVATION_TTL: ${ACTIVATION_TTL:-48h}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME}
+      SMTP_PASSWORD: ${SMTP_PASSWORD}
+      SMTP_FROM: ${SMTP_FROM}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-VPN}
+    depends_on:
+      mongo:
+        condition: service_healthy
+
   mongo:
     image: mongo:7
     restart: unless-stopped
@@ -6,14 +33,12 @@ services:
       - "27017:27017"
     volumes:
       - mongo-data:/data/db
-
-  # Локальный SMTP для разработки: письма ловятся в UI на http://localhost:8025
-  mailhog:
-    image: mailhog/mailhog
-    restart: unless-stopped
-    ports:
-      - "1025:1025"
-      - "8025:8025"
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
 volumes:
   mongo-data:
