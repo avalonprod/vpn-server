@@ -26,9 +26,14 @@ func (s *LocationStore) ensureIndexes(ctx context.Context) error {
 	return err
 }
 
-// List возвращает активные локации каталога.
+// activeFilter отбирает локации, которые не выключены явно.
+// Документы без поля active считаются активными — каталог заполняется
+// вручную, и требовать это поле было бы лишним.
+var activeFilter = bson.M{"active": bson.M{"$ne": false}}
+
+// List возвращает локации каталога.
 func (s *LocationStore) List(ctx context.Context) ([]model.ServerLocation, error) {
-	cur, err := s.col.Find(ctx, bson.M{"active": true},
+	cur, err := s.col.Find(ctx, activeFilter,
 		options.Find().SetSort(bson.D{{Key: "price_per_month", Value: 1}, {Key: "code", Value: 1}}))
 	if err != nil {
 		return nil, fmt.Errorf("store: list locations: %w", err)
@@ -41,13 +46,16 @@ func (s *LocationStore) List(ctx context.Context) ([]model.ServerLocation, error
 	return locations, nil
 }
 
-// ListByCodes возвращает активные локации по кодам.
+// ListByCodes возвращает локации по кодам, кроме выключенных.
 func (s *LocationStore) ListByCodes(ctx context.Context, codes []string) ([]model.ServerLocation, error) {
 	if len(codes) == 0 {
 		return []model.ServerLocation{}, nil
 	}
 
-	cur, err := s.col.Find(ctx, bson.M{"code": bson.M{"$in": codes}, "active": true})
+	cur, err := s.col.Find(ctx, bson.M{
+		"code":   bson.M{"$in": codes},
+		"active": bson.M{"$ne": false},
+	})
 	if err != nil {
 		return nil, fmt.Errorf("store: list locations by codes: %w", err)
 	}
@@ -70,36 +78,4 @@ func (s *LocationStore) GetByCode(ctx context.Context, code string) (*model.Serv
 		return nil, fmt.Errorf("store: get location: %w", err)
 	}
 	return &location, nil
-}
-
-// Count считает все локации в каталоге.
-func (s *LocationStore) Count(ctx context.Context) (int64, error) {
-	n, err := s.col.CountDocuments(ctx, bson.M{})
-	if err != nil {
-		return 0, fmt.Errorf("store: count locations: %w", err)
-	}
-	return n, nil
-}
-
-// CreateMany добавляет локации. Дубликаты по code пропускаются —
-// это делает наполнение каталога безопасным при параллельном старте.
-func (s *LocationStore) CreateMany(ctx context.Context, locations []model.ServerLocation) (int, error) {
-	if len(locations) == 0 {
-		return 0, nil
-	}
-
-	docs := make([]any, 0, len(locations))
-	for i := range locations {
-		docs = append(docs, locations[i])
-	}
-
-	res, err := s.col.InsertMany(ctx, docs, options.InsertMany().SetOrdered(false))
-	inserted := 0
-	if res != nil {
-		inserted = len(res.InsertedIDs)
-	}
-	if err != nil && !isDup(err) {
-		return inserted, fmt.Errorf("store: create locations: %w", err)
-	}
-	return inserted, nil
 }
