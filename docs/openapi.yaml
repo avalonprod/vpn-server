@@ -663,6 +663,10 @@ components:
         id: { $ref: "#/components/schemas/ObjectId" }
         code: { type: string, example: frankfurt }
         name: { type: string, example: Франкфурт }
+        description:
+          type: string
+          description: Описание локации для карточки на фронтенде.
+          example: Крупнейший узел Европы, стабильный канал до всего ЕС
         city: { type: string, example: Frankfurt }
         country: { type: string, example: Germany }
         price_per_month: { type: number, format: double, example: 7 }
