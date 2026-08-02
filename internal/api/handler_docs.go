@@ -6,8 +6,6 @@ import (
 	"github.com/spaceszone/vpn-server/docs"
 )
 
-// swaggerUIPage — страница Swagger UI. Скрипты берутся с CDN,
-// сама спецификация отдаётся этим же сервисом.
 const swaggerUIPage = `<!doctype html>
 <html lang="ru">
 <head>
@@ -31,14 +29,12 @@ const swaggerUIPage = `<!doctype html>
 </body>
 </html>`
 
-// GET /openapi.yaml — сама спецификация.
 func (a *API) openAPISpec(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(docs.OpenAPI)
 }
 
-// GET /docs — Swagger UI.
 func (a *API) swaggerUI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)

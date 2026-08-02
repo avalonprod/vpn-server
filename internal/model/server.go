@@ -1,12 +1,7 @@
 package model
 
-import (
-	"time"
+import "time"
 
-	"go.mongodb.org/mongo-driver/v2/bson"
-)
-
-// ServerStatus — состояние VPN-сервера.
 type ServerStatus string
 
 const (
@@ -23,19 +18,18 @@ func (s ServerStatus) Valid() bool {
 	return false
 }
 
-// Server — VPN-сервер организации.
 type Server struct {
-	ID             bson.ObjectID `bson:"_id,omitempty"     json:"id"`
-	OrganizationID bson.ObjectID `bson:"organization_id"   json:"organization_id"`
-	Name           string        `bson:"name"              json:"name"`
-	Country        string        `bson:"country"           json:"country"`
-	City           string        `bson:"city"              json:"city"`
-	Host           string        `bson:"host"              json:"host"`
-	Port           int           `bson:"port"              json:"port"`
-	PublicKey      string        `bson:"public_key"        json:"public_key"`
-	Endpoint       string        `bson:"endpoint"          json:"endpoint"`
-	Status         ServerStatus  `bson:"status"            json:"status"`
-	MaxUsers       int           `bson:"max_users"         json:"max_users"`
-	CreatedAt      time.Time     `bson:"created_at"        json:"created_at"`
-	UpdatedAt      time.Time     `bson:"updated_at"        json:"updated_at"`
+	ID             string       `json:"id"`
+	OrganizationID string       `json:"organization_id"`
+	Name           string       `json:"name"`
+	Country        string       `json:"country"`
+	City           string       `json:"city"`
+	Host           string       `json:"host"`
+	Port           int          `json:"port"`
+	PublicKey      string       `json:"public_key"`
+	Endpoint       string       `json:"endpoint"`
+	Status         ServerStatus `json:"status"`
+	MaxUsers       int          `json:"max_users"`
+	CreatedAt      time.Time    `json:"created_at"`
+	UpdatedAt      time.Time    `json:"updated_at"`
 }

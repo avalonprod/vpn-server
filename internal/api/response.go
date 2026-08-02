@@ -3,11 +3,10 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
-
-	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/go-chi/chi/v5"
 
@@ -21,13 +20,15 @@ type errorResponse struct {
 func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
+
 	if body == nil {
 		return
 	}
-	_ = json.NewEncoder(w).Encode(body)
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		slog.Error("write response failed", "error", err)
+	}
 }
 
-// writeError переводит доменную ошибку в HTTP-ответ.
 func writeError(w http.ResponseWriter, err error) {
 	var (
 		validationErr *service.ValidationError
@@ -38,56 +39,48 @@ func writeError(w http.ResponseWriter, err error) {
 	case errors.As(err, &validationErr):
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: validationErr.Message})
 	case errors.As(err, &tooManyErr):
-		retryAfter := int(tooManyErr.RetryAfter.Round(time.Second).Seconds())
-		if retryAfter < 1 {
-			retryAfter = 1
-		}
+		retryAfter := max(int(tooManyErr.RetryAfter.Round(time.Second).Seconds()), 1)
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{
 			"error":       tooManyErr.Message,
 			"retry_after": retryAfter,
 		})
-	case errors.Is(err, service.ErrAlreadyActivated):
-		writeJSON(w, http.StatusConflict, errorResponse{Error: service.ErrAlreadyActivated.Error()})
 	case errors.Is(err, service.ErrUnauthorized):
-		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "unauthorized"})
+		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: service.ErrUnauthorized.Error()})
 	case errors.Is(err, service.ErrInvalidCredentials):
 		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: service.ErrInvalidCredentials.Error()})
 	case errors.Is(err, service.ErrForbidden):
 		writeJSON(w, http.StatusForbidden, errorResponse{Error: "not enough permissions"})
-	case errors.Is(err, service.ErrNotFound):
-		writeJSON(w, http.StatusNotFound, errorResponse{Error: "not found"})
-	case errors.Is(err, service.ErrEmailExists):
-		writeJSON(w, http.StatusConflict, errorResponse{Error: service.ErrEmailExists.Error()})
-	case errors.Is(err, service.ErrInviteInvalid):
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: service.ErrInviteInvalid.Error()})
-	case errors.Is(err, service.ErrActivationInvalid):
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: service.ErrActivationInvalid.Error()})
 	case errors.Is(err, service.ErrEmailNotVerified):
 		writeJSON(w, http.StatusForbidden, errorResponse{Error: service.ErrEmailNotVerified.Error()})
 	case errors.Is(err, service.ErrPasswordNotSet):
 		writeJSON(w, http.StatusForbidden, errorResponse{Error: service.ErrPasswordNotSet.Error()})
+	case errors.Is(err, service.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, errorResponse{Error: service.ErrNotFound.Error()})
+	case errors.Is(err, service.ErrEmailExists):
+		writeJSON(w, http.StatusConflict, errorResponse{Error: service.ErrEmailExists.Error()})
+	case errors.Is(err, service.ErrAlreadyActivated):
+		writeJSON(w, http.StatusConflict, errorResponse{Error: service.ErrAlreadyActivated.Error()})
+	case errors.Is(err, service.ErrInviteInvalid):
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: service.ErrInviteInvalid.Error()})
+	case errors.Is(err, service.ErrActivationInvalid):
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: service.ErrActivationInvalid.Error()})
 	default:
+		slog.Error("unhandled error", "error", err)
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal server error"})
 	}
 }
 
-// decodeJSON читает тело запроса в dst.
 func decodeJSON(r *http.Request, dst any) error {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
+
 	if err := dec.Decode(dst); err != nil {
 		return &service.ValidationError{Message: "invalid json body: " + err.Error()}
 	}
 	return nil
 }
 
-// objectIDParam читает ObjectID из URL.
-func objectIDParam(r *http.Request, name string) (bson.ObjectID, error) {
-	raw := chi.URLParam(r, name)
-	id, err := bson.ObjectIDFromHex(raw)
-	if err != nil {
-		return bson.NilObjectID, &service.ValidationError{Message: "invalid id: " + raw}
-	}
-	return id, nil
+func idParam(r *http.Request) string {
+	return chi.URLParam(r, "id")
 }

@@ -1,4 +1,3 @@
-// Package app собирает и запускает приложение.
 package app
 
 import (
@@ -16,9 +15,12 @@ import (
 	"github.com/spaceszone/vpn-server/internal/config"
 	"github.com/spaceszone/vpn-server/internal/service"
 	"github.com/spaceszone/vpn-server/internal/store"
+	"github.com/spaceszone/vpn-server/pkg/jwt"
 	"github.com/spaceszone/vpn-server/pkg/mailer"
 	"github.com/spaceszone/vpn-server/pkg/mongodb"
 )
+
+const shutdownTimeout = 15 * time.Second
 
 func Run() error {
 	cfg, err := config.Load()
@@ -40,11 +42,10 @@ func Run() error {
 	if err != nil {
 		return err
 	}
-
 	defer func() {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		closeCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
-		if err := mongoClient.Close(shutdownCtx); err != nil {
+		if err := mongoClient.Close(closeCtx); err != nil {
 			log.Error("mongo disconnect failed", "error", err)
 		}
 	}()
@@ -65,28 +66,34 @@ func Run() error {
 		From:     cfg.SMTP.From,
 		FromName: cfg.SMTP.FromName,
 		Timeout:  cfg.SMTP.Timeout,
+		TLS:      cfg.SMTP.TLS,
 	})
 	if cfg.SMTP.Host == "" {
 		log.Warn("smtp is not configured, activation emails will be written to the log")
 	}
 
-	services := service.New(st, mail, service.Config{
-		JWTSecret:                 cfg.JWT.Secret,
-		JWTTTL:                    cfg.JWT.TTL,
+	services := service.New(st, mail, jwt.New(cfg.JWT.Secret, cfg.JWT.TTL), service.Config{
 		InviteTTL:                 cfg.InviteTTL,
 		ActivationTTL:             cfg.ActivationTTL,
 		ResendCooldown:            cfg.ResendCooldown,
 		PublicURL:                 cfg.PublicURL,
-		FrontendLoginURL:          cfg.FrontendLoginURL,
 		FrontendCreatePasswordURL: cfg.FrontendCreatePasswordURL,
+		FrontendLoginURL:          cfg.FrontendLoginURL,
 		DefaultCurrency:           cfg.DefaultCurrency,
 	})
 
+	handler := api.New(services, api.Config{
+		AllowedOrigins: cfg.HTTP.AllowedOrigins,
+		RequestTimeout: cfg.HTTP.RequestTimeout,
+		MaxBodyBytes:   cfg.HTTP.MaxBodyBytes,
+	}).Router()
+
 	srv := &http.Server{
 		Addr:         cfg.HTTP.Addr,
-		Handler:      api.New(services).Router(),
+		Handler:      handler,
 		ReadTimeout:  cfg.HTTP.ReadTimeout,
 		WriteTimeout: cfg.HTTP.WriteTimeout,
+		IdleTimeout:  cfg.HTTP.IdleTimeout,
 	}
 
 	errCh := make(chan error, 1)
@@ -104,10 +111,12 @@ func Run() error {
 		log.Info("shutting down")
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("app: shutdown: %w", err)
 	}
+
+	services.WaitBackground()
 	return nil
 }

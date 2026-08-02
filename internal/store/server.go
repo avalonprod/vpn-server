@@ -2,8 +2,8 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -11,6 +11,53 @@ import (
 
 	"github.com/spaceszone/vpn-server/internal/model"
 )
+
+type serverDoc struct {
+	ID             bson.ObjectID `bson:"_id,omitempty"`
+	OrganizationID bson.ObjectID `bson:"organization_id"`
+	Name           string        `bson:"name"`
+	Country        string        `bson:"country"`
+	City           string        `bson:"city"`
+	Host           string        `bson:"host"`
+	Port           int           `bson:"port"`
+	PublicKey      string        `bson:"public_key"`
+	Endpoint       string        `bson:"endpoint"`
+	Status         string        `bson:"status"`
+	MaxUsers       int           `bson:"max_users"`
+	CreatedAt      time.Time     `bson:"created_at"`
+	UpdatedAt      time.Time     `bson:"updated_at"`
+}
+
+func (d serverDoc) toModel() *model.Server {
+	return &model.Server{
+		ID:             d.ID.Hex(),
+		OrganizationID: d.OrganizationID.Hex(),
+		Name:           d.Name,
+		Country:        d.Country,
+		City:           d.City,
+		Host:           d.Host,
+		Port:           d.Port,
+		PublicKey:      d.PublicKey,
+		Endpoint:       d.Endpoint,
+		Status:         model.ServerStatus(d.Status),
+		MaxUsers:       d.MaxUsers,
+		CreatedAt:      d.CreatedAt,
+		UpdatedAt:      d.UpdatedAt,
+	}
+}
+
+type ServerUpdate struct {
+	Name      *string
+	Country   *string
+	City      *string
+	Host      *string
+	Port      *int
+	PublicKey *string
+	Endpoint  *string
+	Status    *model.ServerStatus
+	MaxUsers  *int
+	UpdatedAt time.Time
+}
 
 type ServerStore struct {
 	col *mongo.Collection
@@ -24,50 +71,91 @@ func (s *ServerStore) ensureIndexes(ctx context.Context) error {
 }
 
 func (s *ServerStore) Create(ctx context.Context, srv *model.Server) error {
-	res, err := s.col.InsertOne(ctx, srv)
+	id, err := objectID(srv.ID)
 	if err != nil {
-		return fmt.Errorf("store: create server: %w", err)
+		return err
 	}
-	if id, ok := res.InsertedID.(bson.ObjectID); ok {
-		srv.ID = id
+	orgID, err := objectID(srv.OrganizationID)
+	if err != nil {
+		return err
+	}
+
+	doc := serverDoc{
+		ID:             id,
+		OrganizationID: orgID,
+		Name:           srv.Name,
+		Country:        srv.Country,
+		City:           srv.City,
+		Host:           srv.Host,
+		Port:           srv.Port,
+		PublicKey:      srv.PublicKey,
+		Endpoint:       srv.Endpoint,
+		Status:         string(srv.Status),
+		MaxUsers:       srv.MaxUsers,
+		CreatedAt:      srv.CreatedAt,
+		UpdatedAt:      srv.UpdatedAt,
+	}
+
+	if _, err := s.col.InsertOne(ctx, doc); err != nil {
+		return fmt.Errorf("store: create server: %w", err)
 	}
 	return nil
 }
 
-func (s *ServerStore) GetByID(ctx context.Context, orgID, id bson.ObjectID) (*model.Server, error) {
-	var srv model.Server
-	err := s.col.FindOne(ctx, bson.M{"_id": id, "organization_id": orgID}).Decode(&srv)
-	if errors.Is(err, mongo.ErrNoDocuments) {
-		return nil, ErrNotFound
-	}
+func (s *ServerStore) GetByID(ctx context.Context, orgID, id string) (*model.Server, error) {
+	filter, err := scopedFilter(orgID, id)
 	if err != nil {
-		return nil, fmt.Errorf("store: get server: %w", err)
+		return nil, err
 	}
-	return &srv, nil
+
+	var doc serverDoc
+	if err := s.col.FindOne(ctx, filter).Decode(&doc); err != nil {
+		return nil, decoded(err, "get server")
+	}
+	return doc.toModel(), nil
 }
 
-func (s *ServerStore) ListByOrganization(ctx context.Context, orgID bson.ObjectID) ([]model.Server, error) {
-	cur, err := s.col.Find(ctx, bson.M{"organization_id": orgID},
+func (s *ServerStore) ListByOrganization(ctx context.Context, orgID string) ([]model.Server, error) {
+	parsed, err := objectID(orgID)
+	if err != nil {
+		return nil, err
+	}
+
+	cur, err := s.col.Find(ctx, bson.M{"organization_id": parsed},
 		options.Find().SetSort(bson.D{{Key: "created_at", Value: -1}}))
 	if err != nil {
 		return nil, fmt.Errorf("store: list servers: %w", err)
 	}
 
-	servers := []model.Server{}
-	if err := cur.All(ctx, &servers); err != nil {
+	var docs []serverDoc
+	if err := cur.All(ctx, &docs); err != nil {
 		return nil, fmt.Errorf("store: list servers: %w", err)
+	}
+
+	servers := make([]model.Server, 0, len(docs))
+	for _, doc := range docs {
+		servers = append(servers, *doc.toModel())
 	}
 	return servers, nil
 }
 
-// CountByIDs считает, сколько из переданных серверов принадлежит организации.
-func (s *ServerStore) CountByIDs(ctx context.Context, orgID bson.ObjectID, ids []bson.ObjectID) (int64, error) {
+func (s *ServerStore) CountByIDs(ctx context.Context, orgID string, ids []string) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
+
+	parsedOrg, err := objectID(orgID)
+	if err != nil {
+		return 0, err
+	}
+	parsedIDs, err := objectIDs(ids)
+	if err != nil {
+		return 0, err
+	}
+
 	n, err := s.col.CountDocuments(ctx, bson.M{
-		"_id":             bson.M{"$in": ids},
-		"organization_id": orgID,
+		"_id":             bson.M{"$in": parsedIDs},
+		"organization_id": parsedOrg,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("store: count servers: %w", err)
@@ -75,8 +163,42 @@ func (s *ServerStore) CountByIDs(ctx context.Context, orgID bson.ObjectID, ids [
 	return n, nil
 }
 
-func (s *ServerStore) Update(ctx context.Context, orgID, id bson.ObjectID, set bson.M) error {
-	res, err := s.col.UpdateOne(ctx, bson.M{"_id": id, "organization_id": orgID}, bson.M{"$set": set})
+func (s *ServerStore) Update(ctx context.Context, orgID, id string, upd ServerUpdate) error {
+	filter, err := scopedFilter(orgID, id)
+	if err != nil {
+		return err
+	}
+
+	set := bson.M{"updated_at": upd.UpdatedAt}
+	if upd.Name != nil {
+		set["name"] = *upd.Name
+	}
+	if upd.Country != nil {
+		set["country"] = *upd.Country
+	}
+	if upd.City != nil {
+		set["city"] = *upd.City
+	}
+	if upd.Host != nil {
+		set["host"] = *upd.Host
+	}
+	if upd.Port != nil {
+		set["port"] = *upd.Port
+	}
+	if upd.PublicKey != nil {
+		set["public_key"] = *upd.PublicKey
+	}
+	if upd.Endpoint != nil {
+		set["endpoint"] = *upd.Endpoint
+	}
+	if upd.Status != nil {
+		set["status"] = string(*upd.Status)
+	}
+	if upd.MaxUsers != nil {
+		set["max_users"] = *upd.MaxUsers
+	}
+
+	res, err := s.col.UpdateOne(ctx, filter, bson.M{"$set": set})
 	if err != nil {
 		return fmt.Errorf("store: update server: %w", err)
 	}
@@ -86,8 +208,13 @@ func (s *ServerStore) Update(ctx context.Context, orgID, id bson.ObjectID, set b
 	return nil
 }
 
-func (s *ServerStore) Delete(ctx context.Context, orgID, id bson.ObjectID) error {
-	res, err := s.col.DeleteOne(ctx, bson.M{"_id": id, "organization_id": orgID})
+func (s *ServerStore) Delete(ctx context.Context, orgID, id string) error {
+	filter, err := scopedFilter(orgID, id)
+	if err != nil {
+		return err
+	}
+
+	res, err := s.col.DeleteOne(ctx, filter)
 	if err != nil {
 		return fmt.Errorf("store: delete server: %w", err)
 	}

@@ -653,7 +653,10 @@ components:
       name: id
       in: path
       required: true
-      description: MongoDB ObjectID (24 hex-символа)
+      description: |
+        Идентификатор объекта (24 hex-символа). Несуществующий, чужой
+        или некорректный id одинаково возвращают 404 — чтобы нельзя было
+        по коду ответа отличить чужой объект от несуществующего.
       schema:
         type: string
         pattern: "^[0-9a-fA-F]{24}$"

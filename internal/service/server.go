@@ -1,25 +1,26 @@
 package service
 
 import (
-	"context"
-	"errors"
 	"net"
 	"strconv"
 	"strings"
 	"time"
 
-	"go.mongodb.org/mongo-driver/v2/bson"
+	"context"
 
 	"github.com/spaceszone/vpn-server/internal/model"
 	"github.com/spaceszone/vpn-server/internal/store"
 )
 
-// ServerService — управление VPN-серверами организации.
+const (
+	defaultServerPort = 51820
+	maxServerUsers    = 1000000
+)
+
 type ServerService struct {
 	store *store.Store
 }
 
-// CreateServerInput — добавление сервера.
 type CreateServerInput struct {
 	Name      string             `json:"name"`
 	Country   string             `json:"country"`
@@ -32,7 +33,6 @@ type CreateServerInput struct {
 	MaxUsers  int                `json:"max_users"`
 }
 
-// UpdateServerInput — обновление сервера, все поля опциональны.
 type UpdateServerInput struct {
 	Name      *string             `json:"name"`
 	Country   *string             `json:"country"`
@@ -52,16 +52,16 @@ func (s *ServerService) List(ctx context.Context, actor *model.Admin) ([]model.S
 	return s.store.Servers.ListByOrganization(ctx, actor.OrganizationID)
 }
 
-func (s *ServerService) Get(ctx context.Context, actor *model.Admin, id bson.ObjectID) (*model.Server, error) {
+func (s *ServerService) Get(ctx context.Context, actor *model.Admin, id string) (*model.Server, error) {
 	if !actor.Can(model.PermissionManageServers) {
 		return nil, ErrForbidden
 	}
 
 	srv, err := s.store.Servers.GetByID(ctx, actor.OrganizationID, id)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, ErrNotFound
+	if err != nil {
+		return nil, notFoundOr(err)
 	}
-	return srv, err
+	return srv, nil
 }
 
 func (s *ServerService) Create(ctx context.Context, actor *model.Admin, in CreateServerInput) (*model.Server, error) {
@@ -69,20 +69,21 @@ func (s *ServerService) Create(ctx context.Context, actor *model.Admin, in Creat
 		return nil, ErrForbidden
 	}
 
-	name := strings.TrimSpace(in.Name)
-	if name == "" {
-		return nil, invalid("name is required")
+	name, err := validateName(in.Name, "name")
+	if err != nil {
+		return nil, err
 	}
-	host := strings.TrimSpace(in.Host)
-	if host == "" {
-		return nil, invalid("host is required")
+	host, err := validateName(in.Host, "host")
+	if err != nil {
+		return nil, err
 	}
+
 	port := in.Port
 	if port == 0 {
-		port = 51820
+		port = defaultServerPort
 	}
-	if port < 1 || port > 65535 {
-		return nil, invalid("port must be between 1 and 65535")
+	if err := validatePort(port); err != nil {
+		return nil, err
 	}
 
 	status := in.Status
@@ -92,9 +93,13 @@ func (s *ServerService) Create(ctx context.Context, actor *model.Admin, in Creat
 	if !status.Valid() {
 		return nil, invalid("status must be one of: active, disabled, maintenance")
 	}
+	if err := validateMaxUsers(in.MaxUsers); err != nil {
+		return nil, err
+	}
 
 	now := time.Now().UTC()
 	srv := &model.Server{
+		ID:             store.NewID(),
 		OrganizationID: actor.OrganizationID,
 		Name:           name,
 		Country:        strings.TrimSpace(in.Country),
@@ -113,82 +118,96 @@ func (s *ServerService) Create(ctx context.Context, actor *model.Admin, in Creat
 	}
 
 	if err := s.store.Servers.Create(ctx, srv); err != nil {
-		return nil, err
+		return nil, notFoundOr(err)
 	}
 	return srv, nil
 }
 
-func (s *ServerService) Update(ctx context.Context, actor *model.Admin, id bson.ObjectID, in UpdateServerInput) (*model.Server, error) {
+func (s *ServerService) Update(ctx context.Context, actor *model.Admin, id string, in UpdateServerInput) (*model.Server, error) {
 	if !actor.Can(model.PermissionManageServers) {
 		return nil, ErrForbidden
 	}
 
-	set := bson.M{"updated_at": time.Now().UTC()}
+	upd := store.ServerUpdate{
+		PublicKey: trimmed(in.PublicKey),
+		Endpoint:  trimmed(in.Endpoint),
+		Country:   trimmed(in.Country),
+		City:      trimmed(in.City),
+		UpdatedAt: time.Now().UTC(),
+	}
 
 	if in.Name != nil {
-		name := strings.TrimSpace(*in.Name)
-		if name == "" {
-			return nil, invalid("name cannot be empty")
+		name, err := validateName(*in.Name, "name")
+		if err != nil {
+			return nil, err
 		}
-		set["name"] = name
-	}
-	if in.Country != nil {
-		set["country"] = strings.TrimSpace(*in.Country)
-	}
-	if in.City != nil {
-		set["city"] = strings.TrimSpace(*in.City)
+		upd.Name = &name
 	}
 	if in.Host != nil {
-		host := strings.TrimSpace(*in.Host)
-		if host == "" {
-			return nil, invalid("host cannot be empty")
+		host, err := validateName(*in.Host, "host")
+		if err != nil {
+			return nil, err
 		}
-		set["host"] = host
+		upd.Host = &host
 	}
 	if in.Port != nil {
-		if *in.Port < 1 || *in.Port > 65535 {
-			return nil, invalid("port must be between 1 and 65535")
+		if err := validatePort(*in.Port); err != nil {
+			return nil, err
 		}
-		set["port"] = *in.Port
-	}
-	if in.PublicKey != nil {
-		set["public_key"] = strings.TrimSpace(*in.PublicKey)
-	}
-	if in.Endpoint != nil {
-		set["endpoint"] = strings.TrimSpace(*in.Endpoint)
+		upd.Port = in.Port
 	}
 	if in.Status != nil {
 		if !in.Status.Valid() {
 			return nil, invalid("status must be one of: active, disabled, maintenance")
 		}
-		set["status"] = *in.Status
+		upd.Status = in.Status
 	}
 	if in.MaxUsers != nil {
-		if *in.MaxUsers < 0 {
-			return nil, invalid("max_users cannot be negative")
+		if err := validateMaxUsers(*in.MaxUsers); err != nil {
+			return nil, err
 		}
-		set["max_users"] = *in.MaxUsers
+		upd.MaxUsers = in.MaxUsers
 	}
 
-	if err := s.store.Servers.Update(ctx, actor.OrganizationID, id, set); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, ErrNotFound
-		}
-		return nil, err
+	if err := s.store.Servers.Update(ctx, actor.OrganizationID, id, upd); err != nil {
+		return nil, notFoundOr(err)
 	}
 
-	return s.store.Servers.GetByID(ctx, actor.OrganizationID, id)
+	srv, err := s.store.Servers.GetByID(ctx, actor.OrganizationID, id)
+	if err != nil {
+		return nil, notFoundOr(err)
+	}
+	return srv, nil
 }
 
-func (s *ServerService) Delete(ctx context.Context, actor *model.Admin, id bson.ObjectID) error {
+func (s *ServerService) Delete(ctx context.Context, actor *model.Admin, id string) error {
 	if !actor.Can(model.PermissionManageServers) {
 		return ErrForbidden
 	}
 	if err := s.store.Servers.Delete(ctx, actor.OrganizationID, id); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return ErrNotFound
-		}
-		return err
+		return notFoundOr(err)
 	}
 	return nil
+}
+
+func validatePort(port int) error {
+	if port < 1 || port > 65535 {
+		return invalid("port must be between 1 and 65535")
+	}
+	return nil
+}
+
+func validateMaxUsers(maxUsers int) error {
+	if maxUsers < 0 || maxUsers > maxServerUsers {
+		return invalid("max_users must be between 0 and %d", maxServerUsers)
+	}
+	return nil
+}
+
+func trimmed(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	out := strings.TrimSpace(*value)
+	return &out
 }

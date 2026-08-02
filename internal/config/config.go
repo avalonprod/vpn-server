@@ -1,4 +1,3 @@
-// Package config читает настройки приложения из переменных окружения.
 package config
 
 import (
@@ -11,10 +10,16 @@ import (
 	"github.com/joho/godotenv"
 )
 
+const minJWTSecretLength = 16
+
 type HTTP struct {
-	Addr         string
-	ReadTimeout  time.Duration
-	WriteTimeout time.Duration
+	Addr           string
+	ReadTimeout    time.Duration
+	WriteTimeout   time.Duration
+	IdleTimeout    time.Duration
+	RequestTimeout time.Duration
+	MaxBodyBytes   int64
+	AllowedOrigins []string
 }
 
 type Mongo struct {
@@ -28,7 +33,6 @@ type JWT struct {
 	TTL    time.Duration
 }
 
-// SMTP — параметры почтового сервера (Gmail: smtp.gmail.com:587, App Password).
 type SMTP struct {
 	Host     string
 	Port     int
@@ -36,44 +40,40 @@ type SMTP struct {
 	Password string
 	From     string
 	FromName string
-	// Timeout — потолок на отправку одного письма.
-	Timeout time.Duration
+	Timeout  time.Duration
+	TLS      string
 }
 
 type Config struct {
-	Env   string
-	HTTP  HTTP
-	Mongo Mongo
-	JWT   JWT
-	SMTP  SMTP
-
-	// PublicURL — внешний адрес бэкенда, из него собирается ссылка активации.
-	PublicURL string
-	// FrontendCreatePasswordURL — страница фронтенда, где владелец задаёт пароль.
-	// Именно сюда ведёт кнопка активации из письма (через backend).
+	Env                       string
+	HTTP                      HTTP
+	Mongo                     Mongo
+	JWT                       JWT
+	SMTP                      SMTP
+	PublicURL                 string
 	FrontendCreatePasswordURL string
-	// FrontendLoginURL — форма логина. Туда уходят ошибки активации.
-	FrontendLoginURL string
-
-	InviteTTL     time.Duration
-	ActivationTTL time.Duration
-	// ResendCooldown — пауза между повторными отправками письма активации.
-	ResendCooldown time.Duration
-
-	// DefaultCurrency — валюта для локаций без явного поля currency.
-	DefaultCurrency string
+	FrontendLoginURL          string
+	InviteTTL                 time.Duration
+	ActivationTTL             time.Duration
+	ResendCooldown            time.Duration
+	DefaultCurrency           string
 }
 
-// Load читает .env (если есть) и собирает конфиг из окружения.
 func Load() (*Config, error) {
 	_ = godotenv.Load()
+
+	requestTimeout := envDuration("HTTP_REQUEST_TIMEOUT", 20*time.Second)
 
 	cfg := &Config{
 		Env: env("APP_ENV", "development"),
 		HTTP: HTTP{
-			Addr:         env("HTTP_ADDR", ":8080"),
-			ReadTimeout:  envDuration("HTTP_READ_TIMEOUT", 10*time.Second),
-			WriteTimeout: envDuration("HTTP_WRITE_TIMEOUT", 15*time.Second),
+			Addr:           env("HTTP_ADDR", ":8080"),
+			ReadTimeout:    envDuration("HTTP_READ_TIMEOUT", 10*time.Second),
+			WriteTimeout:   envDuration("HTTP_WRITE_TIMEOUT", requestTimeout+10*time.Second),
+			IdleTimeout:    envDuration("HTTP_IDLE_TIMEOUT", 60*time.Second),
+			RequestTimeout: requestTimeout,
+			MaxBodyBytes:   int64(envInt("HTTP_MAX_BODY_BYTES", 1<<20)),
+			AllowedOrigins: envList("CORS_ALLOWED_ORIGINS", []string{"*"}),
 		},
 		Mongo: Mongo{
 			URI:      env("MONGO_URI", "mongodb://localhost:27017"),
@@ -92,6 +92,7 @@ func Load() (*Config, error) {
 			From:     env("SMTP_FROM", ""),
 			FromName: env("SMTP_FROM_NAME", "VPN"),
 			Timeout:  envDuration("SMTP_TIMEOUT", 10*time.Second),
+			TLS:      strings.ToLower(env("SMTP_TLS", "auto")),
 		},
 		PublicURL:                 strings.TrimRight(env("APP_PUBLIC_URL", "http://localhost:8080"), "/"),
 		FrontendCreatePasswordURL: env("FRONTEND_CREATE_PASSWORD_URL", "http://localhost:3000/create-password"),
@@ -102,36 +103,73 @@ func Load() (*Config, error) {
 		DefaultCurrency:           strings.ToUpper(env("DEFAULT_CURRENCY", "USD")),
 	}
 
-	if cfg.JWT.Secret == "" {
-		return nil, errors.New("config: JWT_SECRET is required")
+	if err := cfg.validate(); err != nil {
+		return nil, err
 	}
-
 	return cfg, nil
 }
 
+func (c *Config) validate() error {
+	if c.JWT.Secret == "" {
+		return errors.New("config: JWT_SECRET is required")
+	}
+	if len(c.JWT.Secret) < minJWTSecretLength {
+		return errors.New("config: JWT_SECRET must be at least 16 characters")
+	}
+	if c.JWT.TTL <= 0 {
+		return errors.New("config: JWT_TTL must be positive")
+	}
+	if c.Mongo.URI == "" || c.Mongo.Database == "" {
+		return errors.New("config: MONGO_URI and MONGO_DB are required")
+	}
+	if c.PublicURL == "" {
+		return errors.New("config: APP_PUBLIC_URL is required")
+	}
+	return nil
+}
+
 func env(key, def string) string {
-	if v := os.Getenv(key); v != "" {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 		return v
 	}
 	return def
 }
 
+func envList(key string, def []string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return def
+	}
+
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return def
+	}
+	return out
+}
+
 func envInt(key string, def int) int {
-	if v, err := strconv.Atoi(os.Getenv(key)); err == nil {
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv(key))); err == nil && v > 0 {
 		return v
 	}
 	return def
 }
 
 func envDuration(key string, def time.Duration) time.Duration {
-	v := os.Getenv(key)
-	if v == "" {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
 		return def
 	}
-	if d, err := time.ParseDuration(v); err == nil {
+	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
 		return d
 	}
-	if secs, err := strconv.Atoi(v); err == nil {
+	if secs, err := strconv.Atoi(raw); err == nil && secs > 0 {
 		return time.Duration(secs) * time.Second
 	}
 	return def

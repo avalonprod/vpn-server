@@ -1,4 +1,3 @@
-// Package store — работа с MongoDB.
 package store
 
 import (
@@ -6,13 +5,16 @@ import (
 	"errors"
 	"fmt"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
-// ErrNotFound — документ не найден.
-var ErrNotFound = errors.New("store: not found")
+var (
+	ErrNotFound    = errors.New("store: not found")
+	ErrInvalidID   = errors.New("store: invalid id")
+	ErrEmailExists = errors.New("store: email already exists")
+)
 
-// Store собирает все коллекции приложения.
 type Store struct {
 	Organizations *OrganizationStore
 	Admins        *AdminStore
@@ -22,7 +24,6 @@ type Store struct {
 	Locations     *LocationStore
 }
 
-// New создаёт хранилища поверх базы.
 func New(db *mongo.Database) *Store {
 	return &Store{
 		Organizations: &OrganizationStore{col: db.Collection("organizations")},
@@ -34,7 +35,6 @@ func New(db *mongo.Database) *Store {
 	}
 }
 
-// EnsureIndexes создаёт необходимые индексы.
 func (s *Store) EnsureIndexes(ctx context.Context) error {
 	type indexer interface {
 		ensureIndexes(context.Context) error
@@ -48,7 +48,45 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 	return nil
 }
 
-// isDup сообщает, что нарушен уникальный индекс.
+func NewID() string {
+	return bson.NewObjectID().Hex()
+}
+
+func objectID(id string) (bson.ObjectID, error) {
+	parsed, err := bson.ObjectIDFromHex(id)
+	if err != nil {
+		return bson.NilObjectID, ErrInvalidID
+	}
+	return parsed, nil
+}
+
+func objectIDs(ids []string) ([]bson.ObjectID, error) {
+	out := make([]bson.ObjectID, 0, len(ids))
+	for _, id := range ids {
+		parsed, err := objectID(id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, parsed)
+	}
+	return out, nil
+}
+
+func hexIDs(ids []bson.ObjectID) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, id.Hex())
+	}
+	return out
+}
+
 func isDup(err error) bool {
 	return mongo.IsDuplicateKeyError(err)
+}
+
+func decoded(err error, what string) error {
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return ErrNotFound
+	}
+	return fmt.Errorf("store: %s: %w", what, err)
 }

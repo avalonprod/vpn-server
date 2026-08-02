@@ -52,6 +52,18 @@ func TestSuperAdminPermission(t *testing.T) {
 	}
 }
 
+func TestEffectivePermissions(t *testing.T) {
+	owner := &Admin{Role: RoleOwner}
+	if len(owner.EffectivePermissions()) != len(AllPermissions()) {
+		t.Fatal("owner must expose all permissions")
+	}
+
+	admin := &Admin{Role: RoleAdmin}
+	if got := admin.EffectivePermissions(); got == nil || len(got) != 0 {
+		t.Fatalf("admin without permissions must expose an empty list, got %v", got)
+	}
+}
+
 func TestNormalizePermissions(t *testing.T) {
 	got := NormalizePermissions([]Permission{
 		PermissionInviteAdmins,

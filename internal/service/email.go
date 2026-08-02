@@ -2,15 +2,9 @@ package service
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"html/template"
 )
-
-// Mailer отправляет письма. Реализация — pkg/mailer.
-type Mailer interface {
-	Send(ctx context.Context, to, subject, htmlBody string) error
-}
 
 type activationEmailData struct {
 	OwnerName     string

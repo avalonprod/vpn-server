@@ -1,4 +1,3 @@
-// Package mailer — отправка писем по SMTP (например, Gmail).
 package mailer
 
 import (
@@ -14,12 +13,14 @@ import (
 	"time"
 )
 
-// defaultTimeout — потолок на всю отправку: соединение, TLS и передачу письма.
-// Без него net/smtp может висеть до таймаутов операционной системы.
 const defaultTimeout = 10 * time.Second
 
-// Config — параметры SMTP-подключения.
-// Для Gmail: host smtp.gmail.com, port 587, password — App Password.
+const (
+	TLSAuto     = "auto"
+	TLSImplicit = "implicit"
+	TLSStartTLS = "starttls"
+)
+
 type Config struct {
 	Host     string
 	Port     int
@@ -28,17 +29,26 @@ type Config struct {
 	From     string
 	FromName string
 	Timeout  time.Duration
+	TLS      string
 }
 
-// Enabled сообщает, настроен ли SMTP.
+func (c Config) implicitTLS() bool {
+	switch c.TLS {
+	case TLSImplicit:
+		return true
+	case TLSStartTLS:
+		return false
+	default:
+		return c.Port == 465
+	}
+}
+
 func (c Config) Enabled() bool { return c.Host != "" }
 
-// Mailer отправляет письма.
 type Mailer struct {
 	cfg Config
 }
 
-// New создаёт SMTP-отправщик. Если SMTP не настроен, письма пишутся в лог.
 func New(cfg Config) *Mailer {
 	if cfg.Port == 0 {
 		cfg.Port = 587
@@ -52,11 +62,12 @@ func New(cfg Config) *Mailer {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = defaultTimeout
 	}
+	if cfg.TLS == "" {
+		cfg.TLS = TLSAuto
+	}
 	return &Mailer{cfg: cfg}
 }
 
-// Send отправляет HTML-письмо.
-// Без настроенного SMTP письмо не уходит, а логируется — удобно на разработке.
 func (m *Mailer) Send(ctx context.Context, to, subject, htmlBody string) error {
 	if !m.cfg.Enabled() {
 		slog.Warn("smtp is not configured, email was not sent",
@@ -76,7 +87,6 @@ func (m *Mailer) Send(ctx context.Context, to, subject, htmlBody string) error {
 	return nil
 }
 
-// send повторяет логику smtp.SendMail, но с таймаутами на все операции.
 func (m *Mailer) send(ctx context.Context, to string, msg []byte) error {
 	addr := net.JoinHostPort(m.cfg.Host, fmt.Sprint(m.cfg.Port))
 
@@ -87,11 +97,20 @@ func (m *Mailer) send(ctx context.Context, to string, msg []byte) error {
 	}
 	defer conn.Close()
 
-	// Дедлайн соединения закрывает и подвисания уже после установки связи.
 	if deadline, ok := ctx.Deadline(); ok {
 		if err := conn.SetDeadline(deadline); err != nil {
 			return err
 		}
+	}
+
+	tlsConfig := &tls.Config{ServerName: m.cfg.Host}
+
+	if m.cfg.implicitTLS() {
+		tlsConn := tls.Client(conn, tlsConfig)
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			return fmt.Errorf("tls handshake: %w", err)
+		}
+		conn = tlsConn
 	}
 
 	client, err := smtp.NewClient(conn, m.cfg.Host)
@@ -100,13 +119,14 @@ func (m *Mailer) send(ctx context.Context, to string, msg []byte) error {
 	}
 	defer client.Close()
 
-	if ok, _ := client.Extension("STARTTLS"); ok {
-		if err := client.StartTLS(&tls.Config{ServerName: m.cfg.Host}); err != nil {
-			return fmt.Errorf("starttls: %w", err)
+	if !m.cfg.implicitTLS() {
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			if err := client.StartTLS(tlsConfig); err != nil {
+				return fmt.Errorf("starttls: %w", err)
+			}
 		}
 	}
 
-	// Без логина авторизация не используется — это локальный релей на разработке.
 	if m.cfg.Username != "" {
 		if ok, _ := client.Extension("AUTH"); ok {
 			auth := smtp.PlainAuth("", m.cfg.Username, m.cfg.Password, m.cfg.Host)
@@ -137,7 +157,6 @@ func (m *Mailer) send(ctx context.Context, to string, msg []byte) error {
 	return client.Quit()
 }
 
-// encodeHeader кодирует заголовок с кириллицей по RFC 2047.
 func encodeHeader(value string) string {
 	return mime.QEncoding.Encode("utf-8", value)
 }
@@ -149,15 +168,12 @@ func buildMessage(fromName, from, to, subject, htmlBody string) []byte {
 	fmt.Fprintf(&b, "Subject: %s\r\n", encodeHeader(subject))
 	b.WriteString("MIME-Version: 1.0\r\n")
 	b.WriteString("Content-Type: text/html; charset=\"UTF-8\"\r\n")
-	// Тело с кириллицей кодируем в base64: SMTP рассчитан на 7 бит,
-	// иначе часть серверов режет или искажает письмо.
 	b.WriteString("Content-Transfer-Encoding: base64\r\n")
 	b.WriteString("\r\n")
 	b.WriteString(encodeBase64Body(htmlBody))
 	return []byte(b.String())
 }
 
-// encodeBase64Body кодирует тело и режет на строки по 76 символов.
 func encodeBase64Body(body string) string {
 	const lineLen = 76
 

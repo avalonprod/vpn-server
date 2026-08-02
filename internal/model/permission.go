@@ -1,13 +1,9 @@
 package model
 
-// Role — роль администратора внутри организации. Ролей всего две.
 type Role string
 
 const (
-	// RoleOwner — владелец организации, создаёт её при регистрации.
-	// Permissions у него нет: доступ ко всему, включая удаление организации.
 	RoleOwner Role = "owner"
-	// RoleAdmin — админ, доступы определяются списком Permissions.
 	RoleAdmin Role = "admin"
 )
 
@@ -19,7 +15,6 @@ func (r Role) Valid() bool {
 	return false
 }
 
-// Permission — доступ админа к разделу админ-панели.
 type Permission string
 
 const (
@@ -28,11 +23,9 @@ const (
 	PermissionInviteAdmins  Permission = "invite_admins"
 	PermissionDeleteAdmins  Permission = "delete_admins"
 	PermissionManageBilling Permission = "manage_billing"
-	// PermissionSuperAdmin даёт доступ ко всему, кроме удаления организации.
-	PermissionSuperAdmin Permission = "super_admin"
+	PermissionSuperAdmin    Permission = "super_admin"
 )
 
-// AllPermissions — полный список доступных разрешений.
 func AllPermissions() []Permission {
 	return []Permission{
 		PermissionManageUsers,
@@ -53,10 +46,10 @@ func (p Permission) Valid() bool {
 	return false
 }
 
-// NormalizePermissions убирает дубликаты и неизвестные разрешения.
 func NormalizePermissions(in []Permission) []Permission {
 	out := make([]Permission, 0, len(in))
 	seen := make(map[Permission]struct{}, len(in))
+
 	for _, p := range in {
 		if !p.Valid() {
 			continue
