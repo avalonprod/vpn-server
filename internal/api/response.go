@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/spaceszone/vpn-server/internal/service"
 )
 
@@ -49,18 +47,12 @@ func writeError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: service.ErrUnauthorized.Error()})
 	case errors.Is(err, service.ErrInvalidCredentials):
 		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: service.ErrInvalidCredentials.Error()})
-	case errors.Is(err, service.ErrForbidden):
-		writeJSON(w, http.StatusForbidden, errorResponse{Error: "not enough permissions"})
-	case errors.Is(err, service.ErrEmailNotVerified):
-		writeJSON(w, http.StatusForbidden, errorResponse{Error: service.ErrEmailNotVerified.Error()})
 	case errors.Is(err, service.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, errorResponse{Error: service.ErrNotFound.Error()})
 	case errors.Is(err, service.ErrEmailExists):
 		writeJSON(w, http.StatusConflict, errorResponse{Error: service.ErrEmailExists.Error()})
 	case errors.Is(err, service.ErrAlreadyVerified):
 		writeJSON(w, http.StatusConflict, errorResponse{Error: service.ErrAlreadyVerified.Error()})
-	case errors.Is(err, service.ErrInviteInvalid):
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: service.ErrInviteInvalid.Error()})
 	case errors.Is(err, service.ErrVerificationInvalid):
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: service.ErrVerificationInvalid.Error()})
 	default:
@@ -77,8 +69,4 @@ func decodeJSON(r *http.Request, dst any) error {
 		return &service.ValidationError{Message: "invalid json body: " + err.Error()}
 	}
 	return nil
-}
-
-func idParam(r *http.Request) string {
-	return chi.URLParam(r, "id")
 }

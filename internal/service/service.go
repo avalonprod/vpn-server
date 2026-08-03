@@ -25,18 +25,12 @@ type Config struct {
 
 type Service struct {
 	Auth      *AuthService
-	Admins    *AdminService
-	Users     *UserService
-	Servers   *ServerService
 	Locations *LocationService
 
 	background *sync.WaitGroup
 }
 
 func New(st *store.Store, mailer Mailer, tokens *jwt.Manager, cfg Config) *Service {
-	if cfg.InviteTTL <= 0 {
-		cfg.InviteTTL = 72 * time.Hour
-	}
 	if cfg.ActivationTTL <= 0 {
 		cfg.ActivationTTL = 48 * time.Hour
 	}
@@ -57,9 +51,6 @@ func New(st *store.Store, mailer Mailer, tokens *jwt.Manager, cfg Config) *Servi
 			cfg:        cfg,
 			background: background,
 		},
-		Admins:     &AdminService{store: st, cfg: cfg},
-		Users:      &UserService{store: st},
-		Servers:    &ServerService{store: st},
 		Locations:  &LocationService{store: st, cfg: cfg},
 		background: background,
 	}

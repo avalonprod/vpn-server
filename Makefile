@@ -7,7 +7,7 @@ build:
 	go build -o bin/api ./cmd/api
 
 test:
-	go test ./...
+	go test ./tests/...
 
 lint:
 	gofmt -l .

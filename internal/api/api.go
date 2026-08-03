@@ -8,7 +8,6 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 
-	"github.com/spaceszone/vpn-server/internal/model"
 	"github.com/spaceszone/vpn-server/internal/service"
 )
 
@@ -45,7 +44,7 @@ func (a *API) Router() http.Handler {
 	r.Use(middleware.Recoverer)
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   a.cfg.AllowedOrigins,
-		AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete, http.MethodOptions},
+		AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodOptions},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
 		ExposedHeaders:   []string{"Retry-After"},
 		AllowCredentials: false,
@@ -68,48 +67,11 @@ func (a *API) Router() http.Handler {
 			r.Get("/verify", a.verifyEmail)
 			r.Post("/verify/resend", a.resendVerification)
 			r.Post("/login", a.login)
-			r.Get("/invites/{token}", a.inviteInfo)
-			r.Post("/invites/{token}/accept", a.acceptInvite)
 		})
 
 		r.Group(func(r chi.Router) {
 			r.Use(a.authenticate)
-
 			r.Get("/me", a.me)
-			r.Get("/permissions", func(w http.ResponseWriter, r *http.Request) {
-				writeJSON(w, http.StatusOK, map[string]any{
-					"permissions": model.AllPermissions(),
-					"roles":       []model.Role{model.RoleOwner, model.RoleAdmin},
-				})
-			})
-
-			r.Route("/admins", func(r chi.Router) {
-				r.Get("/", a.listAdmins)
-				r.Patch("/{id}", a.updateAdminPermissions)
-				r.Delete("/{id}", a.deleteAdmin)
-
-				r.Route("/invites", func(r chi.Router) {
-					r.Get("/", a.listInvites)
-					r.Post("/", a.createInvite)
-					r.Delete("/{id}", a.revokeInvite)
-				})
-			})
-
-			r.Route("/users", func(r chi.Router) {
-				r.Get("/", a.listUsers)
-				r.Post("/", a.createUser)
-				r.Get("/{id}", a.getUser)
-				r.Patch("/{id}", a.updateUser)
-				r.Delete("/{id}", a.deleteUser)
-			})
-
-			r.Route("/servers", func(r chi.Router) {
-				r.Get("/", a.listServers)
-				r.Post("/", a.createServer)
-				r.Get("/{id}", a.getServer)
-				r.Patch("/{id}", a.updateServer)
-				r.Delete("/{id}", a.deleteServer)
-			})
 		})
 	})
 

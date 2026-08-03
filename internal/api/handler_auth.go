@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/spaceszone/vpn-server/internal/service"
 )
 
@@ -80,36 +78,11 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (a *API) inviteInfo(w http.ResponseWriter, r *http.Request) {
-	invite, err := a.services.Auth.InviteInfo(r.Context(), chi.URLParam(r, "token"))
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, invite)
-}
-
-func (a *API) acceptInvite(w http.ResponseWriter, r *http.Request) {
-	var in service.AcceptInviteInput
-	if err := decodeJSON(r, &in); err != nil {
-		writeError(w, err)
-		return
-	}
-
-	res, err := a.services.Auth.AcceptInvite(r.Context(), chi.URLParam(r, "token"), in)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, res)
-}
-
 func (a *API) me(w http.ResponseWriter, r *http.Request) {
 	admin := adminFromContext(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"admin":        admin,
-		"permissions":  admin.EffectivePermissions(),
-		"verification": a.services.Auth.VerificationStatus(r.Context(), admin),
+		"verification": a.services.Auth.VerificationStatus(admin),
 	})
 }
 

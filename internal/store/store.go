@@ -18,9 +18,6 @@ var (
 type Store struct {
 	Organizations *OrganizationStore
 	Admins        *AdminStore
-	Invites       *InviteStore
-	Users         *UserStore
-	Servers       *ServerStore
 	Locations     *LocationStore
 }
 
@@ -28,9 +25,6 @@ func New(db *mongo.Database) *Store {
 	return &Store{
 		Organizations: &OrganizationStore{col: db.Collection("organizations")},
 		Admins:        &AdminStore{col: db.Collection("admins")},
-		Invites:       &InviteStore{col: db.Collection("invites")},
-		Users:         &UserStore{col: db.Collection("users")},
-		Servers:       &ServerStore{col: db.Collection("servers")},
 		Locations:     &LocationStore{col: db.Collection("locations")},
 	}
 }
@@ -40,7 +34,7 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		ensureIndexes(context.Context) error
 	}
 
-	for _, st := range []indexer{s.Admins, s.Invites, s.Users, s.Servers, s.Locations} {
+	for _, st := range []indexer{s.Admins, s.Locations} {
 		if err := st.ensureIndexes(ctx); err != nil {
 			return fmt.Errorf("store: ensure indexes: %w", err)
 		}
@@ -58,26 +52,6 @@ func objectID(id string) (bson.ObjectID, error) {
 		return bson.NilObjectID, ErrInvalidID
 	}
 	return parsed, nil
-}
-
-func objectIDs(ids []string) ([]bson.ObjectID, error) {
-	out := make([]bson.ObjectID, 0, len(ids))
-	for _, id := range ids {
-		parsed, err := objectID(id)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, parsed)
-	}
-	return out, nil
-}
-
-func hexIDs(ids []bson.ObjectID) []string {
-	out := make([]string, 0, len(ids))
-	for _, id := range ids {
-		out = append(out, id.Hex())
-	}
-	return out
 }
 
 func isDup(err error) bool {

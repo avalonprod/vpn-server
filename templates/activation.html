@@ -6,8 +6,8 @@
   <meta http-equiv="X-UA-Compatible" content="IE=edge" />
   <meta name="x-apple-disable-message-reformatting" />
   <meta name="format-detection" content="telephone=no, date=no, address=no, email=no" />
-  <meta name="color-scheme" content="dark" />
-  <meta name="supported-color-schemes" content="dark" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="supported-color-schemes" content="light dark" />
   <title>Активация аккаунта Contact</title>
 
   <!--[if mso]>
@@ -20,12 +20,12 @@
     </xml>
   </noscript>
   <style type="text/css">
-
     body, table, td, p, a, h1 { font-family: Arial, sans-serif !important; }
   </style>
   <![endif]-->
 
   <style type="text/css">
+    :root { color-scheme: light dark; supported-color-schemes: light dark; }
 
     body, table, td, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
     table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; border-collapse: collapse; }
@@ -33,39 +33,53 @@
     body { margin: 0 !important; padding: 0 !important; width: 100% !important; height: 100% !important; }
     a { text-decoration: none; }
 
-    [data-ogsc] .sg-body, [data-ogsb] .sg-body { background-color: #070b14 !important; }
-    [data-ogsc] .sg-card, [data-ogsb] .sg-card { background-color: #0c1220 !important; }
-    [data-ogsc] .sg-title { color: #ffffff !important; }
-    [data-ogsc] .sg-text { color: #a9b4c6 !important; }
-    [data-ogsc] .sg-muted { color: #7c8aa1 !important; }
-    [data-ogsc] .sg-btn-cell { background-color: #5b5bf0 !important; }
-    [data-ogsc] .sg-btn-cell a { color: #ffffff !important; }
-
     @media (prefers-color-scheme: dark) {
-      .sg-body { background-color: #070b14 !important; }
-      .sg-card { background-color: #0c1220 !important; }
-      .sg-title { color: #ffffff !important; }
-      .sg-text { color: #a9b4c6 !important; }
+      .sg-body      { background-color: #070b14 !important; }
+      .sg-card      { background-color: #0c1220 !important; border-color: #1e2740 !important; }
+      .sg-title     { color: #ffffff !important; }
+      .sg-text      { color: #a9b4c6 !important; }
+      .sg-strong    { color: #e2e8f0 !important; }
+      .sg-muted     { color: #7c8aa1 !important; }
+      .sg-note      { background-color: #111a2e !important; border-color: #1e2740 !important; }
+      .sg-line      { background-color: #1e2740 !important; }
+      .sg-brand     { color: #ffffff !important; }
+      .sg-brand-sub { color: #a5b4fc !important; }
+      .sg-link      { color: #a5b4fc !important; }
+      .sg-outer     { color: #5b6981 !important; }
     }
 
+    [data-ogsc] .sg-body      { background-color: #070b14 !important; }
+    [data-ogsc] .sg-card      { background-color: #0c1220 !important; border-color: #1e2740 !important; }
+    [data-ogsc] .sg-title     { color: #ffffff !important; }
+    [data-ogsc] .sg-text      { color: #a9b4c6 !important; }
+    [data-ogsc] .sg-strong    { color: #e2e8f0 !important; }
+    [data-ogsc] .sg-muted     { color: #7c8aa1 !important; }
+    [data-ogsc] .sg-note      { background-color: #111a2e !important; border-color: #1e2740 !important; }
+    [data-ogsc] .sg-line      { background-color: #1e2740 !important; }
+    [data-ogsc] .sg-brand     { color: #ffffff !important; }
+    [data-ogsc] .sg-brand-sub { color: #a5b4fc !important; }
+    [data-ogsc] .sg-link      { color: #a5b4fc !important; }
+    [data-ogsc] .sg-btn-cell  { background-color: #5b5bf0 !important; }
+    [data-ogsc] .sg-btn-cell a { color: #ffffff !important; }
+
     @media only screen and (max-width: 620px) {
-      .sg-wrap { width: 100% !important; max-width: 100% !important; }
-      .sg-pad { padding-left: 22px !important; padding-right: 22px !important; }
+      .sg-wrap  { width: 100% !important; max-width: 100% !important; }
+      .sg-pad   { padding-left: 22px !important; padding-right: 22px !important; }
       .sg-title { font-size: 24px !important; line-height: 32px !important; }
       .sg-btn a { display: block !important; padding-left: 12px !important; padding-right: 12px !important; }
     }
   </style>
 </head>
 
-<body class="sg-body" bgcolor="#070b14" style="margin:0; padding:0; width:100%; background-color:#070b14;">
+<body class="sg-body" bgcolor="#f2f4f9" style="margin:0; padding:0; width:100%; background-color:#f2f4f9;">
 
-  <div style="display:none; font-size:1px; color:#070b14; line-height:1px; max-height:0; max-width:0; opacity:0; overflow:hidden; mso-hide:all;">
+  <div style="display:none; font-size:1px; color:#f2f4f9; line-height:1px; max-height:0; max-width:0; opacity:0; overflow:hidden; mso-hide:all;">
     Подтвердите адрес, чтобы активировать аккаунт. Ссылка действует {{.ExpiresInHours}} часа.
     &#8199;&#65279;&#847; &#8199;&#65279;&#847; &#8199;&#65279;&#847; &#8199;&#65279;&#847; &#8199;&#65279;&#847; &#8199;&#65279;&#847; &#8199;&#65279;&#847;
   </div>
 
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#070b14"
-         class="sg-body" style="width:100%; background-color:#070b14;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f2f4f9"
+         class="sg-body" style="width:100%; background-color:#f2f4f9;">
     <tr>
       <td align="center" valign="top" style="padding:28px 10px;">
 
@@ -73,8 +87,8 @@
         <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0"><tr><td>
         <![endif]-->
 
-        <table role="presentation" class="sg-wrap sg-card" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="#0c1220"
-               style="width:600px; max-width:600px; background-color:#0c1220; border:1px solid #1e2740; border-radius:16px;">
+        <table role="presentation" class="sg-wrap sg-card" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff"
+               style="width:600px; max-width:600px; background-color:#ffffff; border:1px solid #e3e8f0; border-radius:16px;">
 
           <tr>
             <td class="sg-pad" align="left" valign="top" style="padding:28px 36px 0 36px;">
@@ -85,9 +99,9 @@
                     C
                   </td>
                   <td width="12" style="width:12px; font-size:1px; line-height:1px;">&nbsp;</td>
-                  <td align="left" valign="middle"
-                      style="font-family:Arial, Helvetica, sans-serif; font-size:17px; font-weight:bold; color:#ffffff; mso-line-height-rule:exactly; line-height:22px;">
-                    Contact&nbsp;<span style="font-size:12px; font-weight:normal; color:#a5b4fc;">Business</span>
+                  <td class="sg-brand" align="left" valign="middle"
+                      style="font-family:Arial, Helvetica, sans-serif; font-size:17px; font-weight:bold; color:#111827; mso-line-height-rule:exactly; line-height:22px;">
+                    Contact&nbsp;<span class="sg-brand-sub" style="font-size:12px; font-weight:normal; color:#5b5bf0;">Business</span>
                   </td>
                 </tr>
               </table>
@@ -97,7 +111,7 @@
           <tr>
             <td class="sg-pad" align="left" valign="top" style="padding:26px 36px 0 36px;">
               <h1 class="sg-title"
-                  style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:27px; line-height:34px; font-weight:bold; color:#ffffff; mso-line-height-rule:exactly;">
+                  style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:27px; line-height:34px; font-weight:bold; color:#111827; mso-line-height-rule:exactly;">
                 Подтвердите адрес почты
               </h1>
             </td>
@@ -106,9 +120,9 @@
           <tr>
             <td class="sg-pad" align="left" valign="top" style="padding:14px 36px 0 36px;">
               <p class="sg-text"
-                 style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:15px; line-height:24px; color:#a9b4c6; mso-line-height-rule:exactly;">
+                 style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:15px; line-height:24px; color:#4b5563; mso-line-height-rule:exactly;">
                 {{.Name}}, здравствуйте! Аккаунт для команды
-                <span style="color:#e2e8f0; font-weight:bold;">{{.OrganizationName}}</span> создан.
+                <span class="sg-strong" style="color:#111827; font-weight:bold;">{{.OrganizationName}}</span> создан.
                 Остался последний шаг - подтвердите этот адрес, и аккаунт станет активным.
               </p>
             </td>
@@ -145,7 +159,7 @@
           <tr>
             <td class="sg-pad" align="center" valign="top" style="padding:14px 36px 0 36px;">
               <p class="sg-muted"
-                 style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:13px; line-height:20px; color:#7c8aa1; mso-line-height-rule:exactly;">
+                 style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:13px; line-height:20px; color:#6b7280; mso-line-height-rule:exactly;">
                 Ссылка действует {{.ExpiresInHours}} часа и открывается один раз.
               </p>
             </td>
@@ -153,14 +167,14 @@
 
           <tr>
             <td class="sg-pad" align="left" valign="top" style="padding:22px 36px 0 36px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#111a2e"
-                     style="width:100%; background-color:#111a2e; border:1px solid #1e2740; border-radius:10px;">
+              <table role="presentation" class="sg-note" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f6f8fc"
+                     style="width:100%; background-color:#f6f8fc; border:1px solid #e3e8f0; border-radius:10px;">
                 <tr>
-                  <td align="left" valign="top"
-                      style="padding:14px 16px; font-family:Arial, Helvetica, sans-serif; font-size:12px; line-height:20px; color:#7c8aa1; mso-line-height-rule:exactly;">
+                  <td class="sg-muted" align="left" valign="top"
+                      style="padding:14px 16px; font-family:Arial, Helvetica, sans-serif; font-size:12px; line-height:20px; color:#6b7280; mso-line-height-rule:exactly;">
                     Кнопка не сработала? Скопируйте адрес в браузер:<br />
-                    <a href="{{.ActivationURL}}" target="_blank"
-                       style="color:#a5b4fc; text-decoration:underline; word-break:break-all;">{{.ActivationURL}}</a>
+                    <a class="sg-link" href="{{.ActivationURL}}" target="_blank"
+                       style="color:#4f46e5; text-decoration:underline; word-break:break-all;">{{.ActivationURL}}</a>
                   </td>
                 </tr>
               </table>
@@ -171,7 +185,7 @@
             <td class="sg-pad" style="padding:26px 36px 0 36px;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;">
                 <tr>
-                  <td height="1" bgcolor="#1e2740" style="height:1px; line-height:1px; font-size:1px; background-color:#1e2740;">&nbsp;</td>
+                  <td class="sg-line" height="1" bgcolor="#e3e8f0" style="height:1px; line-height:1px; font-size:1px; background-color:#e3e8f0;">&nbsp;</td>
                 </tr>
               </table>
             </td>
@@ -180,12 +194,12 @@
           <tr>
             <td class="sg-pad" align="left" valign="top" style="padding:18px 36px 30px 36px;">
               <p class="sg-muted"
-                 style="margin:0 0 12px 0; font-family:Arial, Helvetica, sans-serif; font-size:12px; line-height:20px; color:#7c8aa1; mso-line-height-rule:exactly;">
+                 style="margin:0 0 12px 0; font-family:Arial, Helvetica, sans-serif; font-size:12px; line-height:20px; color:#6b7280; mso-line-height-rule:exactly;">
                 Если вы не регистрировались в Contact, просто удалите это письмо: без подтверждения аккаунт не заработает.
               </p>
               <p class="sg-muted"
-                 style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:12px; line-height:20px; color:#7c8aa1; mso-line-height-rule:exactly;">
-                Вопросы: <a href="mailto:{{.SupportEmail}}" style="color:#a5b4fc; text-decoration:underline;">{{.SupportEmail}}</a>
+                 style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:12px; line-height:20px; color:#6b7280; mso-line-height-rule:exactly;">
+                Вопросы: <a class="sg-link" href="mailto:{{.SupportEmail}}" style="color:#4f46e5; text-decoration:underline;">{{.SupportEmail}}</a>
               </p>
             </td>
           </tr>
@@ -194,8 +208,8 @@
 
         <table role="presentation" class="sg-wrap" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px; max-width:600px;">
           <tr>
-            <td align="center" valign="top"
-                style="padding:16px 20px 0 20px; font-family:Arial, Helvetica, sans-serif; font-size:11px; line-height:18px; color:#5b6981; mso-line-height-rule:exactly;">
+            <td class="sg-outer" align="center" valign="top"
+                style="padding:16px 20px 0 20px; font-family:Arial, Helvetica, sans-serif; font-size:11px; line-height:18px; color:#9aa4b8; mso-line-height-rule:exactly;">
               Contact Business - приватная сеть для распределённых команд
             </td>
           </tr>

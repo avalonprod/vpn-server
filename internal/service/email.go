@@ -9,7 +9,7 @@ import (
 	"github.com/spaceszone/vpn-server/templates"
 )
 
-type activationEmailData struct {
+type ActivationEmailData struct {
 	Name             string
 	OrganizationName string
 	ActivationURL    string
@@ -19,8 +19,8 @@ type activationEmailData struct {
 
 var activationTemplate = template.Must(template.New("activation").Parse(templates.Activation))
 
-func renderActivationEmail(data activationEmailData) (string, error) {
-	escaped := activationEmailData{
+func RenderActivationEmail(data ActivationEmailData) (string, error) {
+	escaped := ActivationEmailData{
 		Name:             html.EscapeString(data.Name),
 		OrganizationName: html.EscapeString(data.OrganizationName),
 		ActivationURL:    html.EscapeString(data.ActivationURL),

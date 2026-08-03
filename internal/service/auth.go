@@ -40,30 +40,10 @@ type RegisterInput struct {
 	AcceptedTerms   bool   `json:"accepted_terms"`
 }
 
-type RegisterResult struct {
-	Token                    string    `json:"token"`
-	ExpiresAt                time.Time `json:"expires_at"`
-	AdminID                  string    `json:"admin_id"`
-	OrganizationID           string    `json:"organization_id"`
-	EmailVerified            bool      `json:"email_verified"`
-	ResendAvailableAt        time.Time `json:"resend_available_at"`
-	ResendAvailableInSeconds int       `json:"resend_available_in_seconds"`
-}
-
 type VerificationStatus struct {
 	EmailVerified            bool      `json:"email_verified"`
-	EmailQueued              bool      `json:"email_queued"`
-	ExpiresAt                time.Time `json:"expires_at"`
-	ExpiresInSeconds         int       `json:"expires_in_seconds"`
 	ResendAvailableAt        time.Time `json:"resend_available_at"`
 	ResendAvailableInSeconds int       `json:"resend_available_in_seconds"`
-}
-
-type AcceptInviteInput struct {
-	Name            string `json:"name"`
-	Password        string `json:"password"`
-	PasswordConfirm string `json:"password_confirm"`
-	AcceptedTerms   bool   `json:"accepted_terms"`
 }
 
 type AuthResult struct {
@@ -73,7 +53,7 @@ type AuthResult struct {
 	Organization *model.Organization `json:"organization,omitempty"`
 }
 
-func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*RegisterResult, error) {
+func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*VerificationStatus, error) {
 	companyName, err := validateName(in.CompanyName, "company_name")
 	if err != nil {
 		return nil, err
@@ -115,8 +95,6 @@ func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*Register
 		Name:                ownerName,
 		Email:               email,
 		PasswordHash:        hash,
-		Role:                model.RoleOwner,
-		Permissions:         []model.Permission{},
 		AcceptedTerms:       true,
 		ActivationTokenHash: secret.Hash(verificationToken),
 		ActivationExpiresAt: now.Add(s.cfg.ActivationTTL),
@@ -149,21 +127,8 @@ func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*Register
 
 	s.sendVerificationEmail(owner, org.Name, verificationToken)
 
-	auth, err := s.newAuthResult(owner, org)
-	if err != nil {
-		return nil, err
-	}
 	status := s.verificationStatus(owner)
-
-	return &RegisterResult{
-		Token:                    auth.Token,
-		ExpiresAt:                auth.ExpiresAt,
-		AdminID:                  owner.ID,
-		OrganizationID:           org.ID,
-		EmailVerified:            status.EmailVerified,
-		ResendAvailableAt:        status.ResendAvailableAt,
-		ResendAvailableInSeconds: status.ResendAvailableInSeconds,
-	}, nil
+	return &status, nil
 }
 
 func (s *AuthService) ResendVerification(ctx context.Context, email string) (*VerificationStatus, error) {
@@ -217,21 +182,14 @@ func (s *AuthService) VerifyEmail(ctx context.Context, token string) error {
 		return ErrVerificationInvalid
 	}
 
-	admin, err := s.store.Admins.GetByActivationTokenHash(ctx, secret.Hash(token))
+	err := s.store.Admins.ConsumeActivation(ctx, secret.Hash(token), time.Now().UTC())
 	if errors.Is(err, store.ErrNotFound) {
 		return ErrVerificationInvalid
 	}
-	if err != nil {
-		return err
-	}
-	if time.Now().UTC().After(admin.ActivationExpiresAt) {
-		return ErrVerificationInvalid
-	}
-
-	return s.store.Admins.MarkEmailVerified(ctx, admin.ID, time.Now().UTC())
+	return err
 }
 
-func (s *AuthService) VerificationStatus(ctx context.Context, actor *model.Admin) VerificationStatus {
+func (s *AuthService) VerificationStatus(actor *model.Admin) VerificationStatus {
 	return s.verificationStatus(actor)
 }
 
@@ -248,84 +206,6 @@ func (s *AuthService) Login(ctx context.Context, email, plain string) (*AuthResu
 	if !admin.HasPassword() || !password.Verify(admin.PasswordHash, plain) {
 		password.VerifyDummy()
 		return nil, ErrInvalidCredentials
-	}
-
-	org, err := s.store.Organizations.GetByID(ctx, admin.OrganizationID)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return nil, err
-	}
-
-	return s.newAuthResult(admin, org)
-}
-
-func (s *AuthService) InviteInfo(ctx context.Context, token string) (*model.Invite, error) {
-	if strings.TrimSpace(token) == "" {
-		return nil, ErrInviteInvalid
-	}
-
-	invite, err := s.store.Invites.GetByTokenHash(ctx, secret.Hash(token))
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, ErrInviteInvalid
-	}
-	if err != nil {
-		return nil, err
-	}
-	if invite.Accepted() || invite.Expired(time.Now().UTC()) {
-		return nil, ErrInviteInvalid
-	}
-	return invite, nil
-}
-
-func (s *AuthService) AcceptInvite(ctx context.Context, token string, in AcceptInviteInput) (*AuthResult, error) {
-	invite, err := s.InviteInfo(ctx, token)
-	if err != nil {
-		return nil, err
-	}
-
-	name := strings.TrimSpace(in.Name)
-	if name == "" {
-		name = invite.Name
-	}
-	name, err = validateName(name, "name")
-	if err != nil {
-		return nil, err
-	}
-	if err := validatePassword(in.Password, in.PasswordConfirm); err != nil {
-		return nil, err
-	}
-	if !in.AcceptedTerms {
-		return nil, invalid("terms must be accepted")
-	}
-
-	hash, err := password.Hash(in.Password)
-	if err != nil {
-		return nil, err
-	}
-
-	now := time.Now().UTC()
-	admin := &model.Admin{
-		ID:             store.NewID(),
-		OrganizationID: invite.OrganizationID,
-		Name:           name,
-		Email:          invite.Email,
-		PasswordHash:   hash,
-		Role:           model.RoleAdmin,
-		Permissions:    invite.Permissions,
-		AcceptedTerms:  true,
-		EmailVerified:  true,
-		ActivatedAt:    &now,
-		CreatedAt:      now,
-		UpdatedAt:      now,
-	}
-	if err := s.store.Admins.Create(ctx, admin); err != nil {
-		if errors.Is(err, store.ErrEmailExists) {
-			return nil, ErrEmailExists
-		}
-		return nil, err
-	}
-
-	if err := s.store.Invites.MarkAccepted(ctx, invite.ID, now); err != nil {
-		return nil, err
 	}
 
 	org, err := s.store.Organizations.GetByID(ctx, admin.OrganizationID)
@@ -358,7 +238,7 @@ func (s *AuthService) Authenticate(ctx context.Context, raw string) (*model.Admi
 func (s *AuthService) FrontendURL() string { return s.cfg.FrontendURL }
 
 func (s *AuthService) newAuthResult(admin *model.Admin, org *model.Organization) (*AuthResult, error) {
-	signed, expiresAt, err := s.tokens.Issue(admin.ID, admin.OrganizationID, string(admin.Role), time.Now().UTC())
+	signed, expiresAt, err := s.tokens.Issue(admin.ID, admin.OrganizationID, time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -376,29 +256,20 @@ func (s *AuthService) verificationStatus(admin *model.Admin) VerificationStatus 
 		return VerificationStatus{EmailVerified: true}
 	}
 
-	now := time.Now().UTC()
-
-	resendIn := s.cfg.ResendCooldown - now.Sub(admin.ActivationSentAt)
+	resendAt := admin.ActivationSentAt.Add(s.cfg.ResendCooldown)
+	resendIn := time.Until(resendAt)
 	if resendIn < 0 {
 		resendIn = 0
 	}
-	expiresIn := admin.ActivationExpiresAt.Sub(now)
-	if expiresIn < 0 {
-		expiresIn = 0
-	}
 
 	return VerificationStatus{
-		EmailVerified:            false,
-		EmailQueued:              true,
-		ExpiresAt:                admin.ActivationExpiresAt,
-		ExpiresInSeconds:         int(expiresIn.Round(time.Second).Seconds()),
-		ResendAvailableAt:        admin.ActivationSentAt.Add(s.cfg.ResendCooldown),
+		ResendAvailableAt:        resendAt,
 		ResendAvailableInSeconds: int(resendIn.Round(time.Second).Seconds()),
 	}
 }
 
 func (s *AuthService) sendVerificationEmail(admin *model.Admin, organizationName, token string) {
-	body, err := renderActivationEmail(activationEmailData{
+	body, err := RenderActivationEmail(ActivationEmailData{
 		Name:             admin.Name,
 		OrganizationName: organizationName,
 		ActivationURL:    s.cfg.PublicURL + "/api/v1/auth/verify?token=" + url.QueryEscape(token),

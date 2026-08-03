@@ -18,8 +18,6 @@ type adminDoc struct {
 	Name                string        `bson:"name"`
 	Email               string        `bson:"email"`
 	PasswordHash        string        `bson:"password_hash"`
-	Role                string        `bson:"role"`
-	Permissions         []string      `bson:"permissions"`
 	AcceptedTerms       bool          `bson:"accepted_terms"`
 	EmailVerified       bool          `bson:"email_verified"`
 	ActivationTokenHash string        `bson:"activation_token_hash"`
@@ -31,19 +29,12 @@ type adminDoc struct {
 }
 
 func (d adminDoc) toModel() *model.Admin {
-	permissions := make([]model.Permission, 0, len(d.Permissions))
-	for _, p := range d.Permissions {
-		permissions = append(permissions, model.Permission(p))
-	}
-
 	return &model.Admin{
 		ID:                  d.ID.Hex(),
 		OrganizationID:      d.OrganizationID.Hex(),
 		Name:                d.Name,
 		Email:               d.Email,
 		PasswordHash:        d.PasswordHash,
-		Role:                model.Role(d.Role),
-		Permissions:         permissions,
 		AcceptedTerms:       d.AcceptedTerms,
 		EmailVerified:       d.EmailVerified,
 		ActivationTokenHash: d.ActivationTokenHash,
@@ -53,14 +44,6 @@ func (d adminDoc) toModel() *model.Admin {
 		CreatedAt:           d.CreatedAt,
 		UpdatedAt:           d.UpdatedAt,
 	}
-}
-
-func permissionStrings(permissions []model.Permission) []string {
-	out := make([]string, 0, len(permissions))
-	for _, p := range permissions {
-		out = append(out, string(p))
-	}
-	return out
 }
 
 type AdminStore struct {
@@ -73,7 +56,6 @@ func (s *AdminStore) ensureIndexes(ctx context.Context) error {
 			Keys:    bson.D{{Key: "email", Value: 1}},
 			Options: options.Index().SetUnique(true),
 		},
-		{Keys: bson.D{{Key: "organization_id", Value: 1}}},
 		{Keys: bson.D{{Key: "activation_token_hash", Value: 1}}},
 	})
 	return err
@@ -95,8 +77,6 @@ func (s *AdminStore) Create(ctx context.Context, admin *model.Admin) error {
 		Name:                admin.Name,
 		Email:               admin.Email,
 		PasswordHash:        admin.PasswordHash,
-		Role:                string(admin.Role),
-		Permissions:         permissionStrings(admin.Permissions),
 		AcceptedTerms:       admin.AcceptedTerms,
 		EmailVerified:       admin.EmailVerified,
 		ActivationTokenHash: admin.ActivationTokenHash,
@@ -128,73 +108,50 @@ func (s *AdminStore) GetByEmail(ctx context.Context, email string) (*model.Admin
 	return s.findOne(ctx, bson.M{"email": email})
 }
 
-func (s *AdminStore) GetByActivationTokenHash(ctx context.Context, hash string) (*model.Admin, error) {
-	if hash == "" {
-		return nil, ErrNotFound
-	}
-	return s.findOne(ctx, bson.M{"activation_token_hash": hash})
-}
-
-func (s *AdminStore) ListByOrganization(ctx context.Context, orgID string) ([]model.Admin, error) {
-	parsed, err := objectID(orgID)
-	if err != nil {
-		return nil, err
-	}
-
-	cur, err := s.col.Find(ctx, bson.M{"organization_id": parsed},
-		options.Find().SetSort(bson.D{{Key: "created_at", Value: 1}}))
-	if err != nil {
-		return nil, fmt.Errorf("store: list admins: %w", err)
-	}
-
-	var docs []adminDoc
-	if err := cur.All(ctx, &docs); err != nil {
-		return nil, fmt.Errorf("store: list admins: %w", err)
-	}
-
-	admins := make([]model.Admin, 0, len(docs))
-	for _, doc := range docs {
-		admins = append(admins, *doc.toModel())
-	}
-	return admins, nil
-}
-
-func (s *AdminStore) UpdatePermissions(ctx context.Context, id string, permissions []model.Permission, now time.Time) error {
-	return s.update(ctx, id, bson.M{
-		"permissions": permissionStrings(permissions),
-		"updated_at":  now,
-	})
-}
-
-func (s *AdminStore) MarkEmailVerified(ctx context.Context, id string, now time.Time) error {
-	return s.update(ctx, id, bson.M{
-		"email_verified":        true,
-		"activated_at":          now,
-		"activation_token_hash": "",
-		"updated_at":            now,
-	})
-}
-
 func (s *AdminStore) RefreshActivation(ctx context.Context, id, tokenHash string, expiresAt, sentAt time.Time) error {
-	return s.update(ctx, id, bson.M{
+	parsed, err := objectID(id)
+	if err != nil {
+		return err
+	}
+
+	res, err := s.col.UpdateOne(ctx, bson.M{"_id": parsed}, bson.M{"$set": bson.M{
 		"activation_token_hash": tokenHash,
 		"activation_expires_at": expiresAt,
 		"activation_sent_at":    sentAt,
 		"updated_at":            sentAt,
-	})
+	}})
+	if err != nil {
+		return fmt.Errorf("store: refresh activation: %w", err)
+	}
+	if res.MatchedCount == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
-func (s *AdminStore) SetPassword(ctx context.Context, id, passwordHash string, activatedAt *time.Time, now time.Time) error {
-	set := bson.M{
-		"password_hash":         passwordHash,
-		"email_verified":        true,
-		"activation_token_hash": "",
-		"updated_at":            now,
+func (s *AdminStore) ConsumeActivation(ctx context.Context, tokenHash string, now time.Time) error {
+	if tokenHash == "" {
+		return ErrNotFound
 	}
-	if activatedAt != nil {
-		set["activated_at"] = *activatedAt
+
+	res, err := s.col.UpdateOne(ctx,
+		bson.M{
+			"activation_token_hash": tokenHash,
+			"activation_expires_at": bson.M{"$gt": now},
+		},
+		bson.M{"$set": bson.M{
+			"email_verified":        true,
+			"activated_at":          now,
+			"activation_token_hash": "",
+			"updated_at":            now,
+		}})
+	if err != nil {
+		return fmt.Errorf("store: consume activation: %w", err)
 	}
-	return s.update(ctx, id, set)
+	if res.MatchedCount == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *AdminStore) Delete(ctx context.Context, id string) error {
@@ -208,25 +165,6 @@ func (s *AdminStore) Delete(ctx context.Context, id string) error {
 		return fmt.Errorf("store: delete admin: %w", err)
 	}
 	if res.DeletedCount == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-func (s *AdminStore) update(ctx context.Context, id string, set bson.M) error {
-	parsed, err := objectID(id)
-	if err != nil {
-		return err
-	}
-
-	res, err := s.col.UpdateOne(ctx, bson.M{"_id": parsed}, bson.M{"$set": set})
-	if err != nil {
-		if isDup(err) {
-			return ErrEmailExists
-		}
-		return fmt.Errorf("store: update admin: %w", err)
-	}
-	if res.MatchedCount == 0 {
 		return ErrNotFound
 	}
 	return nil

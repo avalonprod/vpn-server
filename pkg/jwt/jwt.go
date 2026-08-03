@@ -13,7 +13,6 @@ var ErrInvalidToken = errors.New("jwt: invalid token")
 type Claims struct {
 	Subject        string
 	OrganizationID string
-	Role           string
 	ExpiresAt      time.Time
 }
 
@@ -31,10 +30,9 @@ func (m *Manager) TTL() time.Duration { return m.ttl }
 type claims struct {
 	jwtlib.RegisteredClaims
 	OrganizationID string `json:"org"`
-	Role           string `json:"role"`
 }
 
-func (m *Manager) Issue(subject, organizationID, role string, issuedAt time.Time) (string, time.Time, error) {
+func (m *Manager) Issue(subject, organizationID string, issuedAt time.Time) (string, time.Time, error) {
 	expiresAt := issuedAt.Add(m.ttl)
 
 	payload := &claims{
@@ -44,7 +42,6 @@ func (m *Manager) Issue(subject, organizationID, role string, issuedAt time.Time
 			ExpiresAt: jwtlib.NewNumericDate(expiresAt),
 		},
 		OrganizationID: organizationID,
-		Role:           role,
 	}
 
 	signed, err := jwtlib.NewWithClaims(jwtlib.SigningMethodHS256, payload).SignedString(m.secret)
@@ -67,7 +64,6 @@ func (m *Manager) Parse(raw string) (*Claims, error) {
 	out := &Claims{
 		Subject:        parsed.Subject,
 		OrganizationID: parsed.OrganizationID,
-		Role:           parsed.Role,
 	}
 	if parsed.ExpiresAt != nil {
 		out.ExpiresAt = parsed.ExpiresAt.Time
