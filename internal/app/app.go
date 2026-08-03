@@ -88,6 +88,7 @@ func Run() error {
 		ResendCooldown:  cfg.ResendCooldown,
 		PublicURL:       cfg.PublicURL,
 		FrontendURL:     cfg.FrontendURL,
+		SupportEmail:    cfg.SupportEmail,
 		DefaultCurrency: cfg.DefaultCurrency,
 	})
 

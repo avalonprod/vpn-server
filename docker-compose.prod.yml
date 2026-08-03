@@ -32,6 +32,7 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
       SMTP_FROM_NAME: ${SMTP_FROM_NAME:-VPN}
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
     logging:
       driver: json-file
       options:

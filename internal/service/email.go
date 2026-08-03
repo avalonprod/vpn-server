@@ -3,69 +3,34 @@ package service
 import (
 	"bytes"
 	"fmt"
-	"html/template"
+	"html"
+	"text/template"
+
+	"github.com/spaceszone/vpn-server/templates"
 )
 
-type verificationEmailData struct {
-	OwnerName       string
-	CompanyName     string
-	Login           string
-	VerificationURL string
+type activationEmailData struct {
+	Name             string
+	OrganizationName string
+	ActivationURL    string
+	ExpiresInHours   int
+	SupportEmail     string
 }
 
-var verificationEmailTemplate = template.Must(template.New("verification").Parse(`
-<!doctype html>
-<html lang="ru">
-<body style="margin:0;padding:0;background:#f4f5f7;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#1a1a1a;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f5f7;padding:32px 16px;">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:12px;padding:32px;">
-          <tr>
-            <td>
-              <h1 style="margin:0 0 16px;font-size:22px;">Здравствуйте, {{.OwnerName}}!</h1>
-              <p style="margin:0 0 24px;font-size:15px;line-height:22px;color:#4a4a4a;">
-                Аккаунт для команды <b>{{.CompanyName}}</b> создан. Подтвердите почту,
-                чтобы приглашать админов, оплачивать подписку и управлять сервисом.
-              </p>
+var activationTemplate = template.Must(template.New("activation").Parse(templates.Activation))
 
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f8fa;border-radius:8px;padding:16px;margin-bottom:24px;">
-                <tr>
-                  <td style="font-size:14px;line-height:24px;color:#1a1a1a;">
-                    Ваш логин для входа: <b>{{.Login}}</b>
-                  </td>
-                </tr>
-              </table>
+func renderActivationEmail(data activationEmailData) (string, error) {
+	escaped := activationEmailData{
+		Name:             html.EscapeString(data.Name),
+		OrganizationName: html.EscapeString(data.OrganizationName),
+		ActivationURL:    html.EscapeString(data.ActivationURL),
+		ExpiresInHours:   data.ExpiresInHours,
+		SupportEmail:     html.EscapeString(data.SupportEmail),
+	}
 
-              <table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:24px;">
-                <tr>
-                  <td align="center" style="background:#2563eb;border-radius:8px;">
-                    <a href="{{.VerificationURL}}"
-                       style="display:inline-block;padding:14px 28px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">
-                      Подтвердить почту
-                    </a>
-                  </td>
-                </tr>
-              </table>
-
-              <p style="margin:0;font-size:13px;line-height:20px;color:#8a8a8a;">
-                Если кнопка не работает, откройте ссылку:<br>
-                <a href="{{.VerificationURL}}" style="color:#2563eb;word-break:break-all;">{{.VerificationURL}}</a>
-              </p>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>
-`))
-
-func renderVerificationEmail(data verificationEmailData) (string, error) {
 	var buf bytes.Buffer
-	if err := verificationEmailTemplate.Execute(&buf, data); err != nil {
-		return "", fmt.Errorf("service: render verification email: %w", err)
+	if err := activationTemplate.Execute(&buf, escaped); err != nil {
+		return "", fmt.Errorf("service: render activation email: %w", err)
 	}
 	return buf.String(), nil
 }

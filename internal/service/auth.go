@@ -407,11 +407,12 @@ func (s *AuthService) verificationStatus(admin *model.Admin) VerificationStatus 
 }
 
 func (s *AuthService) sendVerificationEmail(admin *model.Admin, organizationName, token string) {
-	body, err := renderVerificationEmail(verificationEmailData{
-		OwnerName:       admin.Name,
-		CompanyName:     organizationName,
-		Login:           admin.Email,
-		VerificationURL: s.cfg.PublicURL + "/api/v1/auth/verify?token=" + url.QueryEscape(token),
+	body, err := renderActivationEmail(activationEmailData{
+		Name:             admin.Name,
+		OrganizationName: organizationName,
+		ActivationURL:    s.cfg.PublicURL + "/api/v1/auth/verify?token=" + url.QueryEscape(token),
+		ExpiresInHours:   int(s.cfg.ActivationTTL.Hours()),
+		SupportEmail:     s.cfg.SupportEmail,
 	})
 	if err != nil {
 		slog.Error("render verification email failed", "email", admin.Email, "error", err)
@@ -425,7 +426,7 @@ func (s *AuthService) sendVerificationEmail(admin *model.Admin, organizationName
 		ctx, cancel := context.WithTimeout(context.Background(), emailSendTimeout)
 		defer cancel()
 
-		if err := s.mailer.Send(ctx, admin.Email, "Подтверждение почты", body); err != nil {
+		if err := s.mailer.Send(ctx, admin.Email, "Активация аккаунта", body); err != nil {
 			slog.Error("verification email failed", "email", admin.Email, "error", err)
 		}
 	}()

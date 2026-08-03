@@ -52,6 +52,7 @@ type Config struct {
 	SMTP            SMTP
 	PublicURL       string
 	FrontendURL     string
+	SupportEmail    string
 	InviteTTL       time.Duration
 	ActivationTTL   time.Duration
 	ResendCooldown  time.Duration
@@ -95,10 +96,18 @@ func Load() (*Config, error) {
 		},
 		PublicURL:       strings.TrimRight(env("APP_PUBLIC_URL", "http://localhost:8080"), "/"),
 		FrontendURL:     strings.TrimRight(env("FRONTEND_URL", "http://localhost:3000"), "/"),
+		SupportEmail:    normalizeEmail(env("SUPPORT_EMAIL", "")),
 		InviteTTL:       envDuration("INVITE_TTL", 72*time.Hour),
 		ActivationTTL:   envDuration("ACTIVATION_TTL", 48*time.Hour),
 		ResendCooldown:  envDuration("ACTIVATION_RESEND_COOLDOWN", 2*time.Minute),
 		DefaultCurrency: strings.ToUpper(env("DEFAULT_CURRENCY", "USD")),
+	}
+
+	if cfg.SupportEmail == "" {
+		cfg.SupportEmail = normalizeEmail(cfg.SMTP.From)
+	}
+	if cfg.SupportEmail == "" {
+		cfg.SupportEmail = normalizeEmail(cfg.SMTP.Username)
 	}
 
 	if err := cfg.validate(); err != nil {
@@ -171,4 +180,8 @@ func envDuration(key string, def time.Duration) time.Duration {
 		return time.Duration(secs) * time.Second
 	}
 	return def
+}
+
+func normalizeEmail(value string) string {
+	return strings.ToLower(strings.TrimSpace(value))
 }

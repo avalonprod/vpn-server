@@ -19,6 +19,7 @@ type Config struct {
 	ResendCooldown  time.Duration
 	PublicURL       string
 	FrontendURL     string
+	SupportEmail    string
 	DefaultCurrency string
 }
 
