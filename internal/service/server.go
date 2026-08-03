@@ -65,6 +65,9 @@ func (s *ServerService) Get(ctx context.Context, actor *model.Admin, id string) 
 }
 
 func (s *ServerService) Create(ctx context.Context, actor *model.Admin, in CreateServerInput) (*model.Server, error) {
+	if err := requireVerifiedEmail(actor); err != nil {
+		return nil, err
+	}
 	if !actor.Can(model.PermissionManageServers) {
 		return nil, ErrForbidden
 	}
@@ -124,6 +127,9 @@ func (s *ServerService) Create(ctx context.Context, actor *model.Admin, in Creat
 }
 
 func (s *ServerService) Update(ctx context.Context, actor *model.Admin, id string, in UpdateServerInput) (*model.Server, error) {
+	if err := requireVerifiedEmail(actor); err != nil {
+		return nil, err
+	}
 	if !actor.Can(model.PermissionManageServers) {
 		return nil, ErrForbidden
 	}
@@ -181,6 +187,9 @@ func (s *ServerService) Update(ctx context.Context, actor *model.Admin, id strin
 }
 
 func (s *ServerService) Delete(ctx context.Context, actor *model.Admin, id string) error {
+	if err := requireVerifiedEmail(actor); err != nil {
+		return err
+	}
 	if !actor.Can(model.PermissionManageServers) {
 		return ErrForbidden
 	}

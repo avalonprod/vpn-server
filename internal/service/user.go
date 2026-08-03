@@ -49,6 +49,9 @@ func (s *UserService) Get(ctx context.Context, actor *model.Admin, id string) (*
 }
 
 func (s *UserService) Create(ctx context.Context, actor *model.Admin, in CreateUserInput) (*model.User, error) {
+	if err := requireVerifiedEmail(actor); err != nil {
+		return nil, err
+	}
 	if !actor.Can(model.PermissionManageUsers) {
 		return nil, ErrForbidden
 	}
@@ -88,6 +91,9 @@ func (s *UserService) Create(ctx context.Context, actor *model.Admin, in CreateU
 }
 
 func (s *UserService) Update(ctx context.Context, actor *model.Admin, id string, in UpdateUserInput) (*model.User, error) {
+	if err := requireVerifiedEmail(actor); err != nil {
+		return nil, err
+	}
 	if !actor.Can(model.PermissionManageUsers) {
 		return nil, ErrForbidden
 	}
@@ -128,6 +134,9 @@ func (s *UserService) Update(ctx context.Context, actor *model.Admin, id string,
 }
 
 func (s *UserService) Delete(ctx context.Context, actor *model.Admin, id string) error {
+	if err := requireVerifiedEmail(actor); err != nil {
+		return err
+	}
 	if !actor.Can(model.PermissionManageUsers) {
 		return ErrForbidden
 	}

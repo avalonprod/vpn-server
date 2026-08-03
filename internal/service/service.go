@@ -14,13 +14,12 @@ type Mailer interface {
 }
 
 type Config struct {
-	InviteTTL                 time.Duration
-	ActivationTTL             time.Duration
-	ResendCooldown            time.Duration
-	PublicURL                 string
-	FrontendCreatePasswordURL string
-	FrontendLoginURL          string
-	DefaultCurrency           string
+	InviteTTL        time.Duration
+	ActivationTTL    time.Duration
+	ResendCooldown   time.Duration
+	PublicURL        string
+	FrontendLoginURL string
+	DefaultCurrency  string
 }
 
 type Service struct {

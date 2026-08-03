@@ -16,7 +16,7 @@ type loginRequest struct {
 	Password string `json:"password"`
 }
 
-type resendActivationRequest struct {
+type resendVerificationRequest struct {
 	Email string `json:"email"`
 }
 
@@ -35,63 +35,34 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, res)
 }
 
-func (a *API) activate(w http.ResponseWriter, r *http.Request) {
-	token := r.URL.Query().Get("token")
-
-	if err := a.services.Auth.Activate(r.Context(), token); err != nil {
-		reason := "activation_failed"
-		if errors.Is(err, service.ErrActivationInvalid) {
-			reason = "invalid_activation_token"
+func (a *API) verifyEmail(w http.ResponseWriter, r *http.Request) {
+	if err := a.services.Auth.VerifyEmail(r.Context(), r.URL.Query().Get("token")); err != nil {
+		reason := "verification_failed"
+		if errors.Is(err, service.ErrVerificationInvalid) {
+			reason = "invalid_verification_token"
 		} else {
-			slog.Error("activation failed", "error", err)
+			slog.Error("email verification failed", "error", err)
 		}
 		redirect(w, r, a.services.Auth.FrontendLoginURL(), map[string]string{"error": reason})
 		return
 	}
 
-	redirect(w, r, a.services.Auth.FrontendCreatePasswordURL(), map[string]string{"token": token})
+	redirect(w, r, a.services.Auth.FrontendLoginURL(), map[string]string{"verified": "1"})
 }
 
-func (a *API) resendActivation(w http.ResponseWriter, r *http.Request) {
-	var in resendActivationRequest
+func (a *API) resendVerification(w http.ResponseWriter, r *http.Request) {
+	var in resendVerificationRequest
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, err)
 		return
 	}
 
-	status, err := a.services.Auth.ResendActivation(r.Context(), in.Email)
+	status, err := a.services.Auth.ResendVerification(r.Context(), in.Email)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, status)
-}
-
-func (a *API) activationInfo(w http.ResponseWriter, r *http.Request) {
-	info, err := a.services.Auth.ActivationInfo(r.Context(), chi.URLParam(r, "token"))
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, info)
-}
-
-func (a *API) setPassword(w http.ResponseWriter, r *http.Request) {
-	var in service.SetPasswordInput
-	if err := decodeJSON(r, &in); err != nil {
-		writeError(w, err)
-		return
-	}
-
-	if err := a.services.Auth.SetPassword(r.Context(), in); err != nil {
-		writeError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status":    "password_created",
-		"login_url": a.services.Auth.FrontendLoginURL(),
-	})
 }
 
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
@@ -136,8 +107,9 @@ func (a *API) acceptInvite(w http.ResponseWriter, r *http.Request) {
 func (a *API) me(w http.ResponseWriter, r *http.Request) {
 	admin := adminFromContext(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
-		"admin":       admin,
-		"permissions": admin.EffectivePermissions(),
+		"admin":        admin,
+		"permissions":  admin.EffectivePermissions(),
+		"verification": a.services.Auth.VerificationStatus(r.Context(), admin),
 	})
 }
 

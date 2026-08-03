@@ -14,9 +14,13 @@ info:
     **Авторизация.** JWT в заголовке `Authorization: Bearer <token>`.
     Токен выдаётся при логине и при принятии приглашения.
 
-    **Регистрация.** С лендинга приходят данные команды, на почту уходит письмо
-    со ссылкой активации. По ней владелец попадает на страницу создания пароля
-    и задаёт его сам. До создания пароля логин отдаёт 403.
+    **Регистрация.** Форма присылает имя, компанию, размер команды, email,
+    пароль и согласие с условиями. Аккаунт создаётся сразу, в ответе — JWT,
+    пользоваться системой можно немедленно.
+
+    **Подтверждение почты.** Параллельно уходит письмо со ссылкой. Пока почта
+    не подтверждена, доступно только чтение: любые создание, изменение
+    и удаление отдают 403 `email is not verified`. Логин при этом работает.
 
 servers:
   # Относительный адрес: запросы из Swagger UI идут на тот же хост и порт,
@@ -96,23 +100,14 @@ paths:
   /api/v1/auth/register:
     post:
       tags: [auth]
-      summary: Регистрация команды с лендинга
+      summary: Регистрация команды
       description: |
-        Создаёт организацию и её владельца. Пароля в запросе нет — на почту
-        уходит письмо со ссылкой активации, по которой владелец сам задаёт
-        пароль. Токен в ответе не выдаётся.
+        Одна форма: имя, компания, размер команды, email, пароль с подтверждением
+        и согласие с условиями. Создаёт организацию и владельца, сразу выдаёт JWT
+        и параллельно отправляет письмо для подтверждения почты.
 
-        Полный сценарий: `register` → письмо → `activate` → страница создания
-        пароля на фронтенде → `set-password` → `login`.
-
-        Сумму и валюту заказа считает backend по каталогу локаций —
-        с фронтенда приходят только коды выбранных серверов (`server_codes`).
-        Результат возвращается в `organization.total_amount` и
-        `organization.currency`. Все выбранные локации должны быть в одной
-        валюте, иначе 400.
-
-        Тело запроса разбирается строго: лишние поля (например, `total_amount`
-        или `currency`) вернут 400.
+        Пока почта не подтверждена, доступно только чтение — см. `verification`
+        в ответе. Тело запроса разбирается строго: лишние поля вернут 400.
       security: []
       requestBody:
         required: true
@@ -128,18 +123,17 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "409": { $ref: "#/components/responses/EmailExists" }
 
-  /api/v1/auth/activate:
+  /api/v1/auth/verify:
     get:
       tags: [auth]
-      summary: Кнопка «Активировать» из письма
+      summary: Кнопка «Подтвердить почту» из письма
       description: |
-        Подтверждает почту и редиректит на страницу создания пароля
-        (`FRONTEND_CREATE_PASSWORD_URL`), передавая тот же токен в query.
-        При просроченной или использованной ссылке редиректит на форму логина
-        с `?error=invalid_activation_token`.
+        Подтверждает почту и редиректит на `FRONTEND_LOGIN_URL` с `?verified=1`.
+        При просроченной или неизвестной ссылке — на тот же адрес
+        с `?error=invalid_verification_token`.
 
-        Ссылка живёт `ACTIVATION_TTL` (по умолчанию 48 часов) и гасится,
-        когда пароль создан.
+        Ссылка живёт `ACTIVATION_TTL` (по умолчанию 48 часов). Повторное
+        подтверждение уже подтверждённой почты проходит без ошибки.
       security: []
       parameters:
         - name: token
@@ -148,24 +142,24 @@ paths:
           schema: { type: string }
       responses:
         "302":
-          description: Редирект на страницу создания пароля
+          description: Редирект на фронтенд
           headers:
             Location:
               schema: { type: string }
-              example: http://localhost:3000/create-password?token=3d738ec28678d64b
+              example: http://localhost:3000/login?verified=1
 
-  /api/v1/auth/activation/resend:
+  /api/v1/auth/verify/resend:
     post:
       tags: [auth]
-      summary: Отправить письмо активации ещё раз
+      summary: Отправить письмо подтверждения ещё раз
       description: |
-        Кнопка «Отправить ещё раз» на экране «проверьте почту». Между отправками
+        Кнопка «Отправить ещё раз» в окне «перейдите по ссылке». Между отправками
         выдерживается пауза `ACTIVATION_RESEND_COOLDOWN` (по умолчанию 60 секунд):
         раньше — 429 с заголовком `Retry-After` и полем `retry_after` в теле.
 
-        Каждая отправка выдаёт новый токен, поэтому ссылки из предыдущих писем
-        перестают работать, а срок жизни отсчитывается заново. Повторять можно
-        сколько угодно раз, пока пароль не создан.
+        Каждая отправка выдаёт новый токен, ссылки из предыдущих писем перестают
+        работать, срок жизни отсчитывается заново. Повторять можно сколько угодно
+        раз, пока почта не подтверждена.
       security: []
       requestBody:
         required: true
@@ -184,7 +178,7 @@ paths:
           description: Письмо поставлено в отправку
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/ActivationStatus" }
+              schema: { $ref: "#/components/schemas/VerificationStatus" }
         "400": { $ref: "#/components/responses/ValidationError" }
         "404":
           description: Аккаунт с такой почтой не найден
@@ -193,11 +187,11 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
               example: { error: not found }
         "409":
-          description: Пароль уже создан, активация не нужна
+          description: Почта уже подтверждена
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
-              example: { error: account is already activated }
+              example: { error: email is already verified }
         "429":
           description: Слишком рано, дождитесь окончания паузы
           headers:
@@ -211,58 +205,8 @@ paths:
                 properties:
                   error:
                     type: string
-                    example: activation email was already sent, try again in 43 seconds
+                    example: verification email was already sent, try again in 43 seconds
                   retry_after: { type: integer, example: 43 }
-
-  /api/v1/auth/activation/{token}:
-    get:
-      tags: [auth]
-      summary: Данные для страницы создания пароля
-      description: |
-        Фронтенд вызывает с токеном из query-параметра, чтобы показать,
-        для кого создаётся пароль, и убедиться, что ссылка ещё жива.
-      security: []
-      parameters:
-        - name: token
-          in: path
-          required: true
-          description: Токен из ссылки активации
-          schema: { type: string }
-      responses:
-        "200":
-          description: Ссылка действительна
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActivationInfo" }
-        "400": { $ref: "#/components/responses/ActivationInvalid" }
-
-  /api/v1/auth/set-password:
-    post:
-      tags: [auth]
-      summary: Создать пароль по токену из письма
-      description: |
-        Шаг после активации: фронтенд отправляет пароль вместе с токеном.
-        Токен гасится, повторно использовать ссылку нельзя. Дальше фронтенд
-        ведёт пользователя на форму логина — в ответе есть её адрес.
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/SetPasswordRequest" }
-      responses:
-        "200":
-          description: Пароль создан
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  status: { type: string, example: password_created }
-                  login_url:
-                    type: string
-                    example: http://localhost:3000/login
-        "400": { $ref: "#/components/responses/ActivationInvalid" }
 
   /api/v1/auth/login:
     post:
@@ -357,6 +301,7 @@ paths:
                   permissions:
                     type: array
                     items: { $ref: "#/components/schemas/Permission" }
+                  verification: { $ref: "#/components/schemas/VerificationStatus" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /api/v1/admins:
@@ -682,11 +627,18 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: unauthorized }
     Forbidden:
-      description: Недостаточно доступов
+      description: |
+        Недостаточно доступов либо почта не подтверждена. Для операций
+        изменения данных почта должна быть подтверждена — иначе приходит
+        `email is not verified`.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-          example: { error: not enough permissions }
+          examples:
+            notEnoughPermissions:
+              value: { error: not enough permissions }
+            emailNotVerified:
+              value: { error: "email is not verified, confirm it via the link we sent you" }
     NotFound:
       description: Объект не найден в этой организации
       content:
@@ -699,12 +651,18 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: email already in use }
-    ActivationInvalid:
-      description: Ссылка активации не найдена, просрочена или уже использована
+    VerificationInvalid:
+      description: Ссылка подтверждения не найдена или просрочена
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-          example: { error: activation link is invalid or expired }
+          example: { error: verification link is invalid or expired }
+    EmailNotVerified:
+      description: Почта не подтверждена — изменение данных запрещено
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: "email is not verified, confirm it via the link we sent you" }
     InviteInvalid:
       description: Приглашение не найдено, просрочено или уже принято
       content:
@@ -764,17 +722,6 @@ components:
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
-    SelectedServer:
-      type: object
-      description: Локация, выбранная при регистрации, с ценой на тот момент.
-      properties:
-        code: { type: string, example: almaty }
-        name: { type: string, example: Алматы }
-        city: { type: string, example: Almaty }
-        country: { type: string, example: Kazakhstan }
-        price: { type: number, format: double, example: 5 }
-        currency: { type: string, example: USD }
-
     Organization:
       type: object
       properties:
@@ -783,11 +730,6 @@ components:
         email: { type: string, format: email }
         owner_id: { $ref: "#/components/schemas/ObjectId" }
         team_size: { type: integer, example: 12 }
-        selected_servers:
-          type: array
-          items: { $ref: "#/components/schemas/SelectedServer" }
-        total_amount: { type: number, format: double, example: 12 }
-        currency: { type: string, example: USD }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
@@ -882,22 +824,18 @@ components:
     RegisterRequest:
       type: object
       additionalProperties: false
-      required: [name, company_email, company_name, team_size, server_codes, accepted_terms]
+      required: [name, company_name, team_size, email, password, password_confirm, accepted_terms]
       properties:
         name: { type: string, description: Имя владельца, example: Roman }
-        company_email:
+        company_name: { type: string, example: Acme }
+        team_size: { type: integer, minimum: 1, maximum: 100000, example: 12 }
+        email:
           type: string
           format: email
-          description: Почта компании, она же логин владельца.
-          example: team@acme.com
-        company_name: { type: string, example: Acme }
-        team_size: { type: integer, minimum: 1, example: 12 }
-        server_codes:
-          type: array
-          minItems: 1
-          description: Коды локаций из `GET /api/v1/locations`.
-          items: { type: string }
-          example: [almaty, frankfurt]
+          description: Почта владельца, она же логин.
+          example: roman@acme.com
+        password: { type: string, format: password, minLength: 8, maxLength: 72 }
+        password_confirm: { type: string, format: password }
         accepted_terms:
           type: boolean
           description: Согласие с условиями, обязательно `true`.
@@ -908,14 +846,20 @@ components:
       properties:
         admin: { $ref: "#/components/schemas/Admin" }
         organization: { $ref: "#/components/schemas/Organization" }
-        activation: { $ref: "#/components/schemas/ActivationStatus" }
+        token: { type: string, description: JWT, выдаётся сразу }
+        expires_at: { type: string, format: date-time }
+        verification: { $ref: "#/components/schemas/VerificationStatus" }
 
-    ActivationStatus:
+    VerificationStatus:
       type: object
       description: |
-        Состояние ссылки активации: сколько она живёт и когда можно
-        запросить письмо повторно.
+        Состояние подтверждения почты: подтверждена ли, сколько живёт ссылка
+        и когда можно запросить письмо повторно. Пока `email_verified` false,
+        любые изменения данных отдают 403.
       properties:
+        email_verified:
+          type: boolean
+          description: Подтверждена ли почта.
         email_queued:
           type: boolean
           description: |
@@ -934,22 +878,6 @@ components:
           description: |
             Через сколько секунд станет доступна кнопка «Отправить ещё раз».
           example: 60
-
-    ActivationInfo:
-      type: object
-      properties:
-        email: { type: string, format: email }
-        name: { type: string, example: Roman }
-        organization_name: { type: string, example: Acme }
-        expires_at: { type: string, format: date-time }
-
-    SetPasswordRequest:
-      type: object
-      required: [token, password, password_confirm]
-      properties:
-        token: { type: string, description: Токен из ссылки активации }
-        password: { type: string, format: password, minLength: 8 }
-        password_confirm: { type: string, format: password }
 
     LoginRequest:
       type: object

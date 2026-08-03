@@ -31,6 +31,16 @@ func Run() error {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(log)
 
+	log.Info("configuration loaded",
+		"env", cfg.Env,
+		"public_url", cfg.PublicURL,
+		"frontend_login_url", cfg.FrontendLoginURL,
+		"cors_allowed_origins", cfg.HTTP.AllowedOrigins,
+		"mongo_db", cfg.Mongo.Database,
+		"smtp_host", cfg.SMTP.Host,
+		"smtp_port", cfg.SMTP.Port,
+	)
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -73,13 +83,12 @@ func Run() error {
 	}
 
 	services := service.New(st, mail, jwt.New(cfg.JWT.Secret, cfg.JWT.TTL), service.Config{
-		InviteTTL:                 cfg.InviteTTL,
-		ActivationTTL:             cfg.ActivationTTL,
-		ResendCooldown:            cfg.ResendCooldown,
-		PublicURL:                 cfg.PublicURL,
-		FrontendCreatePasswordURL: cfg.FrontendCreatePasswordURL,
-		FrontendLoginURL:          cfg.FrontendLoginURL,
-		DefaultCurrency:           cfg.DefaultCurrency,
+		InviteTTL:        cfg.InviteTTL,
+		ActivationTTL:    cfg.ActivationTTL,
+		ResendCooldown:   cfg.ResendCooldown,
+		PublicURL:        cfg.PublicURL,
+		FrontendLoginURL: cfg.FrontendLoginURL,
+		DefaultCurrency:  cfg.DefaultCurrency,
 	})
 
 	handler := api.New(services, api.Config{

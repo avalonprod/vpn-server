@@ -36,6 +36,9 @@ func (s *AdminService) List(ctx context.Context, actor *model.Admin) ([]model.Ad
 }
 
 func (s *AdminService) CreateInvite(ctx context.Context, actor *model.Admin, in CreateInviteInput) (*InviteResult, error) {
+	if err := requireVerifiedEmail(actor); err != nil {
+		return nil, err
+	}
 	if !actor.Can(model.PermissionInviteAdmins) {
 		return nil, ErrForbidden
 	}
@@ -98,6 +101,9 @@ func (s *AdminService) ListInvites(ctx context.Context, actor *model.Admin) ([]m
 }
 
 func (s *AdminService) RevokeInvite(ctx context.Context, actor *model.Admin, inviteID string) error {
+	if err := requireVerifiedEmail(actor); err != nil {
+		return err
+	}
 	if !actor.Can(model.PermissionInviteAdmins) {
 		return ErrForbidden
 	}
@@ -117,6 +123,9 @@ func (s *AdminService) RevokeInvite(ctx context.Context, actor *model.Admin, inv
 }
 
 func (s *AdminService) UpdatePermissions(ctx context.Context, actor *model.Admin, adminID string, in UpdatePermissionsInput) (*model.Admin, error) {
+	if err := requireVerifiedEmail(actor); err != nil {
+		return nil, err
+	}
 	if !actor.IsSuperAdmin() {
 		return nil, ErrForbidden
 	}
@@ -145,6 +154,9 @@ func (s *AdminService) UpdatePermissions(ctx context.Context, actor *model.Admin
 }
 
 func (s *AdminService) Delete(ctx context.Context, actor *model.Admin, adminID string) error {
+	if err := requireVerifiedEmail(actor); err != nil {
+		return err
+	}
 	if !actor.Can(model.PermissionDeleteAdmins) {
 		return ErrForbidden
 	}

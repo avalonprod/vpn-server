@@ -53,18 +53,16 @@ func writeError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusForbidden, errorResponse{Error: "not enough permissions"})
 	case errors.Is(err, service.ErrEmailNotVerified):
 		writeJSON(w, http.StatusForbidden, errorResponse{Error: service.ErrEmailNotVerified.Error()})
-	case errors.Is(err, service.ErrPasswordNotSet):
-		writeJSON(w, http.StatusForbidden, errorResponse{Error: service.ErrPasswordNotSet.Error()})
 	case errors.Is(err, service.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, errorResponse{Error: service.ErrNotFound.Error()})
 	case errors.Is(err, service.ErrEmailExists):
 		writeJSON(w, http.StatusConflict, errorResponse{Error: service.ErrEmailExists.Error()})
-	case errors.Is(err, service.ErrAlreadyActivated):
-		writeJSON(w, http.StatusConflict, errorResponse{Error: service.ErrAlreadyActivated.Error()})
+	case errors.Is(err, service.ErrAlreadyVerified):
+		writeJSON(w, http.StatusConflict, errorResponse{Error: service.ErrAlreadyVerified.Error()})
 	case errors.Is(err, service.ErrInviteInvalid):
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: service.ErrInviteInvalid.Error()})
-	case errors.Is(err, service.ErrActivationInvalid):
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: service.ErrActivationInvalid.Error()})
+	case errors.Is(err, service.ErrVerificationInvalid):
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: service.ErrVerificationInvalid.Error()})
 	default:
 		slog.Error("unhandled error", "error", err)
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal server error"})

@@ -4,20 +4,28 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/spaceszone/vpn-server/internal/model"
 )
 
 var (
-	ErrNotFound           = errors.New("not found")
-	ErrForbidden          = errors.New("forbidden")
-	ErrUnauthorized       = errors.New("unauthorized")
-	ErrEmailExists        = errors.New("email already in use")
-	ErrInvalidCredentials = errors.New("invalid email or password")
-	ErrInviteInvalid      = errors.New("invite is invalid, expired or already accepted")
-	ErrActivationInvalid  = errors.New("activation link is invalid or expired")
-	ErrEmailNotVerified   = errors.New("email is not verified")
-	ErrPasswordNotSet     = errors.New("password is not set, use the link from the activation email")
-	ErrAlreadyActivated   = errors.New("account is already activated")
+	ErrNotFound            = errors.New("not found")
+	ErrForbidden           = errors.New("forbidden")
+	ErrUnauthorized        = errors.New("unauthorized")
+	ErrEmailExists         = errors.New("email already in use")
+	ErrInvalidCredentials  = errors.New("invalid email or password")
+	ErrInviteInvalid       = errors.New("invite is invalid, expired or already accepted")
+	ErrVerificationInvalid = errors.New("verification link is invalid or expired")
+	ErrEmailNotVerified    = errors.New("email is not verified, confirm it via the link we sent you")
+	ErrAlreadyVerified     = errors.New("email is already verified")
 )
+
+func requireVerifiedEmail(actor *model.Admin) error {
+	if actor.EmailVerified {
+		return nil
+	}
+	return ErrEmailNotVerified
+}
 
 type TooManyRequestsError struct {
 	Message    string

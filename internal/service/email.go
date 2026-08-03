@@ -6,14 +6,14 @@ import (
 	"html/template"
 )
 
-type activationEmailData struct {
-	OwnerName     string
-	CompanyName   string
-	Login         string
-	ActivationURL string
+type verificationEmailData struct {
+	OwnerName       string
+	CompanyName     string
+	Login           string
+	VerificationURL string
 }
 
-var activationEmailTemplate = template.Must(template.New("activation").Parse(`
+var verificationEmailTemplate = template.Must(template.New("verification").Parse(`
 <!doctype html>
 <html lang="ru">
 <body style="margin:0;padding:0;background:#f4f5f7;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#1a1a1a;">
@@ -25,8 +25,8 @@ var activationEmailTemplate = template.Must(template.New("activation").Parse(`
             <td>
               <h1 style="margin:0 0 16px;font-size:22px;">Здравствуйте, {{.OwnerName}}!</h1>
               <p style="margin:0 0 24px;font-size:15px;line-height:22px;color:#4a4a4a;">
-                Аккаунт для команды <b>{{.CompanyName}}</b> создан. Осталось подтвердить
-                почту и придумать пароль — нажмите кнопку ниже.
+                Аккаунт для команды <b>{{.CompanyName}}</b> создан. Подтвердите почту,
+                чтобы приглашать админов, оплачивать подписку и управлять сервисом.
               </p>
 
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f8fa;border-radius:8px;padding:16px;margin-bottom:24px;">
@@ -40,9 +40,9 @@ var activationEmailTemplate = template.Must(template.New("activation").Parse(`
               <table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:24px;">
                 <tr>
                   <td align="center" style="background:#2563eb;border-radius:8px;">
-                    <a href="{{.ActivationURL}}"
+                    <a href="{{.VerificationURL}}"
                        style="display:inline-block;padding:14px 28px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">
-                      Активировать и создать пароль
+                      Подтвердить почту
                     </a>
                   </td>
                 </tr>
@@ -50,7 +50,7 @@ var activationEmailTemplate = template.Must(template.New("activation").Parse(`
 
               <p style="margin:0;font-size:13px;line-height:20px;color:#8a8a8a;">
                 Если кнопка не работает, откройте ссылку:<br>
-                <a href="{{.ActivationURL}}" style="color:#2563eb;word-break:break-all;">{{.ActivationURL}}</a>
+                <a href="{{.VerificationURL}}" style="color:#2563eb;word-break:break-all;">{{.VerificationURL}}</a>
               </p>
             </td>
           </tr>
@@ -62,10 +62,10 @@ var activationEmailTemplate = template.Must(template.New("activation").Parse(`
 </html>
 `))
 
-func renderActivationEmail(data activationEmailData) (string, error) {
+func renderVerificationEmail(data verificationEmailData) (string, error) {
 	var buf bytes.Buffer
-	if err := activationEmailTemplate.Execute(&buf, data); err != nil {
-		return "", fmt.Errorf("service: render activation email: %w", err)
+	if err := verificationEmailTemplate.Execute(&buf, data); err != nil {
+		return "", fmt.Errorf("service: render verification email: %w", err)
 	}
 	return buf.String(), nil
 }

@@ -11,52 +11,25 @@ import (
 	"github.com/spaceszone/vpn-server/internal/model"
 )
 
-type selectedServerDoc struct {
-	Code     string  `bson:"code"`
-	Name     string  `bson:"name"`
-	City     string  `bson:"city"`
-	Country  string  `bson:"country"`
-	Price    float64 `bson:"price"`
-	Currency string  `bson:"currency"`
-}
-
 type organizationDoc struct {
-	ID              bson.ObjectID       `bson:"_id,omitempty"`
-	Name            string              `bson:"name"`
-	Email           string              `bson:"email"`
-	OwnerID         bson.ObjectID       `bson:"owner_id"`
-	TeamSize        int                 `bson:"team_size"`
-	SelectedServers []selectedServerDoc `bson:"selected_servers"`
-	TotalAmount     float64             `bson:"total_amount"`
-	Currency        string              `bson:"currency"`
-	CreatedAt       time.Time           `bson:"created_at"`
-	UpdatedAt       time.Time           `bson:"updated_at"`
+	ID        bson.ObjectID `bson:"_id,omitempty"`
+	Name      string        `bson:"name"`
+	Email     string        `bson:"email"`
+	OwnerID   bson.ObjectID `bson:"owner_id"`
+	TeamSize  int           `bson:"team_size"`
+	CreatedAt time.Time     `bson:"created_at"`
+	UpdatedAt time.Time     `bson:"updated_at"`
 }
 
 func (d organizationDoc) toModel() *model.Organization {
-	servers := make([]model.SelectedServer, 0, len(d.SelectedServers))
-	for _, s := range d.SelectedServers {
-		servers = append(servers, model.SelectedServer{
-			Code:     s.Code,
-			Name:     s.Name,
-			City:     s.City,
-			Country:  s.Country,
-			Price:    s.Price,
-			Currency: s.Currency,
-		})
-	}
-
 	return &model.Organization{
-		ID:              d.ID.Hex(),
-		Name:            d.Name,
-		Email:           d.Email,
-		OwnerID:         d.OwnerID.Hex(),
-		TeamSize:        d.TeamSize,
-		SelectedServers: servers,
-		TotalAmount:     d.TotalAmount,
-		Currency:        d.Currency,
-		CreatedAt:       d.CreatedAt,
-		UpdatedAt:       d.UpdatedAt,
+		ID:        d.ID.Hex(),
+		Name:      d.Name,
+		Email:     d.Email,
+		OwnerID:   d.OwnerID.Hex(),
+		TeamSize:  d.TeamSize,
+		CreatedAt: d.CreatedAt,
+		UpdatedAt: d.UpdatedAt,
 	}
 }
 
@@ -74,29 +47,14 @@ func (s *OrganizationStore) Create(ctx context.Context, org *model.Organization)
 		return err
 	}
 
-	servers := make([]selectedServerDoc, 0, len(org.SelectedServers))
-	for _, s := range org.SelectedServers {
-		servers = append(servers, selectedServerDoc{
-			Code:     s.Code,
-			Name:     s.Name,
-			City:     s.City,
-			Country:  s.Country,
-			Price:    s.Price,
-			Currency: s.Currency,
-		})
-	}
-
 	doc := organizationDoc{
-		ID:              id,
-		Name:            org.Name,
-		Email:           org.Email,
-		OwnerID:         ownerID,
-		TeamSize:        org.TeamSize,
-		SelectedServers: servers,
-		TotalAmount:     org.TotalAmount,
-		Currency:        org.Currency,
-		CreatedAt:       org.CreatedAt,
-		UpdatedAt:       org.UpdatedAt,
+		ID:        id,
+		Name:      org.Name,
+		Email:     org.Email,
+		OwnerID:   ownerID,
+		TeamSize:  org.TeamSize,
+		CreatedAt: org.CreatedAt,
+		UpdatedAt: org.UpdatedAt,
 	}
 
 	if _, err := s.col.InsertOne(ctx, doc); err != nil {
