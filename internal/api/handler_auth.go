@@ -39,7 +39,7 @@ func (a *API) verifyEmail(w http.ResponseWriter, r *http.Request) {
 	if err := a.services.Auth.VerifyEmail(r.Context(), r.URL.Query().Get("token")); err != nil {
 		reason := "verification_failed"
 		if errors.Is(err, service.ErrVerificationInvalid) {
-			reason = "invalid_verification_token"
+			reason = "link_used_or_expired"
 		} else {
 			slog.Error("email verification failed", "error", err)
 		}

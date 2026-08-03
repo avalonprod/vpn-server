@@ -15,7 +15,7 @@ var (
 	ErrEmailExists         = errors.New("email already in use")
 	ErrInvalidCredentials  = errors.New("invalid email or password")
 	ErrInviteInvalid       = errors.New("invite is invalid, expired or already accepted")
-	ErrVerificationInvalid = errors.New("verification link is invalid or expired")
+	ErrVerificationInvalid = errors.New("verification link is already used or expired")
 	ErrEmailNotVerified    = errors.New("email is not verified, confirm it via the link we sent you")
 	ErrAlreadyVerified     = errors.New("email is already verified")
 )

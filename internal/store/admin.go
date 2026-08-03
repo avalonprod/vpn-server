@@ -168,9 +168,10 @@ func (s *AdminStore) UpdatePermissions(ctx context.Context, id string, permissio
 
 func (s *AdminStore) MarkEmailVerified(ctx context.Context, id string, now time.Time) error {
 	return s.update(ctx, id, bson.M{
-		"email_verified": true,
-		"activated_at":   now,
-		"updated_at":     now,
+		"email_verified":        true,
+		"activated_at":          now,
+		"activation_token_hash": "",
+		"updated_at":            now,
 	})
 }
 

@@ -41,11 +41,13 @@ type RegisterInput struct {
 }
 
 type RegisterResult struct {
-	Token        string              `json:"token"`
-	ExpiresAt    time.Time           `json:"expires_at"`
-	Admin        *model.Admin        `json:"admin"`
-	Organization *model.Organization `json:"organization"`
-	Verification VerificationStatus  `json:"verification"`
+	Token                    string    `json:"token"`
+	ExpiresAt                time.Time `json:"expires_at"`
+	AdminID                  string    `json:"admin_id"`
+	OrganizationID           string    `json:"organization_id"`
+	EmailVerified            bool      `json:"email_verified"`
+	ResendAvailableAt        time.Time `json:"resend_available_at"`
+	ResendAvailableInSeconds int       `json:"resend_available_in_seconds"`
 }
 
 type VerificationStatus struct {
@@ -151,13 +153,16 @@ func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*Register
 	if err != nil {
 		return nil, err
 	}
+	status := s.verificationStatus(owner)
 
 	return &RegisterResult{
-		Token:        auth.Token,
-		ExpiresAt:    auth.ExpiresAt,
-		Admin:        owner,
-		Organization: org,
-		Verification: s.verificationStatus(owner),
+		Token:                    auth.Token,
+		ExpiresAt:                auth.ExpiresAt,
+		AdminID:                  owner.ID,
+		OrganizationID:           org.ID,
+		EmailVerified:            status.EmailVerified,
+		ResendAvailableAt:        status.ResendAvailableAt,
+		ResendAvailableInSeconds: status.ResendAvailableInSeconds,
 	}, nil
 }
 
@@ -221,9 +226,6 @@ func (s *AuthService) VerifyEmail(ctx context.Context, token string) error {
 	}
 	if time.Now().UTC().After(admin.ActivationExpiresAt) {
 		return ErrVerificationInvalid
-	}
-	if admin.EmailVerified {
-		return nil
 	}
 
 	return s.store.Admins.MarkEmailVerified(ctx, admin.ID, time.Now().UTC())

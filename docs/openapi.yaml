@@ -135,10 +135,11 @@ paths:
         и предлагает войти. Токен в редиректе не передаётся — пользователь
         входит обычным логином.
 
-        Просроченная или неизвестная ссылка ведёт на тот же адрес
-        с `?error=invalid_verification_token`. Повторный переход по рабочей
-        ссылке снова даёт `?verified=true`. Ссылка живёт `ACTIVATION_TTL`
-        (по умолчанию 48 часов).
+        Ссылка одноразовая: после успешного перехода она гасится. Повторный
+        клик, просроченная или неизвестная ссылка ведут на тот же адрес
+        с `?error=link_used_or_expired` — фронтенд показывает «ссылка уже
+        использована или устарела» и предлагает отправить письмо заново.
+        Срок жизни ссылки — `ACTIVATION_TTL` (по умолчанию 48 часов).
       security: []
       parameters:
         - name: token
@@ -657,11 +658,11 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: email already in use }
     VerificationInvalid:
-      description: Ссылка подтверждения не найдена или просрочена
+      description: Ссылка подтверждения уже использована или просрочена
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-          example: { error: verification link is invalid or expired }
+          example: { error: verification link is already used or expired }
     EmailNotVerified:
       description: Почта не подтверждена — изменение данных запрещено
       content:
@@ -848,12 +849,20 @@ components:
 
     RegisterResult:
       type: object
+      description: |
+        Минимальный набор: токен для работы и данные для окна «проверьте почту».
+        Профиль, права и организацию фронтенд берёт из `GET /api/v1/me`.
       properties:
-        admin: { $ref: "#/components/schemas/Admin" }
-        organization: { $ref: "#/components/schemas/Organization" }
         token: { type: string, description: JWT, выдаётся сразу }
-        expires_at: { type: string, format: date-time }
-        verification: { $ref: "#/components/schemas/VerificationStatus" }
+        expires_at: { type: string, format: date-time, description: До какого момента действует токен. }
+        admin_id: { $ref: "#/components/schemas/ObjectId" }
+        organization_id: { $ref: "#/components/schemas/ObjectId" }
+        email_verified: { type: boolean, description: Сразу после регистрации всегда false. }
+        resend_available_at:
+          type: string
+          format: date-time
+          description: Момент, начиная с которого можно запросить письмо повторно.
+        resend_available_in_seconds: { type: integer, example: 120 }
 
     VerificationStatus:
       type: object
