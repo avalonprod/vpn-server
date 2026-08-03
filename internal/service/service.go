@@ -14,12 +14,13 @@ type Mailer interface {
 }
 
 type Config struct {
-	InviteTTL        time.Duration
-	ActivationTTL    time.Duration
-	ResendCooldown   time.Duration
-	PublicURL        string
-	FrontendLoginURL string
-	DefaultCurrency  string
+	InviteTTL            time.Duration
+	ActivationTTL        time.Duration
+	ResendCooldown       time.Duration
+	PublicURL            string
+	FrontendLoginURL     string
+	FrontendDashboardURL string
+	DefaultCurrency      string
 }
 
 type Service struct {
@@ -40,7 +41,7 @@ func New(st *store.Store, mailer Mailer, tokens *jwt.Manager, cfg Config) *Servi
 		cfg.ActivationTTL = 48 * time.Hour
 	}
 	if cfg.ResendCooldown <= 0 {
-		cfg.ResendCooldown = 60 * time.Second
+		cfg.ResendCooldown = 2 * time.Minute
 	}
 	if cfg.DefaultCurrency == "" {
 		cfg.DefaultCurrency = "USD"

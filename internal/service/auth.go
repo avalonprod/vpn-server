@@ -206,26 +206,39 @@ func (s *AuthService) ResendVerification(ctx context.Context, email string) (*Ve
 	return &status, nil
 }
 
-func (s *AuthService) VerifyEmail(ctx context.Context, token string) error {
+func (s *AuthService) VerifyEmail(ctx context.Context, token string) (*AuthResult, error) {
 	if strings.TrimSpace(token) == "" {
-		return ErrVerificationInvalid
+		return nil, ErrVerificationInvalid
 	}
 
 	admin, err := s.store.Admins.GetByActivationTokenHash(ctx, secret.Hash(token))
 	if errors.Is(err, store.ErrNotFound) {
-		return ErrVerificationInvalid
+		return nil, ErrVerificationInvalid
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if time.Now().UTC().After(admin.ActivationExpiresAt) {
-		return ErrVerificationInvalid
-	}
-	if admin.EmailVerified {
-		return nil
+		return nil, ErrVerificationInvalid
 	}
 
-	return s.store.Admins.MarkEmailVerified(ctx, admin.ID, time.Now().UTC())
+	now := time.Now().UTC()
+	if err := s.store.Admins.MarkEmailVerified(ctx, admin.ID, now); err != nil {
+		return nil, err
+	}
+
+	admin.EmailVerified = true
+	admin.ActivationTokenHash = ""
+	if admin.ActivatedAt == nil {
+		admin.ActivatedAt = &now
+	}
+
+	org, err := s.store.Organizations.GetByID(ctx, admin.OrganizationID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+
+	return s.newAuthResult(admin, org)
 }
 
 func (s *AuthService) VerificationStatus(ctx context.Context, actor *model.Admin) VerificationStatus {
@@ -353,6 +366,8 @@ func (s *AuthService) Authenticate(ctx context.Context, raw string) (*model.Admi
 }
 
 func (s *AuthService) FrontendLoginURL() string { return s.cfg.FrontendLoginURL }
+
+func (s *AuthService) FrontendDashboardURL() string { return s.cfg.FrontendDashboardURL }
 
 func (s *AuthService) newAuthResult(admin *model.Admin, org *model.Organization) (*AuthResult, error) {
 	signed, expiresAt, err := s.tokens.Issue(admin.ID, admin.OrganizationID, string(admin.Role), time.Now().UTC())

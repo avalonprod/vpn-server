@@ -35,6 +35,7 @@ func Run() error {
 		"env", cfg.Env,
 		"public_url", cfg.PublicURL,
 		"frontend_login_url", cfg.FrontendLoginURL,
+		"frontend_dashboard_url", cfg.FrontendDashboardURL,
 		"cors_allowed_origins", cfg.HTTP.AllowedOrigins,
 		"mongo_db", cfg.Mongo.Database,
 		"smtp_host", cfg.SMTP.Host,
@@ -83,12 +84,13 @@ func Run() error {
 	}
 
 	services := service.New(st, mail, jwt.New(cfg.JWT.Secret, cfg.JWT.TTL), service.Config{
-		InviteTTL:        cfg.InviteTTL,
-		ActivationTTL:    cfg.ActivationTTL,
-		ResendCooldown:   cfg.ResendCooldown,
-		PublicURL:        cfg.PublicURL,
-		FrontendLoginURL: cfg.FrontendLoginURL,
-		DefaultCurrency:  cfg.DefaultCurrency,
+		InviteTTL:            cfg.InviteTTL,
+		ActivationTTL:        cfg.ActivationTTL,
+		ResendCooldown:       cfg.ResendCooldown,
+		PublicURL:            cfg.PublicURL,
+		FrontendLoginURL:     cfg.FrontendLoginURL,
+		FrontendDashboardURL: cfg.FrontendDashboardURL,
+		DefaultCurrency:      cfg.DefaultCurrency,
 	})
 
 	handler := api.New(services, api.Config{
