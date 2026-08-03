@@ -365,9 +365,7 @@ func (s *AuthService) Authenticate(ctx context.Context, raw string) (*model.Admi
 	return admin, nil
 }
 
-func (s *AuthService) FrontendLoginURL() string { return s.cfg.FrontendLoginURL }
-
-func (s *AuthService) FrontendDashboardURL() string { return s.cfg.FrontendDashboardURL }
+func (s *AuthService) FrontendURL() string { return s.cfg.FrontendURL }
 
 func (s *AuthService) newAuthResult(admin *model.Admin, org *model.Organization) (*AuthResult, error) {
 	signed, expiresAt, err := s.tokens.Issue(admin.ID, admin.OrganizationID, string(admin.Role), time.Now().UTC())

@@ -13,8 +13,7 @@ services:
       MONGO_URI: ${MONGO_URI:-mongodb://mongo:27017}
       MONGO_DB: ${MONGO_DB:-vpn}
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:8080}
-      FRONTEND_LOGIN_URL: ${FRONTEND_LOGIN_URL:-http://localhost:3000/login}
-      FRONTEND_DASHBOARD_URL: ${FRONTEND_DASHBOARD_URL:-http://localhost:3000/dashboard}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required, see .env.example}
       JWT_TTL: ${JWT_TTL:-24h}
       INVITE_TTL: ${INVITE_TTL:-72h}

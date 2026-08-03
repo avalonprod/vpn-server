@@ -45,18 +45,17 @@ type SMTP struct {
 }
 
 type Config struct {
-	Env                  string
-	HTTP                 HTTP
-	Mongo                Mongo
-	JWT                  JWT
-	SMTP                 SMTP
-	PublicURL            string
-	FrontendLoginURL     string
-	FrontendDashboardURL string
-	InviteTTL            time.Duration
-	ActivationTTL        time.Duration
-	ResendCooldown       time.Duration
-	DefaultCurrency      string
+	Env             string
+	HTTP            HTTP
+	Mongo           Mongo
+	JWT             JWT
+	SMTP            SMTP
+	PublicURL       string
+	FrontendURL     string
+	InviteTTL       time.Duration
+	ActivationTTL   time.Duration
+	ResendCooldown  time.Duration
+	DefaultCurrency string
 }
 
 func Load() (*Config, error) {
@@ -94,13 +93,12 @@ func Load() (*Config, error) {
 			Timeout:  envDuration("SMTP_TIMEOUT", 10*time.Second),
 			TLS:      strings.ToLower(env("SMTP_TLS", "auto")),
 		},
-		PublicURL:            strings.TrimRight(env("APP_PUBLIC_URL", "http://localhost:8080"), "/"),
-		FrontendLoginURL:     env("FRONTEND_LOGIN_URL", "http://localhost:3000/login"),
-		FrontendDashboardURL: env("FRONTEND_DASHBOARD_URL", "http://localhost:3000/dashboard"),
-		InviteTTL:            envDuration("INVITE_TTL", 72*time.Hour),
-		ActivationTTL:        envDuration("ACTIVATION_TTL", 48*time.Hour),
-		ResendCooldown:       envDuration("ACTIVATION_RESEND_COOLDOWN", 2*time.Minute),
-		DefaultCurrency:      strings.ToUpper(env("DEFAULT_CURRENCY", "USD")),
+		PublicURL:       strings.TrimRight(env("APP_PUBLIC_URL", "http://localhost:8080"), "/"),
+		FrontendURL:     strings.TrimRight(env("FRONTEND_URL", "http://localhost:3000"), "/"),
+		InviteTTL:       envDuration("INVITE_TTL", 72*time.Hour),
+		ActivationTTL:   envDuration("ACTIVATION_TTL", 48*time.Hour),
+		ResendCooldown:  envDuration("ACTIVATION_RESEND_COOLDOWN", 2*time.Minute),
+		DefaultCurrency: strings.ToUpper(env("DEFAULT_CURRENCY", "USD")),
 	}
 
 	if err := cfg.validate(); err != nil {

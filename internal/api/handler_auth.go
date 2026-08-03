@@ -45,11 +45,11 @@ func (a *API) verifyEmail(w http.ResponseWriter, r *http.Request) {
 		} else {
 			slog.Error("email verification failed", "error", err)
 		}
-		redirect(w, r, a.services.Auth.FrontendLoginURL(), map[string]string{"error": reason})
+		redirect(w, r, a.services.Auth.FrontendURL(), map[string]string{"error": reason})
 		return
 	}
 
-	redirect(w, r, a.services.Auth.FrontendDashboardURL(), map[string]string{
+	redirect(w, r, a.services.Auth.FrontendURL(), map[string]string{
 		"token":      auth.Token,
 		"expires_at": auth.ExpiresAt.Format(time.RFC3339),
 	})

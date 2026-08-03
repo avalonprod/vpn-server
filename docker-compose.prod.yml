@@ -16,8 +16,7 @@ services:
       MONGO_DB: ${MONGO_DB:-vpn}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:?APP_PUBLIC_URL is required for activation links}
-      FRONTEND_LOGIN_URL: ${FRONTEND_LOGIN_URL:?FRONTEND_LOGIN_URL is required for redirect after activation}
-      FRONTEND_DASHBOARD_URL: ${FRONTEND_DASHBOARD_URL:?FRONTEND_DASHBOARD_URL is required for redirect after verification}
+      FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL is required for redirect after email verification}
       JWT_TTL: ${JWT_TTL:-24h}
       INVITE_TTL: ${INVITE_TTL:-72h}
       ACTIVATION_TTL: ${ACTIVATION_TTL:-48h}
