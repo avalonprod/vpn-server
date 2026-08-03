@@ -19,8 +19,8 @@ info:
     пользоваться системой можно немедленно.
 
     **Подтверждение почты.** Параллельно уходит письмо со ссылкой. Переход
-    по ней подтверждает почту, авторизует пользователя и ведёт на дэшборд
-    с готовым токеном. Пока почта не подтверждена, доступно только чтение:
+    по ней подтверждает почту и ведёт на фронтенд с `?verified=true`.
+    Пока почта не подтверждена, доступно только чтение:
     любые создание, изменение и удаление отдают 403 `email is not verified`.
     Логин при этом работает.
 
@@ -130,15 +130,15 @@ paths:
       tags: [auth]
       summary: Кнопка «Активировать» из письма
       description: |
-        Подтверждает почту, сразу авторизует пользователя и редиректит
-        на `FRONTEND_URL` с готовым JWT в query:
-        `?token=<jwt>&expires_at=<RFC3339>`. Фронтенд сохраняет токен,
-        убирает его из адресной строки и сам решает, куда вести дальше.
+        Подтверждает почту и редиректит на `FRONTEND_URL` с `?verified=true`.
+        Фронтенд по этому параметру показывает, что почта подтверждена,
+        и предлагает войти. Токен в редиректе не передаётся — пользователь
+        входит обычным логином.
 
-        Ссылка одноразовая: после успешного перехода она гасится, повторный
-        клик редиректит на тот же `FRONTEND_URL`
-        с `?error=invalid_verification_token`.
-        Живёт `ACTIVATION_TTL` (по умолчанию 48 часов).
+        Просроченная или неизвестная ссылка ведёт на тот же адрес
+        с `?error=invalid_verification_token`. Повторный переход по рабочей
+        ссылке снова даёт `?verified=true`. Ссылка живёт `ACTIVATION_TTL`
+        (по умолчанию 48 часов).
       security: []
       parameters:
         - name: token
@@ -147,11 +147,11 @@ paths:
           schema: { type: string }
       responses:
         "302":
-          description: Редирект на фронтенд с токеном
+          description: Редирект на фронтенд
           headers:
             Location:
               schema: { type: string }
-              example: http://localhost:3000?token=eyJhbGciOiJIUzI1NiJ9...&expires_at=2026-08-04T02:00:00Z
+              example: http://localhost:3000?verified=true
 
   /api/v1/auth/verify/resend:
     post:
@@ -878,6 +878,10 @@ components:
           type: integer
           description: Столько же в секундах — для таймера на экране.
           example: 172800
+        resend_available_at:
+          type: string
+          format: date-time
+          description: Момент, начиная с которого можно запросить письмо повторно.
         resend_available_in_seconds:
           type: integer
           description: |

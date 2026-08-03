@@ -53,6 +53,7 @@ type VerificationStatus struct {
 	EmailQueued              bool      `json:"email_queued"`
 	ExpiresAt                time.Time `json:"expires_at"`
 	ExpiresInSeconds         int       `json:"expires_in_seconds"`
+	ResendAvailableAt        time.Time `json:"resend_available_at"`
 	ResendAvailableInSeconds int       `json:"resend_available_in_seconds"`
 }
 
@@ -206,39 +207,26 @@ func (s *AuthService) ResendVerification(ctx context.Context, email string) (*Ve
 	return &status, nil
 }
 
-func (s *AuthService) VerifyEmail(ctx context.Context, token string) (*AuthResult, error) {
+func (s *AuthService) VerifyEmail(ctx context.Context, token string) error {
 	if strings.TrimSpace(token) == "" {
-		return nil, ErrVerificationInvalid
+		return ErrVerificationInvalid
 	}
 
 	admin, err := s.store.Admins.GetByActivationTokenHash(ctx, secret.Hash(token))
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, ErrVerificationInvalid
+		return ErrVerificationInvalid
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if time.Now().UTC().After(admin.ActivationExpiresAt) {
-		return nil, ErrVerificationInvalid
+		return ErrVerificationInvalid
+	}
+	if admin.EmailVerified {
+		return nil
 	}
 
-	now := time.Now().UTC()
-	if err := s.store.Admins.MarkEmailVerified(ctx, admin.ID, now); err != nil {
-		return nil, err
-	}
-
-	admin.EmailVerified = true
-	admin.ActivationTokenHash = ""
-	if admin.ActivatedAt == nil {
-		admin.ActivatedAt = &now
-	}
-
-	org, err := s.store.Organizations.GetByID(ctx, admin.OrganizationID)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return nil, err
-	}
-
-	return s.newAuthResult(admin, org)
+	return s.store.Admins.MarkEmailVerified(ctx, admin.ID, time.Now().UTC())
 }
 
 func (s *AuthService) VerificationStatus(ctx context.Context, actor *model.Admin) VerificationStatus {
@@ -402,6 +390,7 @@ func (s *AuthService) verificationStatus(admin *model.Admin) VerificationStatus 
 		EmailQueued:              true,
 		ExpiresAt:                admin.ActivationExpiresAt,
 		ExpiresInSeconds:         int(expiresIn.Round(time.Second).Seconds()),
+		ResendAvailableAt:        admin.ActivationSentAt.Add(s.cfg.ResendCooldown),
 		ResendAvailableInSeconds: int(resendIn.Round(time.Second).Seconds()),
 	}
 }

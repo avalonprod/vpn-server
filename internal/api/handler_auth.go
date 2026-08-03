@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -37,8 +36,7 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) verifyEmail(w http.ResponseWriter, r *http.Request) {
-	auth, err := a.services.Auth.VerifyEmail(r.Context(), r.URL.Query().Get("token"))
-	if err != nil {
+	if err := a.services.Auth.VerifyEmail(r.Context(), r.URL.Query().Get("token")); err != nil {
 		reason := "verification_failed"
 		if errors.Is(err, service.ErrVerificationInvalid) {
 			reason = "invalid_verification_token"
@@ -49,10 +47,7 @@ func (a *API) verifyEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	redirect(w, r, a.services.Auth.FrontendURL(), map[string]string{
-		"token":      auth.Token,
-		"expires_at": auth.ExpiresAt.Format(time.RFC3339),
-	})
+	redirect(w, r, a.services.Auth.FrontendURL(), map[string]string{"verified": "true"})
 }
 
 func (a *API) resendVerification(w http.ResponseWriter, r *http.Request) {
