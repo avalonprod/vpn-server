@@ -1,0 +1,84 @@
+package admin
+
+import (
+	"bytes"
+	"fmt"
+	"html"
+	"text/template"
+
+	"github.com/spaceszone/vpn-server/templates"
+)
+
+type ActivationEmailData struct {
+	Name             string
+	OrganizationName string
+	ActivationURL    string
+	ExpiresInHours   int
+	SupportEmail     string
+}
+
+var activationTemplate = template.Must(template.New("activation").Parse(templates.Activation))
+
+func RenderActivationEmail(data ActivationEmailData) (string, error) {
+	escaped := ActivationEmailData{
+		Name:             html.EscapeString(data.Name),
+		OrganizationName: html.EscapeString(data.OrganizationName),
+		ActivationURL:    html.EscapeString(data.ActivationURL),
+		ExpiresInHours:   data.ExpiresInHours,
+		SupportEmail:     html.EscapeString(data.SupportEmail),
+	}
+
+	var buf bytes.Buffer
+	if err := activationTemplate.Execute(&buf, escaped); err != nil {
+		return "", fmt.Errorf("service: render activation email: %w", err)
+	}
+	return buf.String(), nil
+}
+
+type InviteEmailData struct {
+	InviterName      string
+	OrganizationName string
+	InviteURL        string
+	ExpiresInHours   int
+	SupportEmail     string
+}
+
+var inviteTemplate = template.Must(template.New("invite").Parse(templates.Invite))
+
+func RenderInviteEmail(data InviteEmailData) (string, error) {
+	escaped := InviteEmailData{
+		InviterName:      html.EscapeString(data.InviterName),
+		OrganizationName: html.EscapeString(data.OrganizationName),
+		InviteURL:        html.EscapeString(data.InviteURL),
+		ExpiresInHours:   data.ExpiresInHours,
+		SupportEmail:     html.EscapeString(data.SupportEmail),
+	}
+
+	var buf bytes.Buffer
+	if err := inviteTemplate.Execute(&buf, escaped); err != nil {
+		return "", fmt.Errorf("admin: render invite email: %w", err)
+	}
+	return buf.String(), nil
+}
+
+type PasswordChangedEmailData struct {
+	Name         string
+	Login        string
+	SupportEmail string
+}
+
+var passwordChangedTemplate = template.Must(template.New("password_changed").Parse(templates.PasswordChanged))
+
+func RenderPasswordChangedEmail(data PasswordChangedEmailData) (string, error) {
+	escaped := PasswordChangedEmailData{
+		Name:         html.EscapeString(data.Name),
+		Login:        html.EscapeString(data.Login),
+		SupportEmail: html.EscapeString(data.SupportEmail),
+	}
+
+	var buf bytes.Buffer
+	if err := passwordChangedTemplate.Execute(&buf, escaped); err != nil {
+		return "", fmt.Errorf("admin: render password changed email: %w", err)
+	}
+	return buf.String(), nil
+}

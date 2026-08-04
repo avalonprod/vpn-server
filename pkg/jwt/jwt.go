@@ -1,72 +1,86 @@
 package jwt
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
 
-	jwtlib "github.com/golang-jwt/jwt/v5"
+	"github.com/golang-jwt/jwt/v5"
 )
 
-var ErrInvalidToken = errors.New("jwt: invalid token")
+const minSigningKeyLength = 16
 
-type Claims struct {
-	Subject        string
-	OrganizationID string
-	ExpiresAt      time.Time
+var ErrInvalidToken = errors.New("invalid token")
+
+type TokenManager interface {
+	NewJWT(subject string, ttl time.Duration) (string, error)
+	Parse(accessToken string) (string, error)
+	NewRefreshToken() (string, error)
 }
 
 type Manager struct {
-	secret []byte
-	ttl    time.Duration
+	signingKey string
 }
 
-func New(secret string, ttl time.Duration) *Manager {
-	return &Manager{secret: []byte(secret), ttl: ttl}
-}
-
-func (m *Manager) TTL() time.Duration { return m.ttl }
-
-type claims struct {
-	jwtlib.RegisteredClaims
-	OrganizationID string `json:"org"`
-}
-
-func (m *Manager) Issue(subject, organizationID string, issuedAt time.Time) (string, time.Time, error) {
-	expiresAt := issuedAt.Add(m.ttl)
-
-	payload := &claims{
-		RegisteredClaims: jwtlib.RegisteredClaims{
-			Subject:   subject,
-			IssuedAt:  jwtlib.NewNumericDate(issuedAt),
-			ExpiresAt: jwtlib.NewNumericDate(expiresAt),
-		},
-		OrganizationID: organizationID,
+func NewManager(signingKey string) (*Manager, error) {
+	if signingKey == "" {
+		return nil, errors.New("empty signing key")
+	}
+	if len(signingKey) < minSigningKeyLength {
+		return nil, fmt.Errorf("signing key must be at least %d characters", minSigningKeyLength)
 	}
 
-	signed, err := jwtlib.NewWithClaims(jwtlib.SigningMethodHS256, payload).SignedString(m.secret)
+	return &Manager{signingKey: signingKey}, nil
+}
+
+func (m *Manager) NewJWT(subject string, ttl time.Duration) (string, error) {
+	if subject == "" {
+		return "", errors.New("empty subject")
+	}
+
+	now := time.Now()
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": subject,
+		"iat": now.Unix(),
+		"exp": now.Add(ttl).Unix(),
+	})
+
+	return token.SignedString([]byte(m.signingKey))
+}
+
+func (m *Manager) Parse(accessToken string) (string, error) {
+	token, err := jwt.Parse(accessToken, func(token *jwt.Token) (i interface{}, err error) {
+		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
+		}
+
+		return []byte(m.signingKey), nil
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
 	if err != nil {
-		return "", time.Time{}, fmt.Errorf("jwt: sign: %w", err)
+		return "", err
 	}
-	return signed, expiresAt, nil
+
+	claims, ok := token.Claims.(jwt.MapClaims)
+	if !ok {
+		return "", ErrInvalidToken
+	}
+
+	subject, ok := claims["sub"].(string)
+	if !ok || subject == "" {
+		return "", ErrInvalidToken
+	}
+
+	return subject, nil
 }
 
-func (m *Manager) Parse(raw string) (*Claims, error) {
-	parsed := &claims{}
+func (m *Manager) NewRefreshToken() (string, error) {
+	b := make([]byte, 32)
 
-	token, err := jwtlib.ParseWithClaims(raw, parsed, func(t *jwtlib.Token) (any, error) {
-		return m.secret, nil
-	}, jwtlib.WithValidMethods([]string{jwtlib.SigningMethodHS256.Alg()}))
-	if err != nil || !token.Valid {
-		return nil, ErrInvalidToken
+	if _, err := rand.Read(b); err != nil {
+		return "", err
 	}
 
-	out := &Claims{
-		Subject:        parsed.Subject,
-		OrganizationID: parsed.OrganizationID,
-	}
-	if parsed.ExpiresAt != nil {
-		out.ExpiresAt = parsed.ExpiresAt.Time
-	}
-	return out, nil
+	return hex.EncodeToString(b), nil
 }

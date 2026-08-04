@@ -11,16 +11,22 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/spaceszone/vpn-server/internal/activity"
+	"github.com/spaceszone/vpn-server/internal/admin"
 	"github.com/spaceszone/vpn-server/internal/api"
 	"github.com/spaceszone/vpn-server/internal/config"
-	"github.com/spaceszone/vpn-server/internal/service"
-	"github.com/spaceszone/vpn-server/internal/store"
+	"github.com/spaceszone/vpn-server/internal/location"
+	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/pkg/jwt"
 	"github.com/spaceszone/vpn-server/pkg/mailer"
 	"github.com/spaceszone/vpn-server/pkg/mongodb"
 )
 
 const shutdownTimeout = 15 * time.Second
+
+type indexer interface {
+	EnsureIndexes(context.Context) error
+}
 
 func Run() error {
 	cfg, err := config.Load()
@@ -60,12 +66,18 @@ func Run() error {
 		}
 	}()
 
-	st := store.New(mongoClient.DB())
+	db := mongoClient.DB()
+	admins := admin.NewStore(db)
+	organizations := organization.NewStore(db)
+	locations := location.NewStore(db)
+	activityLogs := activity.NewStore(db)
 
 	indexCtx, cancelIndex := context.WithTimeout(ctx, cfg.Mongo.Timeout)
 	defer cancelIndex()
-	if err := st.EnsureIndexes(indexCtx); err != nil {
-		return err
+	for _, store := range []indexer{admins, locations, activityLogs} {
+		if err := store.EnsureIndexes(indexCtx); err != nil {
+			return err
+		}
 	}
 
 	mail := mailer.New(mailer.Config{
@@ -79,20 +91,28 @@ func Run() error {
 		TLS:      cfg.SMTP.TLS,
 	})
 	if cfg.SMTP.Host == "" {
-		log.Warn("smtp is not configured, activation emails will be written to the log")
+		log.Warn("smtp is not configured, verification emails will be written to the log")
 	}
 
-	services := service.New(st, mail, jwt.New(cfg.JWT.Secret, cfg.JWT.TTL), service.Config{
+	tokens, err := jwt.NewManager(cfg.JWT.Secret)
+	if err != nil {
+		return err
+	}
+
+	activityService := activity.NewService(activityLogs)
+	adminService := admin.NewService(admins, organizations, activityService, mail, tokens, admin.Config{
+		AccessTokenTTL:  cfg.JWT.AccessTokenTTL,
+		RefreshTokenTTL: cfg.JWT.RefreshTTL,
+		VerificationTTL: cfg.VerificationTTL,
 		InviteTTL:       cfg.InviteTTL,
-		ActivationTTL:   cfg.ActivationTTL,
 		ResendCooldown:  cfg.ResendCooldown,
 		PublicURL:       cfg.PublicURL,
 		FrontendURL:     cfg.FrontendURL,
 		SupportEmail:    cfg.SupportEmail,
-		DefaultCurrency: cfg.DefaultCurrency,
 	})
+	locationService := location.NewService(locations, cfg.DefaultCurrency)
 
-	handler := api.New(services, api.Config{
+	handler := api.New(adminService, locationService, activityService, api.Config{
 		AllowedOrigins: cfg.HTTP.AllowedOrigins,
 		RequestTimeout: cfg.HTTP.RequestTimeout,
 		MaxBodyBytes:   cfg.HTTP.MaxBodyBytes,
@@ -127,6 +147,6 @@ func Run() error {
 		return fmt.Errorf("app: shutdown: %w", err)
 	}
 
-	services.WaitBackground()
+	adminService.WaitBackground()
 	return nil
 }

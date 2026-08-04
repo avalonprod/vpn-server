@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/spaceszone/vpn-server/internal/service"
+	"github.com/spaceszone/vpn-server/internal/apperr"
 )
 
 type errorResponse struct {
@@ -29,8 +29,8 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 
 func writeError(w http.ResponseWriter, err error) {
 	var (
-		validationErr *service.ValidationError
-		tooManyErr    *service.TooManyRequestsError
+		validationErr *apperr.ValidationError
+		tooManyErr    *apperr.TooManyRequestsError
 	)
 
 	switch {
@@ -43,18 +43,28 @@ func writeError(w http.ResponseWriter, err error) {
 			"error":       tooManyErr.Message,
 			"retry_after": retryAfter,
 		})
-	case errors.Is(err, service.ErrUnauthorized):
-		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: service.ErrUnauthorized.Error()})
-	case errors.Is(err, service.ErrInvalidCredentials):
-		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: service.ErrInvalidCredentials.Error()})
-	case errors.Is(err, service.ErrNotFound):
-		writeJSON(w, http.StatusNotFound, errorResponse{Error: service.ErrNotFound.Error()})
-	case errors.Is(err, service.ErrEmailExists):
-		writeJSON(w, http.StatusConflict, errorResponse{Error: service.ErrEmailExists.Error()})
-	case errors.Is(err, service.ErrAlreadyVerified):
-		writeJSON(w, http.StatusConflict, errorResponse{Error: service.ErrAlreadyVerified.Error()})
-	case errors.Is(err, service.ErrVerificationInvalid):
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: service.ErrVerificationInvalid.Error()})
+	case errors.Is(err, apperr.ErrUnauthorized):
+		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: apperr.ErrUnauthorized.Error()})
+	case errors.Is(err, apperr.ErrRefreshInvalid):
+		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: apperr.ErrRefreshInvalid.Error()})
+	case errors.Is(err, apperr.ErrInvalidCredentials):
+		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: apperr.ErrInvalidCredentials.Error()})
+	case errors.Is(err, apperr.ErrForbidden):
+		writeJSON(w, http.StatusForbidden, errorResponse{Error: apperr.ErrForbidden.Error()})
+	case errors.Is(err, apperr.ErrEmailNotVerified):
+		writeJSON(w, http.StatusForbidden, errorResponse{Error: apperr.ErrEmailNotVerified.Error()})
+	case errors.Is(err, apperr.ErrInviteInvalid):
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: apperr.ErrInviteInvalid.Error()})
+	case errors.Is(err, apperr.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, errorResponse{Error: apperr.ErrNotFound.Error()})
+	case errors.Is(err, apperr.ErrEmailExists):
+		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrEmailExists.Error()})
+	case errors.Is(err, apperr.ErrEmailTaken):
+		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrEmailTaken.Error()})
+	case errors.Is(err, apperr.ErrAlreadyVerified):
+		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrAlreadyVerified.Error()})
+	case errors.Is(err, apperr.ErrVerificationInvalid):
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: apperr.ErrVerificationInvalid.Error()})
 	default:
 		slog.Error("unhandled error", "error", err)
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal server error"})
@@ -66,7 +76,7 @@ func decodeJSON(r *http.Request, dst any) error {
 	dec.DisallowUnknownFields()
 
 	if err := dec.Decode(dst); err != nil {
-		return &service.ValidationError{Message: "invalid json body: " + err.Error()}
+		return &apperr.ValidationError{Message: "invalid json body: " + err.Error()}
 	}
 	return nil
 }

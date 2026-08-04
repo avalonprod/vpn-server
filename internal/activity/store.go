@@ -1,0 +1,137 @@
+package activity
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	"github.com/spaceszone/vpn-server/internal/storage"
+)
+
+type doc struct {
+	ID             bson.ObjectID `bson:"_id,omitempty"`
+	OrganizationID bson.ObjectID `bson:"organization_id"`
+	ActorID        bson.ObjectID `bson:"actor_id"`
+	ActorName      string        `bson:"actor_name"`
+	ActorEmail     string        `bson:"actor_email"`
+	Action         string        `bson:"action"`
+	Type           string        `bson:"type"`
+	Target         string        `bson:"target"`
+	CreatedAt      time.Time     `bson:"created_at"`
+}
+
+func (d doc) toModel() Entry {
+	return Entry{
+		ID:             d.ID.Hex(),
+		OrganizationID: d.OrganizationID.Hex(),
+		Actor: Actor{
+			ID:    d.ActorID.Hex(),
+			Name:  d.ActorName,
+			Email: d.ActorEmail,
+		},
+		Action:    d.Action,
+		Type:      Type(d.Type),
+		Target:    d.Target,
+		CreatedAt: d.CreatedAt,
+	}
+}
+
+type Store struct {
+	col *mongo.Collection
+}
+
+func NewStore(db *mongo.Database) *Store {
+	return &Store{col: db.Collection("activity_logs")}
+}
+
+func (s *Store) EnsureIndexes(ctx context.Context) error {
+	_, err := s.col.Indexes().CreateMany(ctx, []mongo.IndexModel{
+		{
+			Keys: bson.D{
+				{Key: "organization_id", Value: 1},
+				{Key: "created_at", Value: -1},
+			},
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("activity: ensure indexes: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) Create(ctx context.Context, entry Entry) error {
+	orgID, err := storage.ObjectID(entry.OrganizationID)
+	if err != nil {
+		return err
+	}
+	actorID, err := storage.ObjectID(entry.Actor.ID)
+	if err != nil {
+		return err
+	}
+
+	if _, err := s.col.InsertOne(ctx, doc{
+		ID:             bson.NewObjectID(),
+		OrganizationID: orgID,
+		ActorID:        actorID,
+		ActorName:      entry.Actor.Name,
+		ActorEmail:     entry.Actor.Email,
+		Action:         entry.Action,
+		Type:           string(entry.Type),
+		Target:         entry.Target,
+		CreatedAt:      entry.CreatedAt,
+	}); err != nil {
+		return fmt.Errorf("activity: create: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) List(ctx context.Context, params ListParams) ([]Entry, int64, error) {
+	orgID, err := storage.ObjectID(params.OrganizationID)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	filter := bson.M{"organization_id": orgID}
+	if params.Type != "" {
+		filter["type"] = string(params.Type)
+	}
+	if params.Query != "" {
+		pattern := bson.Regex{Pattern: regexp.QuoteMeta(params.Query), Options: "i"}
+		filter["$or"] = []bson.M{
+			{"action": pattern},
+			{"target": pattern},
+			{"actor_name": pattern},
+			{"actor_email": pattern},
+		}
+	}
+
+	total, err := s.col.CountDocuments(ctx, filter)
+	if err != nil {
+		return nil, 0, fmt.Errorf("activity: count: %w", err)
+	}
+
+	cur, err := s.col.Find(ctx, filter,
+		options.Find().
+			SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}).
+			SetSkip(int64((params.Page-1)*params.PerPage)).
+			SetLimit(int64(params.PerPage)))
+	if err != nil {
+		return nil, 0, fmt.Errorf("activity: list: %w", err)
+	}
+
+	var docs []doc
+	if err := cur.All(ctx, &docs); err != nil {
+		return nil, 0, fmt.Errorf("activity: list: %w", err)
+	}
+
+	entries := make([]Entry, 0, len(docs))
+	for _, d := range docs {
+		entries = append(entries, d.toModel())
+	}
+	return entries, total, nil
+}

@@ -4,3 +4,9 @@ import _ "embed"
 
 //go:embed activation.html
 var Activation string
+
+//go:embed invite.html
+var Invite string
+
+//go:embed password_changed.html
+var PasswordChanged string

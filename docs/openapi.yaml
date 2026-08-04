@@ -9,8 +9,14 @@ info:
     Сейчас реализованы регистрация, подтверждение почты, вход и каталог
     локаций. Управление админами, пользователями и серверами появится позже.
 
-    **Авторизация.** JWT в заголовке `Authorization: Bearer <token>`,
-    выдаётся при входе.
+    **Авторизация.** Пара токенов. Короткий access-токен (JWT,
+    `ACCESS_TOKEN_TTL`, по умолчанию 15 минут) идёт в заголовке
+    `Authorization: Bearer <access_token>`. Долгий refresh-токен
+    (`REFRESH_TOKEN_TTL`, по умолчанию 30 дней) хранится у клиента и меняется
+    на новую пару через `POST /api/v1/auth/refresh`.
+
+    Refresh-токен одноразовый: каждый вызов `refresh` выдаёт новый и гасит
+    предыдущий. Старый после этого не работает — 401.
 
     **Регистрация.** Форма присылает имя, компанию, размер команды, email,
     пароль и согласие с условиями. Токен не выдаётся — после регистрации
@@ -28,9 +34,11 @@ servers:
 
 tags:
   - name: auth
-    description: Регистрация, подтверждение почты, вход
+    description: Регистрация, подтверждение почты, вход, приглашения
+  - name: admins
+    description: Админы организации и приглашения
   - name: meta
-    description: Каталог локаций и health-check
+    description: Каталог локаций, справочники и health-check
 
 paths:
   /health:
@@ -202,7 +210,7 @@ paths:
           description: Токен выдан
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/AuthResult" }
+              schema: { $ref: "#/components/schemas/TokenPair" }
         "400": { $ref: "#/components/responses/ValidationError" }
         "401":
           description: Неверная пара email/пароль
@@ -211,13 +219,124 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
               example: { error: invalid email or password }
 
+  /api/v1/auth/refresh:
+    post:
+      tags: [auth]
+      summary: Обновить access-токен
+      description: |
+        Меняет refresh-токен на новую пару. Прежний refresh-токен сразу
+        перестаёт работать, срок жизни нового отсчитывается заново.
+        Вызывать при 401 на обычном запросе: refresh даёт новую пару, запрос
+        повторяется. Если 401 приходит и от самого refresh — вести на логин.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "200":
+          description: Новая пара токенов
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenPair" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401":
+          description: Refresh-токен неизвестен, просрочен или уже использован
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: refresh token is invalid or expired }
+
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      summary: Выйти из сессии
+      description: |
+        Удаляет сессию по refresh-токену. Идемпотентно: неизвестный или уже
+        удалённый токен тоже даёт 204. Access-токен продолжит работать
+        до истечения своего короткого срока.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "204": { description: Сессия завершена }
+        "400": { $ref: "#/components/responses/ValidationError" }
+
+  /api/v1/auth/invites/{token}:
+    get:
+      tags: [auth]
+      summary: Данные приглашения для формы регистрации
+      description: |
+        Фронтенд вызывает с токеном из ссылки в письме, чтобы показать, в какую
+        команду приглашают и на какой адрес.
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Приглашение действительно
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InviteInfo" }
+        "400": { $ref: "#/components/responses/InviteInvalid" }
+
+  /api/v1/auth/invites/accept:
+    post:
+      tags: [auth]
+      summary: Принять приглашение
+      description: |
+        Форма «имя и пароль», на которую ведёт ссылка из письма. Имя обязательно:
+        при создании приглашения его не указывают. Создаёт админа с правами
+        из приглашения, почта считается подтверждённой.
+
+        Приглашение одноразовое, но списывается только после того, как аккаунт
+        действительно создан: ошибка в пароле и занятый email ссылку не сжигают —
+        по ней можно перейти снова.
+
+        Один email — одна организация. Если аккаунт с этим адресом уже существует
+        в другой организации, придёт 409 и подсказка взять другой адрес;
+        приглашение при этом остаётся живым до истечения срока.
+
+        Токенов не выдаётся — после успеха фронтенд ведёт на форму логина.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AcceptInviteRequest" }
+      responses:
+        "204": { description: Админ создан, можно входить }
+        "400": { $ref: "#/components/responses/InviteInvalid" }
+        "409":
+          description: Email уже занят другой организацией
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                error: this email already belongs to another organization, use a different email address
+
   /api/v1/me:
     get:
       tags: [auth]
       summary: Текущий пользователь
       description: |
-        Профиль владельца и состояние подтверждения почты. По нему фронтенд
-        решает, показывать ли окно «перейдите по ссылке».
+        Всё, что нужно панели при входе: профиль, организация, эффективные права
+        и состояние подтверждения почты.
       responses:
         "200":
           description: Текущий пользователь
@@ -227,8 +346,270 @@ paths:
                 type: object
                 properties:
                   admin: { $ref: "#/components/schemas/Admin" }
+                  organization: { $ref: "#/components/schemas/Organization" }
+                  permissions:
+                    type: array
+                    items: { $ref: "#/components/schemas/Permission" }
                   verification: { $ref: "#/components/schemas/VerificationStatus" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+
+    patch:
+      tags: [admins]
+      summary: Изменить своё имя
+      description: |
+        Меняет только собственное имя. Больше в профиле менять нечего:
+        email не меняется никогда и ни у кого — он служит логином и адресом
+        для писем, а на нём же завязано подтверждение почты и приглашения.
+        Поле `email` в теле вернёт 400.
+
+        Чужое имя изменить нельзя — ручка работает только со своим аккаунтом.
+        Действие личное, в журнал `/activity` не пишется. Уже записанные
+        события сохраняют имя, которое было в момент действия.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 200, example: Роман }
+      responses:
+        "200":
+          description: Профиль обновлён
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Admin" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/me/password:
+    post:
+      tags: [auth]
+      summary: Сменить пароль
+      description: |
+        Принимает текущий пароль и новый с подтверждением. Новый должен
+        отличаться от текущего. После смены на почту уходит уведомление.
+
+        Текущая сессия остаётся действительной — перелогиниваться не нужно.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdatePasswordRequest" }
+      responses:
+        "204": { description: Пароль изменён, уведомление отправлено }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401":
+          description: Текущий пароль неверен или токен невалиден
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: invalid email or password }
+
+  /api/v1/activity:
+    get:
+      tags: [admins]
+      summary: Журнал действий организации
+      description: |
+        Действия админов внутри организации: приглашения, изменение прав,
+        удаление админов, переименование организации. Личные действия — смена
+        пароля, вход, повторная отправка письма — не записываются.
+
+        Записи отсортированы от новых к старым. Доступно любому админу
+        организации; чужие организации не видны.
+      parameters:
+        - name: page
+          in: query
+          description: Номер страницы, с 1. По умолчанию 1.
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: per_page
+          in: query
+          description: Размер страницы. По умолчанию 20, максимум 100.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: q
+          in: query
+          description: |
+            Поиск без учёта регистра по действию, объекту действия, имени
+            и почте автора.
+          schema: { type: string, maxLength: 200 }
+        - name: type
+          in: query
+          description: Фильтр по типу действия.
+          schema: { type: string, enum: [create, update, delete] }
+      responses:
+        "200":
+          description: Страница журнала
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActivityPage" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/organization:
+    patch:
+      tags: [admins]
+      summary: Переименовать организацию
+      description: |
+        Доступно **только владельцу**. Админам, включая `super_admin`, запрещено:
+        приходит 403. Удаления организации в API нет вообще.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateOrganizationRequest" }
+      responses:
+        "200":
+          description: Обновлённая организация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Organization" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/permissions:
+    get:
+      tags: [meta]
+      summary: Справочник ролей и прав
+      responses:
+        "200":
+          description: Доступные значения
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  permissions:
+                    type: array
+                    items: { $ref: "#/components/schemas/Permission" }
+                  roles:
+                    type: array
+                    items: { $ref: "#/components/schemas/Role" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/admins:
+    get:
+      tags: [admins]
+      summary: Список админов организации
+      responses:
+        "200":
+          description: Админы
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  admins:
+                    type: array
+                    items: { $ref: "#/components/schemas/Admin" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/admins/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ObjectID"
+    patch:
+      tags: [admins]
+      summary: Изменить права админа
+      description: |
+        Доступно владельцу и админу с `super_admin`. Права владельца менять
+        нельзя, свои — тоже.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdatePermissionsRequest" }
+      responses:
+        "200":
+          description: Обновлённый админ
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Admin" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [admins]
+      summary: Удалить админа
+      description: |
+        Требует право `delete_admins`. Владельца удалить нельзя, себя — тоже.
+      responses:
+        "204": { description: Админ удалён }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/admins/invites:
+    get:
+      tags: [admins]
+      summary: Список приглашений
+      description: Требует право `invite_admins`.
+      responses:
+        "200":
+          description: Приглашения
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invites:
+                    type: array
+                    items: { $ref: "#/components/schemas/Invite" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [admins]
+      summary: Пригласить админа
+      description: |
+        Требует право `invite_admins` и подтверждённую почту. В запросе только
+        адрес и права — имя приглашённый указывает сам при принятии. Нельзя
+        выдать право, которого нет у самого приглашающего. На указанный адрес
+        уходит письмо со ссылкой на форму регистрации.
+
+        Токен возвращается один раз — на случай, если ссылку нужно передать
+        вручную.
+
+        409 приходит только если этот адрес уже принадлежит админу **вашей**
+        организации. Занятость адреса в чужих организациях наружу не выдаётся:
+        ответ будет обычный 201, иначе перебором адресов можно было бы узнать,
+        кто зарегистрирован в сервисе. Такое приглашение создастся и письмо
+        уйдёт, но принять его не выйдет — один email принадлежит одной
+        организации, и на форме принятия придёт 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateInviteRequest" }
+      responses:
+        "201":
+          description: Приглашение создано, письмо отправлено
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InviteResult" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: Такой админ уже есть в вашей организации
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: email already in use }
+
+  /api/v1/admins/invites/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ObjectID"
+    delete:
+      tags: [admins]
+      summary: Отозвать приглашение
+      description: Требует право `invite_admins`.
+      responses:
+        "204": { description: Приглашение удалено }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
 components:
   securitySchemes:
@@ -236,6 +617,16 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+
+  parameters:
+    ObjectID:
+      name: id
+      in: path
+      required: true
+      description: |
+        Идентификатор объекта (24 hex-символа). Несуществующий, чужой
+        или некорректный id одинаково возвращают 404.
+      schema: { type: string, example: 6a6e485f826620294c3d52ca }
 
   responses:
     ValidationError:
@@ -250,6 +641,30 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: unauthorized }
+    Forbidden:
+      description: |
+        Недостаточно прав либо почта не подтверждена: изменение данных требует
+        подтверждённой почты.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          examples:
+            notEnoughPermissions:
+              value: { error: not enough permissions }
+            emailNotVerified:
+              value: { error: "email is not verified, confirm it via the link we sent you" }
+    NotFound:
+      description: Объект не найден в этой организации
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: not found }
+    InviteInvalid:
+      description: Приглашение не найдено, просрочено или уже использовано
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: invite is invalid or expired }
     EmailExists:
       description: Email уже занят
       content:
@@ -263,6 +678,158 @@ components:
       properties:
         error: { type: string }
 
+    ActivityEntry:
+      type: object
+      properties:
+        id: { type: string }
+        actor:
+          type: object
+          description: |
+            Кто совершил действие. Копия имени и почты на момент события —
+            запись остаётся читаемой даже после удаления админа.
+          properties:
+            id: { type: string }
+            name: { type: string, example: Роман }
+            email: { type: string, format: email }
+        action:
+          type: string
+          description: Что произошло.
+          enum:
+            - organization.created
+            - organization.renamed
+            - invite.created
+            - invite.revoked
+            - admin.joined
+            - admin.permissions_updated
+            - admin.deleted
+        type:
+          type: string
+          description: Характер действия.
+          enum: [create, update, delete]
+        target:
+          type: string
+          description: Над чем действие совершено — почта админа или название организации.
+          example: ann@acme.com
+        created_at: { type: string, format: date-time }
+
+    ActivityPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ActivityEntry" }
+        page: { type: integer, example: 1 }
+        per_page: { type: integer, example: 20 }
+        total: { type: integer, example: 42 }
+        total_pages: { type: integer, example: 3 }
+
+    Organization:
+      type: object
+      description: |
+        Команда, к которой принадлежит аккаунт. Почта организации не отдаётся:
+        она совпадает с почтой владельца и хранится только у него.
+      properties:
+        id: { type: string, example: 6a6e485f826620294c3d52c8 }
+        name: { type: string, example: Acme }
+        owner_id: { type: string, example: 6a6e485f826620294c3d52c9 }
+        team_size: { type: integer, example: 12 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Role:
+      type: string
+      description: |
+        `owner` — владелец, создаёт организацию при регистрации, доступ ко всему.
+        `admin` — доступы задаются списком `permissions`.
+      enum: [owner, admin]
+
+    Permission:
+      type: string
+      description: |
+        `super_admin` даёт доступ ко всему, кроме удаления организации.
+      enum:
+        - manage_users
+        - manage_servers
+        - invite_admins
+        - delete_admins
+        - manage_billing
+        - super_admin
+
+    Invite:
+      type: object
+      properties:
+        id: { type: string }
+        organization_id: { type: string }
+        email: { type: string, format: email }
+        permissions:
+          type: array
+          items: { $ref: "#/components/schemas/Permission" }
+        invited_by: { type: string }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+
+    InviteResult:
+      type: object
+      properties:
+        invite: { $ref: "#/components/schemas/Invite" }
+        token:
+          type: string
+          description: Одноразовый токен приглашения, возвращается только здесь.
+
+    InviteInfo:
+      type: object
+      properties:
+        email: { type: string, format: email }
+        organization_name: { type: string, example: Acme }
+        expires_at: { type: string, format: date-time }
+
+    CreateInviteRequest:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+        permissions:
+          type: array
+          items: { $ref: "#/components/schemas/Permission" }
+          example: [manage_users, invite_admins]
+
+    AcceptInviteRequest:
+      type: object
+      required: [token, name, password, password_confirm]
+      properties:
+        token: { type: string, description: Токен из ссылки в письме. }
+        name:
+          type: string
+          description: Имя приглашённый указывает сам при принятии.
+          example: Ann
+        password: { type: string, format: password, minLength: 8, maxLength: 72 }
+        password_confirm: { type: string, format: password }
+
+    UpdateOrganizationRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, example: Acme Team }
+
+    UpdatePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [current_password, new_password, new_password_confirm]
+      properties:
+        current_password: { type: string, format: password }
+        new_password: { type: string, format: password, minLength: 8, maxLength: 72 }
+        new_password_confirm: { type: string, format: password }
+
+    UpdatePermissionsRequest:
+      type: object
+      required: [permissions]
+      properties:
+        permissions:
+          type: array
+          items: { $ref: "#/components/schemas/Permission" }
+
     Admin:
       type: object
       properties:
@@ -270,9 +837,15 @@ components:
         organization_id: { type: string, example: 6a6e485f826620294c3d52c8 }
         name: { type: string, example: Roman }
         email: { type: string, format: email }
+        role: { $ref: "#/components/schemas/Role" }
+        permissions:
+          type: array
+          description: У владельца пустой — доступ определяется ролью.
+          items: { $ref: "#/components/schemas/Permission" }
         accepted_terms: { type: boolean }
         email_verified: { type: boolean }
-        activated_at: { type: string, format: date-time, nullable: true }
+        verified_at: { type: string, format: date-time, nullable: true }
+        last_visit_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
@@ -346,22 +919,15 @@ components:
         email: { type: string, format: email }
         password: { type: string, format: password }
 
-    AuthResult:
+    TokenPair:
       type: object
       properties:
-        token: { type: string, description: JWT для заголовка Authorization }
-        expires_at: { type: string, format: date-time }
-        admin: { $ref: "#/components/schemas/Admin" }
-        organization:
-          type: object
-          properties:
-            id: { type: string }
-            name: { type: string, example: Acme }
-            email: { type: string, format: email }
-            owner_id: { type: string }
-            team_size: { type: integer, example: 12 }
-            created_at: { type: string, format: date-time }
-            updated_at: { type: string, format: date-time }
+        access_token:
+          type: string
+          description: "JWT для заголовка Authorization: Bearer"
+        refresh_token:
+          type: string
+          description: Одноразовый токен для POST /api/v1/auth/refresh
 
 security:
   - bearerAuth: []

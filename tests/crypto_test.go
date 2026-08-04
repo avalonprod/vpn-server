@@ -3,35 +3,35 @@ package tests
 import (
 	"testing"
 
-	"github.com/spaceszone/vpn-server/pkg/password"
+	"github.com/spaceszone/vpn-server/pkg/hasher"
 	"github.com/spaceszone/vpn-server/pkg/secret"
 )
 
 func TestPasswordHashAndVerify(t *testing.T) {
-	hash, err := password.Hash("supersecret")
+	hash, err := hasher.Hash("supersecret")
 	if err != nil {
 		t.Fatalf("hash: %v", err)
 	}
 	if hash == "supersecret" {
 		t.Fatal("password must not be stored as plain text")
 	}
-	if !password.Verify(hash, "supersecret") {
+	if !hasher.Verify(hash, "supersecret") {
 		t.Fatal("correct password must pass")
 	}
-	if password.Verify(hash, "wrong-password") {
+	if hasher.Verify(hash, "wrong-password") {
 		t.Fatal("wrong password must fail")
 	}
-	if password.Verify("", "supersecret") {
+	if hasher.Verify("", "supersecret") {
 		t.Fatal("empty hash must never verify")
 	}
 }
 
 func TestPasswordHashIsSalted(t *testing.T) {
-	first, err := password.Hash("supersecret")
+	first, err := hasher.Hash("supersecret")
 	if err != nil {
 		t.Fatalf("hash: %v", err)
 	}
-	second, err := password.Hash("supersecret")
+	second, err := hasher.Hash("supersecret")
 	if err != nil {
 		t.Fatalf("hash: %v", err)
 	}

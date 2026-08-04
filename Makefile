@@ -1,4 +1,4 @@
-.PHONY: run build test lint mongo up down logs prod-up prod-down prod-logs docker-build
+.PHONY: run build test lint mongo up down db-clean logs prod-up prod-down prod-logs docker-build
 
 run:
 	go run ./cmd/api
@@ -24,6 +24,10 @@ up:
 
 down:
 	docker compose down
+
+# Остановить контейнеры и удалить том с данными MongoDB
+db-clean:
+	docker compose down -v
 
 logs:
 	docker compose logs -f api

@@ -8,7 +8,9 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 
-	"github.com/spaceszone/vpn-server/internal/service"
+	"github.com/spaceszone/vpn-server/internal/activity"
+	"github.com/spaceszone/vpn-server/internal/admin"
+	"github.com/spaceszone/vpn-server/internal/location"
 )
 
 type Config struct {
@@ -18,11 +20,13 @@ type Config struct {
 }
 
 type API struct {
-	services *service.Service
-	cfg      Config
+	admins    *admin.Service
+	locations *location.Service
+	activity  *activity.Service
+	cfg       Config
 }
 
-func New(services *service.Service, cfg Config) *API {
+func New(admins *admin.Service, locations *location.Service, activityLog *activity.Service, cfg Config) *API {
 	if len(cfg.AllowedOrigins) == 0 {
 		cfg.AllowedOrigins = []string{"*"}
 	}
@@ -32,7 +36,7 @@ func New(services *service.Service, cfg Config) *API {
 	if cfg.MaxBodyBytes <= 0 {
 		cfg.MaxBodyBytes = 1 << 20
 	}
-	return &API{services: services, cfg: cfg}
+	return &API{admins: admins, locations: locations, activity: activityLog, cfg: cfg}
 }
 
 func (a *API) Router() http.Handler {
@@ -44,7 +48,7 @@ func (a *API) Router() http.Handler {
 	r.Use(middleware.Recoverer)
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   a.cfg.AllowedOrigins,
-		AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodOptions},
+		AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete, http.MethodOptions},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
 		ExposedHeaders:   []string{"Retry-After"},
 		AllowCredentials: false,
@@ -67,11 +71,32 @@ func (a *API) Router() http.Handler {
 			r.Get("/verify", a.verifyEmail)
 			r.Post("/verify/resend", a.resendVerification)
 			r.Post("/login", a.login)
+			r.Post("/refresh", a.refresh)
+			r.Post("/logout", a.logout)
+			r.Get("/invites/{token}", a.inviteInfo)
+			r.Post("/invites/accept", a.acceptInvite)
 		})
 
 		r.Group(func(r chi.Router) {
 			r.Use(a.authenticate)
 			r.Get("/me", a.me)
+			r.Patch("/me", a.updateProfile)
+			r.Post("/me/password", a.updatePassword)
+			r.Patch("/organization", a.updateOrganization)
+			r.Get("/activity", a.listActivity)
+			r.Get("/permissions", a.listPermissions)
+
+			r.Route("/admins", func(r chi.Router) {
+				r.Get("/", a.listAdmins)
+				r.Patch("/{id}", a.updateAdminPermissions)
+				r.Delete("/{id}", a.deleteAdmin)
+
+				r.Route("/invites", func(r chi.Router) {
+					r.Get("/", a.listInvites)
+					r.Post("/", a.createInvite)
+					r.Delete("/{id}", a.revokeInvite)
+				})
+			})
 		})
 	})
 

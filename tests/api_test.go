@@ -4,15 +4,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/spaceszone/vpn-server/docs"
+	"github.com/spaceszone/vpn-server/internal/activity"
+	"github.com/spaceszone/vpn-server/internal/admin"
 	"github.com/spaceszone/vpn-server/internal/api"
-	"github.com/spaceszone/vpn-server/internal/service"
+	"github.com/spaceszone/vpn-server/internal/location"
 	"github.com/spaceszone/vpn-server/pkg/jwt"
 )
 
@@ -22,8 +24,14 @@ var notDocumented = map[string]bool{
 }
 
 func testRouter() http.Handler {
-	services := service.New(nil, nil, jwt.New(testSecret, time.Hour), service.Config{})
-	return api.New(services, api.Config{}).Router()
+	tokens, err := jwt.NewManager(testSecret)
+	if err != nil {
+		panic(err)
+	}
+
+	activityLog := activity.NewService(nil)
+	admins := admin.NewService(nil, nil, activityLog, nil, tokens, admin.Config{})
+	return api.New(admins, location.NewService(nil, "USD"), activityLog, api.Config{}).Router()
 }
 
 func request(t *testing.T, method, path, authorization, body string) *httptest.ResponseRecorder {
@@ -68,15 +76,30 @@ func TestEveryRouteIsDocumented(t *testing.T) {
 
 func TestOnlyExpectedRoutesExist(t *testing.T) {
 	expected := map[string]bool{
-		"GET /health":                     true,
-		"GET /docs":                       true,
-		"GET /openapi.yaml":               true,
-		"GET /api/v1/locations":           true,
-		"POST /api/v1/auth/register":      true,
-		"GET /api/v1/auth/verify":         true,
-		"POST /api/v1/auth/verify/resend": true,
-		"POST /api/v1/auth/login":         true,
-		"GET /api/v1/me":                  true,
+		"GET /health":                        true,
+		"GET /docs":                          true,
+		"GET /openapi.yaml":                  true,
+		"GET /api/v1/locations":              true,
+		"POST /api/v1/auth/register":         true,
+		"GET /api/v1/auth/verify":            true,
+		"POST /api/v1/auth/verify/resend":    true,
+		"POST /api/v1/auth/login":            true,
+		"POST /api/v1/auth/refresh":          true,
+		"POST /api/v1/auth/logout":           true,
+		"GET /api/v1/auth/invites/{token}":   true,
+		"POST /api/v1/auth/invites/accept":   true,
+		"GET /api/v1/me":                     true,
+		"PATCH /api/v1/me":                   true,
+		"POST /api/v1/me/password":           true,
+		"PATCH /api/v1/organization":         true,
+		"GET /api/v1/activity":               true,
+		"GET /api/v1/permissions":            true,
+		"GET /api/v1/admins":                 true,
+		"PATCH /api/v1/admins/{id}":          true,
+		"DELETE /api/v1/admins/{id}":         true,
+		"GET /api/v1/admins/invites":         true,
+		"POST /api/v1/admins/invites":        true,
+		"DELETE /api/v1/admins/invites/{id}": true,
 	}
 
 	found := map[string]bool{}
@@ -100,7 +123,34 @@ func TestOnlyExpectedRoutesExist(t *testing.T) {
 	}
 }
 
-func TestMeRequiresToken(t *testing.T) {
+func TestProtectedRoutesRequireToken(t *testing.T) {
+	routes := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/v1/me"},
+		{http.MethodPatch, "/api/v1/me"},
+		{http.MethodPost, "/api/v1/me/password"},
+		{http.MethodPatch, "/api/v1/organization"},
+		{http.MethodGet, "/api/v1/activity"},
+		{http.MethodGet, "/api/v1/permissions"},
+		{http.MethodGet, "/api/v1/admins"},
+		{http.MethodPatch, "/api/v1/admins/000000000000000000000000"},
+		{http.MethodDelete, "/api/v1/admins/000000000000000000000000"},
+		{http.MethodGet, "/api/v1/admins/invites"},
+		{http.MethodPost, "/api/v1/admins/invites"},
+		{http.MethodDelete, "/api/v1/admins/invites/000000000000000000000000"},
+	}
+
+	for _, route := range routes {
+		rec := request(t, route.method, route.path, "", "{}")
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s: expected 401, got %d", route.method, route.path, rec.Code)
+		}
+	}
+}
+
+func TestMeRequiresValidToken(t *testing.T) {
 	for _, authorization := range []string{"", "Bearer", "Bearer ", "Basic abc", "Bearer not-a-jwt"} {
 		rec := request(t, http.MethodGet, "/api/v1/me", authorization, "")
 		if rec.Code != http.StatusUnauthorized {
@@ -159,6 +209,33 @@ func TestVerifyWithoutTokenRedirectsWithError(t *testing.T) {
 	}
 }
 
+func TestRefreshRejectsUnknownToken(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		code int
+	}{
+		{"пустой токен", `{"refresh_token":""}`, http.StatusUnauthorized},
+		{"нет поля", `{}`, http.StatusUnauthorized},
+		{"лишнее поле", `{"refresh_token":"a","extra":1}`, http.StatusBadRequest},
+		{"не json", `hello`, http.StatusBadRequest},
+	}
+
+	for _, c := range cases {
+		rec := request(t, http.MethodPost, "/api/v1/auth/refresh", "", c.body)
+		if rec.Code != c.code {
+			t.Errorf("%s: expected %d, got %d (%s)", c.name, c.code, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestLogoutIsIdempotent(t *testing.T) {
+	rec := request(t, http.MethodPost, "/api/v1/auth/logout", "", `{"refresh_token":""}`)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d", rec.Code)
+	}
+}
+
 func TestCORSHeaders(t *testing.T) {
 	req := httptest.NewRequest(http.MethodOptions, "/api/v1/locations", nil)
 	req.Header.Set("Origin", "http://localhost:3000")
@@ -169,5 +246,48 @@ func TestCORSHeaders(t *testing.T) {
 
 	if rec.Header().Get("Access-Control-Allow-Origin") == "" {
 		t.Fatal("CORS headers must be present")
+	}
+}
+
+func TestNothingAcceptsEmailChange(t *testing.T) {
+	routes := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPatch, "/api/v1/me"},
+		{http.MethodPost, "/api/v1/me/password"},
+		{http.MethodPatch, "/api/v1/organization"},
+		{http.MethodPatch, "/api/v1/admins/000000000000000000000000"},
+	}
+
+	for _, route := range routes {
+		rec := request(t, route.method, route.path, "", `{"email":"new@acme.com"}`)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s: expected 401 without token, got %d", route.method, route.path, rec.Code)
+		}
+	}
+
+	for _, name := range []string{"UpdateProfileReq", "UpdatePasswordReq", "UpdateOrganizationReq", "UpdatePermissionsReq"} {
+		typ := reflect.TypeOf(map[string]any{
+			"UpdateProfileReq":      admin.UpdateProfileReq{},
+			"UpdatePasswordReq":     admin.UpdatePasswordReq{},
+			"UpdateOrganizationReq": admin.UpdateOrganizationReq{},
+			"UpdatePermissionsReq":  admin.UpdatePermissionsReq{},
+		}[name])
+		for i := 0; i < typ.NumField(); i++ {
+			if strings.Contains(strings.ToLower(typ.Field(i).Name), "email") {
+				t.Errorf("%s must not carry an email field: %s", name, typ.Field(i).Name)
+			}
+		}
+	}
+}
+
+func TestStoreCannotChangeEmail(t *testing.T) {
+	typ := reflect.TypeOf(&admin.Store{})
+	for i := 0; i < typ.NumMethod(); i++ {
+		name := typ.Method(i).Name
+		if strings.HasPrefix(name, "Update") && strings.Contains(strings.ToLower(name), "email") {
+			t.Errorf("store must not expose an email update: %s", name)
+		}
 	}
 }

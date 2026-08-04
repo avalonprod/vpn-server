@@ -9,8 +9,8 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
-	"github.com/spaceszone/vpn-server/internal/model"
-	"github.com/spaceszone/vpn-server/internal/service"
+	"github.com/spaceszone/vpn-server/internal/admin"
+	"github.com/spaceszone/vpn-server/internal/apperr"
 )
 
 type ctxKey string
@@ -39,17 +39,17 @@ func (a *API) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, ok := bearerToken(r)
 		if !ok {
-			writeError(w, service.ErrUnauthorized)
+			writeError(w, apperr.ErrUnauthorized)
 			return
 		}
 
-		admin, err := a.services.Auth.Authenticate(r.Context(), token)
+		account, err := a.admins.Authenticate(r.Context(), token)
 		if err != nil {
 			writeError(w, err)
 			return
 		}
 
-		ctx := context.WithValue(r.Context(), ctxKeyAdmin, admin)
+		ctx := context.WithValue(r.Context(), ctxKeyAdmin, account)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -65,7 +65,7 @@ func bearerToken(r *http.Request) (string, bool) {
 	return token, token != ""
 }
 
-func adminFromContext(ctx context.Context) *model.Admin {
-	admin, _ := ctx.Value(ctxKeyAdmin).(*model.Admin)
-	return admin
+func adminFromContext(ctx context.Context) *admin.Admin {
+	account, _ := ctx.Value(ctxKeyAdmin).(*admin.Admin)
+	return account
 }

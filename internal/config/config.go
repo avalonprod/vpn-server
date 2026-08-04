@@ -29,8 +29,9 @@ type Mongo struct {
 }
 
 type JWT struct {
-	Secret string
-	TTL    time.Duration
+	Secret         string
+	AccessTokenTTL time.Duration
+	RefreshTTL     time.Duration
 }
 
 type SMTP struct {
@@ -53,8 +54,8 @@ type Config struct {
 	PublicURL       string
 	FrontendURL     string
 	SupportEmail    string
+	VerificationTTL time.Duration
 	InviteTTL       time.Duration
-	ActivationTTL   time.Duration
 	ResendCooldown  time.Duration
 	DefaultCurrency string
 }
@@ -81,8 +82,9 @@ func Load() (*Config, error) {
 			Timeout:  envDuration("MONGO_TIMEOUT", 10*time.Second),
 		},
 		JWT: JWT{
-			Secret: env("JWT_SECRET", ""),
-			TTL:    envDuration("JWT_TTL", 24*time.Hour),
+			Secret:         env("JWT_SECRET", ""),
+			AccessTokenTTL: envDuration("ACCESS_TOKEN_TTL", 15*time.Minute),
+			RefreshTTL:     envDuration("REFRESH_TOKEN_TTL", 30*24*time.Hour),
 		},
 		SMTP: SMTP{
 			Host:     env("SMTP_HOST", ""),
@@ -97,9 +99,9 @@ func Load() (*Config, error) {
 		PublicURL:       strings.TrimRight(env("APP_PUBLIC_URL", "http://localhost:8080"), "/"),
 		FrontendURL:     strings.TrimRight(env("FRONTEND_URL", "http://localhost:3000"), "/"),
 		SupportEmail:    normalizeEmail(env("SUPPORT_EMAIL", "")),
+		VerificationTTL: envDuration("VERIFICATION_TTL", 48*time.Hour),
 		InviteTTL:       envDuration("INVITE_TTL", 72*time.Hour),
-		ActivationTTL:   envDuration("ACTIVATION_TTL", 48*time.Hour),
-		ResendCooldown:  envDuration("ACTIVATION_RESEND_COOLDOWN", 2*time.Minute),
+		ResendCooldown:  envDuration("VERIFICATION_RESEND_COOLDOWN", 2*time.Minute),
 		DefaultCurrency: strings.ToUpper(env("DEFAULT_CURRENCY", "USD")),
 	}
 
@@ -123,8 +125,11 @@ func (c *Config) validate() error {
 	if len(c.JWT.Secret) < minJWTSecretLength {
 		return errors.New("config: JWT_SECRET must be at least 16 characters")
 	}
-	if c.JWT.TTL <= 0 {
-		return errors.New("config: JWT_TTL must be positive")
+	if c.JWT.AccessTokenTTL <= 0 {
+		return errors.New("config: ACCESS_TOKEN_TTL must be positive")
+	}
+	if c.JWT.RefreshTTL <= c.JWT.AccessTokenTTL {
+		return errors.New("config: REFRESH_TOKEN_TTL must be longer than ACCESS_TOKEN_TTL")
 	}
 	if c.Mongo.URI == "" || c.Mongo.Database == "" {
 		return errors.New("config: MONGO_URI and MONGO_DB are required")

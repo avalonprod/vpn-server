@@ -1,6 +1,6 @@
-package model
+package location
 
-type ServerLocation struct {
+type Location struct {
 	ID            string  `json:"id"`
 	Code          string  `json:"code"`
 	Name          string  `json:"name"`
