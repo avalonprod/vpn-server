@@ -212,6 +212,15 @@ func (f *Fake) UserEnabled(username string) (bool, bool) {
 	return user.Enabled, ok
 }
 
+// SquadTags — какие теги оказались в скваде. Нужно тестам, проверяющим,
+// что организация получила именно те регионы, что должна.
+func (f *Fake) SquadTags(name string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return append([]string(nil), f.squads[name].Tags...)
+}
+
 func (f *Fake) CallCount(name string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

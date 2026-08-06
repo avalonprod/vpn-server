@@ -25,8 +25,12 @@ type IntegrationStatus struct {
 	// SquadReady — создан ли сквад организации: без него сотрудники не
 	// заводятся, сколько бы их ни добавляли.
 	SquadReady bool `json:"squad_ready"`
-	// Locations — какие локации выбраны организацией.
+	// Locations — какие локации выбраны организацией. Пустой список означает
+	// «все доступные», а не «никаких».
 	Locations []string `json:"locations"`
+	// AllLocations — организация пользуется всеми регионами панели, потому что
+	// явный выбор не сделан.
+	AllLocations bool `json:"all_locations"`
 	// InboundTags — теги, которые из этих локаций попадут в сквад. Пустой
 	// список означает доступ в никуда.
 	InboundTags []string `json:"inbound_tags"`
@@ -48,10 +52,11 @@ func (s *Service) IntegrationStatus(ctx context.Context, orgID string) (Integrat
 	}
 
 	status := IntegrationStatus{
-		Enabled:     s.provider != nil,
-		Locations:   org.Locations,
-		SquadReady:  org.SquadUUID != "",
-		InboundTags: []string{},
+		Enabled:      s.provider != nil,
+		Locations:    org.Locations,
+		AllLocations: len(org.Locations) == 0,
+		SquadReady:   org.SquadUUID != "",
+		InboundTags:  []string{},
 	}
 
 	total, provisioned, err := s.store.CountProvisioned(ctx, orgID)
@@ -62,7 +67,28 @@ func (s *Service) IntegrationStatus(ctx context.Context, orgID string) (Integrat
 	status.MembersProvisioned = provisioned
 	status.MembersPending = total - provisioned
 
-	if s.locations != nil {
+	if status.Enabled {
+		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+
+		inbounds, err := s.provider.ListInbounds(checkCtx)
+		if err != nil {
+			status.Error = err.Error()
+		} else {
+			status.Reachable = true
+
+			// Без явного выбора организация получает все регионы панели.
+			if status.AllLocations {
+				for _, inbound := range inbounds {
+					if inbound.Tag != "" {
+						status.InboundTags = append(status.InboundTags, inbound.Tag)
+					}
+				}
+			}
+		}
+	}
+
+	if !status.AllLocations && s.locations != nil {
 		locs, err := s.locations.ListByCodes(ctx, org.Locations)
 		if err != nil {
 			return IntegrationStatus{}, err
@@ -75,17 +101,6 @@ func (s *Service) IntegrationStatus(ctx context.Context, orgID string) (Integrat
 					status.InboundTags = append(status.InboundTags, tag)
 				}
 			}
-		}
-	}
-
-	if status.Enabled {
-		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-
-		if _, err := s.provider.ListInbounds(checkCtx); err != nil {
-			status.Error = err.Error()
-		} else {
-			status.Reachable = true
 		}
 	}
 
@@ -102,8 +117,8 @@ func hintFor(s IntegrationStatus) string {
 		return "интеграция выключена: задайте REMNAWAVE_URL и REMNAWAVE_TOKEN и перезапустите сервис"
 	case !s.Reachable:
 		return "панель не отвечает: проверьте адрес, токен и доступность по приватной сети"
-	case len(s.Locations) == 0:
-		return "у организации не выбраны локации: назначьте их через PUT /api/v1/organization/locations"
+	case s.AllLocations && len(s.InboundTags) == 0:
+		return "в панели нет ни одного инбаунда: заведите их в профилях конфигурации Remnawave"
 	case len(s.InboundTags) == 0:
 		return "у выбранных локаций нет тегов инбаундов: сверьтесь с GET /api/v1/vpn/inbounds"
 	case !s.SquadReady:

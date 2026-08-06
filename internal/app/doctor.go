@@ -183,26 +183,28 @@ func Doctor(ctx context.Context, out io.Writer) error {
 
 		p("  %s (%s)", org.Name, org.Slug)
 		p("    статус            %s", org.Status)
-		p("    локации           %v", org.Locations)
+		if len(org.Locations) == 0 {
+			p("    локации           все доступные в панели (явный выбор не сделан)")
+		} else {
+			p("    локации           %v", org.Locations)
+		}
 		p("    сквад             %s", orNotSet(org.SquadUUID))
 		p("    места             %d/%d", org.SeatsUsed, org.SeatsLimit)
 		p("    сотрудники        %d, заведено в панели %d", total, provisioned)
 		p("    ждёт сверки       %v", org.Dirty)
-		p("    ВЫВОД: %s", diagnose(org, provider, total, provisioned, len(org.Locations) > 0))
+		p("    ВЫВОД: %s", diagnose(org, provider, total, provisioned))
 	}
 
 	return nil
 }
 
 // diagnose называет первую по порядку причину, по которой доступ не работает.
-func diagnose(org *organization.Organization, provider vpn.Provider, total, provisioned int64, hasLocations bool) string {
+func diagnose(org *organization.Organization, provider vpn.Provider, total, provisioned int64) string {
 	switch {
 	case provider == nil:
 		return "интеграция выключена, доступ не выдаётся"
 	case org.Status != organization.StatusActive:
 		return "организация не активна: все её пользователи выключены"
-	case !hasLocations:
-		return "не выбраны локации — сквад собирать не из чего"
 	case org.SquadUUID == "":
 		return "сквад ещё не создан: подождите SYNC_INTERVAL или смотрите ошибки в логе"
 	case total == 0:

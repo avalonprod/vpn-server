@@ -47,6 +47,12 @@ type Reconciler struct {
 	// нескольким событиям подряд соответствует один проход.
 	wake  chan struct{}
 	round int
+
+	// allTags — теги всех инбаундов панели, кэш на один проход. Организации
+	// без явного выбора локаций получают их все, и спрашивать панель заново
+	// на каждую организацию незачем.
+	allTags      []string
+	allTagsKnown bool
 }
 
 func New(orgs *organization.Store, members *member.Store, locations *location.Store,
@@ -95,6 +101,7 @@ func (r *Reconciler) Run(ctx context.Context) {
 // в базе не приводит к записи в панель.
 func (r *Reconciler) RunOnce(ctx context.Context) error {
 	r.round++
+	r.allTags, r.allTagsKnown = nil, false
 
 	if err := r.reconcileOrganizations(ctx); err != nil {
 		return err
@@ -136,11 +143,11 @@ func (r *Reconciler) applyOrganization(ctx context.Context, org *organization.Or
 	}
 
 	if len(tags) == 0 {
-		// Сквад без инбаундов не даёт доступа: пользователи в нём есть,
-		// а подключиться им некуда. Панель такое обычно принимает молча.
-		slog.Warn("organization has no inbound tags, access will not work",
+		// Теперь это означает, что в самой панели нет ни одного инбаунда:
+		// подключаться некуда независимо от наших настроек.
+		slog.Warn("panel has no inbounds, access will not work",
 			"organization", org.Slug, "locations", org.Locations,
-			"hint", "check GET /api/v1/vpn/inbounds and location inbound_tags")
+			"hint", "create inbounds in Remnawave config profiles")
 	}
 
 	squadUUID, err := r.provider.EnsureSquad(ctx, squadName(org.Slug), tags)
@@ -163,9 +170,16 @@ func (r *Reconciler) applyOrganization(ctx context.Context, org *organization.Or
 	return nil
 }
 
-// inboundTags собирает объединение тегов по локациям организации. Порядок
-// не важен: сравнение наборов идёт без учёта порядка.
+// inboundTags собирает теги для сквада организации.
+//
+// Пустой список локаций означает «все серверы, которые есть в панели», а не
+// «никаких»: организация по умолчанию пользуется тем, что развёрнуто. Явный
+// выбор локаций нужен, когда компании продаётся конкретный набор регионов.
 func (r *Reconciler) inboundTags(ctx context.Context, codes []string) ([]string, error) {
+	if len(codes) == 0 {
+		return r.allInboundTags(ctx)
+	}
+
 	locations, err := r.locations.ListByCodes(ctx, codes)
 	if err != nil {
 		return nil, err
@@ -182,6 +196,28 @@ func (r *Reconciler) inboundTags(ctx context.Context, codes []string) ([]string,
 			tags = append(tags, tag)
 		}
 	}
+	return tags, nil
+}
+
+// allInboundTags — все теги панели, один запрос на проход.
+func (r *Reconciler) allInboundTags(ctx context.Context) ([]string, error) {
+	if r.allTagsKnown {
+		return r.allTags, nil
+	}
+
+	inbounds, err := r.provider.ListInbounds(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	tags := make([]string, 0, len(inbounds))
+	for _, inbound := range inbounds {
+		if inbound.Tag != "" {
+			tags = append(tags, inbound.Tag)
+		}
+	}
+
+	r.allTags, r.allTagsKnown = tags, true
 	return tags, nil
 }
 
@@ -234,8 +270,7 @@ func (r *Reconciler) applyMember(ctx context.Context, m *member.Member) (bool, e
 		r.requeueMember(ctx, m.ID)
 		slog.Warn("member is waiting for organization squad",
 			"member_id", m.ID, "organization", org.Slug,
-			"locations", len(org.Locations),
-			"reason", squadBlockReason(org))
+			"reason", "squad is not created yet, see previous errors or wait for the next pass")
 		return false, nil
 	}
 
@@ -258,15 +293,6 @@ func (r *Reconciler) applyMember(ctx context.Context, m *member.Member) (bool, e
 
 	slog.Info("member provisioned", "member_id", m.ID, "username", username)
 	return true, r.members.SetProvisioned(ctx, m.ID, uuid, username, time.Now().UTC())
-}
-
-// squadBlockReason объясняет, почему у организации нет сквада: без локаций
-// сквад собирать не из чего, и это самая частая причина.
-func squadBlockReason(org *organization.Organization) string {
-	if len(org.Locations) == 0 {
-		return "organization has no locations: set them via PUT /api/v1/organization/locations"
-	}
-	return "squad is not created yet, waiting for the next pass"
 }
 
 func (r *Reconciler) removeMember(ctx context.Context, m *member.Member) error {

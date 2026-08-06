@@ -383,3 +383,68 @@ func TestLocationChangeUpdatesSquad(t *testing.T) {
 		t.Fatalf("смена локаций должна обновить сквад, вызовов: %d", got)
 	}
 }
+
+// Организация без явного выбора локаций получает все регионы панели: это
+// поведение по умолчанию, иначе регистрация ведёт в тупик — сквад есть,
+// подключиться некуда.
+func TestOrganizationWithoutLocationsGetsAllInbounds(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, 10)
+
+	r.provider.SetInbounds([]vpn.Inbound{
+		{Tag: "VLESS_PL", Type: "vless"},
+		{Tag: "VLESS_KZ", Type: "vless"},
+	})
+	if err := r.orgs.SetLocations(ctx, r.org.ID, []string{}, time.Now().UTC()); err != nil {
+		t.Fatalf("clear locations: %v", err)
+	}
+
+	m := r.addMember(t, "ann@acme.com")
+	if err := r.reconciler.RunOnce(ctx); err != nil {
+		t.Fatalf("pass: %v", err)
+	}
+
+	tags := r.provider.SquadTags("org-acme")
+	if len(tags) != 2 {
+		t.Fatalf("сквад должен получить все инбаунды панели, получил: %v", tags)
+	}
+
+	updated, err := r.members.GetByID(ctx, m.ID)
+	if err != nil {
+		t.Fatalf("get member: %v", err)
+	}
+	if updated.RemnawaveUUID == "" {
+		t.Fatal("сотрудник должен быть заведён без всякой настройки локаций")
+	}
+}
+
+// Явный выбор локаций сужает набор: так продаётся конкретный тариф.
+func TestExplicitLocationsNarrowTheSquad(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, 10)
+
+	r.provider.SetInbounds([]vpn.Inbound{
+		{Tag: "VLESS_PL", Type: "vless"},
+		{Tag: "XHTTP_PL", Type: "vless"},
+		{Tag: "VLESS_KZ", Type: "vless"},
+	})
+	r.addMember(t, "ann@acme.com")
+
+	// В каталоге локация pl описана тегами VLESS_PL и XHTTP_PL.
+	if err := r.orgs.SetLocations(ctx, r.org.ID, []string{"pl"}, time.Now().UTC()); err != nil {
+		t.Fatalf("set locations: %v", err)
+	}
+	if err := r.reconciler.RunOnce(ctx); err != nil {
+		t.Fatalf("pass: %v", err)
+	}
+
+	tags := r.provider.SquadTags("org-acme")
+	if len(tags) != 2 {
+		t.Fatalf("выбранная локация даёт ровно свои теги, получено: %v", tags)
+	}
+	for _, tag := range tags {
+		if tag == "VLESS_KZ" {
+			t.Fatal("невыбранный регион не должен попадать в сквад")
+		}
+	}
+}
