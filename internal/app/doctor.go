@@ -192,6 +192,9 @@ func Doctor(ctx context.Context, out io.Writer) error {
 		p("    места             %d/%d", org.SeatsUsed, org.SeatsLimit)
 		p("    сотрудники        %d, заведено в панели %d", total, provisioned)
 		p("    ждёт сверки       %v", org.Dirty)
+		if org.SyncError != "" {
+			p("    ОШИБКА СВЕРКИ     %s", org.SyncError)
+		}
 		p("    ВЫВОД: %s", diagnose(org, provider, total, provisioned))
 	}
 
@@ -205,8 +208,10 @@ func diagnose(org *organization.Organization, provider vpn.Provider, total, prov
 		return "интеграция выключена, доступ не выдаётся"
 	case org.Status != organization.StatusActive:
 		return "организация не активна: все её пользователи выключены"
+	case org.SyncError != "":
+		return "сверка падает: " + org.SyncError
 	case org.SquadUUID == "":
-		return "сквад ещё не создан: подождите SYNC_INTERVAL или смотрите ошибки в логе"
+		return "сквад ещё не создан: подождите SYNC_INTERVAL"
 	case total == 0:
 		return "сотрудников нет"
 	case provisioned < total:

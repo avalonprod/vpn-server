@@ -448,3 +448,126 @@ func TestExplicitLocationsNarrowTheSquad(t *testing.T) {
 		}
 	}
 }
+
+// Причина сбоя сверки должна оставаться на организации: без этого «сквад
+// не создался» видно только в логе, и то если знать, что искать.
+func TestSyncErrorIsStoredOnOrganization(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, 10)
+	r.addMember(t, "ann@acme.com")
+
+	r.provider.FailWith = vpn.ErrUnavailable
+	if err := r.reconciler.RunOnce(ctx); err == nil {
+		t.Fatal("проход при недоступной панели должен вернуть ошибку")
+	}
+
+	org, err := r.orgs.GetByID(ctx, r.org.ID)
+	if err != nil {
+		t.Fatalf("get org: %v", err)
+	}
+	if org.SyncError == "" {
+		t.Fatal("причина сбоя должна сохраниться на организации")
+	}
+	if org.Dirty != true {
+		t.Fatal("организация должна остаться в очереди на сверку")
+	}
+	t.Logf("сохранена причина: %s", org.SyncError)
+
+	// После восстановления панели запись должна очиститься.
+	r.provider.FailWith = nil
+	if err := r.reconciler.RunOnce(ctx); err != nil {
+		t.Fatalf("pass after recovery: %v", err)
+	}
+
+	org, err = r.orgs.GetByID(ctx, r.org.ID)
+	if err != nil {
+		t.Fatalf("get org: %v", err)
+	}
+	if org.SyncError != "" {
+		t.Fatalf("после успешной сверки причина должна очищаться, осталась: %s", org.SyncError)
+	}
+	if org.SquadUUID == "" {
+		t.Fatal("сквад должен появиться после восстановления")
+	}
+}
+
+// Организация, выпавшая из очереди без сквада, должна восстанавливаться:
+// иначе один обрыв между захватом записи и завершением работы оставляет её
+// без доступа навсегда.
+func TestOrganizationWithoutSquadRecoversOutOfQueue(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, 10)
+	m := r.addMember(t, "ann@acme.com")
+
+	// Имитируем обрыв: флаг снят, сквада нет — ровно то состояние, в котором
+	// организация застревала.
+	if _, err := r.orgs.ClaimDirty(ctx, time.Now().UTC()); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+
+	org, err := r.orgs.GetByID(ctx, r.org.ID)
+	if err != nil {
+		t.Fatalf("get org: %v", err)
+	}
+	if org.Dirty || org.SquadUUID != "" {
+		t.Fatalf("подготовка: ожидали dirty=false и пустой сквад, получили %v / %q",
+			org.Dirty, org.SquadUUID)
+	}
+
+	if err := r.reconciler.RunOnce(ctx); err != nil {
+		t.Fatalf("pass: %v", err)
+	}
+
+	org, err = r.orgs.GetByID(ctx, r.org.ID)
+	if err != nil {
+		t.Fatalf("get org: %v", err)
+	}
+	if org.SquadUUID == "" {
+		t.Fatal("сквад должен создаться даже без флага сверки")
+	}
+
+	// И сотрудник должен доехать следом.
+	if err := r.reconciler.RunOnce(ctx); err != nil {
+		t.Fatalf("second pass: %v", err)
+	}
+	updated, err := r.members.GetByID(ctx, m.ID)
+	if err != nil {
+		t.Fatalf("get member: %v", err)
+	}
+	if updated.RemnawaveUUID == "" {
+		t.Fatal("сотрудник должен быть заведён после восстановления организации")
+	}
+}
+
+// Счётчик мест приводится в соответствие с фактическим числом сотрудников.
+func TestSeatsRecountFixesDrift(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, 10)
+	r.addMember(t, "ann@acme.com")
+
+	// Счётчик уехал: место занято, а сотрудник не появился.
+	if _, err := r.orgs.TakeSeat(ctx, r.org.ID, time.Now().UTC()); err != nil {
+		t.Fatalf("take seat: %v", err)
+	}
+
+	org, err := r.orgs.GetByID(ctx, r.org.ID)
+	if err != nil {
+		t.Fatalf("get org: %v", err)
+	}
+	if org.SeatsUsed != 2 {
+		t.Fatalf("подготовка: ожидали расхождение 2 при одном сотруднике, получили %d", org.SeatsUsed)
+	}
+
+	svc := member.NewService(r.members, r.orgs, r.locations, r.provider, nil, member.Config{})
+	if err := svc.RecountSeats(ctx); err != nil {
+		t.Fatalf("recount: %v", err)
+	}
+
+	org, err = r.orgs.GetByID(ctx, r.org.ID)
+	if err != nil {
+		t.Fatalf("get org: %v", err)
+	}
+	if org.SeatsUsed != 1 {
+		t.Fatalf("после пересчёта ожидали 1 занятое место, получили %d", org.SeatsUsed)
+	}
+}

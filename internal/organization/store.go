@@ -27,6 +27,8 @@ type doc struct {
 	SquadUUID         string        `bson:"squad_uuid,omitempty"`
 	Dirty             bool          `bson:"dirty"`
 	DirtyAt           *time.Time    `bson:"dirty_at,omitempty"`
+	SyncError         string        `bson:"sync_error,omitempty"`
+	SyncErrorAt       *time.Time    `bson:"sync_error_at,omitempty"`
 	CreatedAt         time.Time     `bson:"created_at"`
 	UpdatedAt         time.Time     `bson:"updated_at"`
 }
@@ -63,6 +65,8 @@ func (d doc) toModel() *Organization {
 		SquadUUID:         d.SquadUUID,
 		Dirty:             d.Dirty,
 		DirtyAt:           d.DirtyAt,
+		SyncError:         d.SyncError,
+		SyncErrorAt:       d.SyncErrorAt,
 		CreatedAt:         d.CreatedAt,
 		UpdatedAt:         d.UpdatedAt,
 	}
@@ -164,6 +168,24 @@ func (s *Store) SetSquadUUID(ctx context.Context, id, squadUUID string, now time
 	}})
 }
 
+// SetSyncError запоминает, почему сверка не смогла привести организацию
+// в порядок. Текст показывается в /vpn/status и в api -doctor.
+func (s *Store) SetSyncError(ctx context.Context, id, reason string, now time.Time) error {
+	const maxReasonLength = 500
+	if len(reason) > maxReasonLength {
+		reason = reason[:maxReasonLength]
+	}
+
+	return s.update(ctx, id, bson.M{"$set": bson.M{
+		"sync_error":    reason,
+		"sync_error_at": now,
+	}})
+}
+
+func (s *Store) ClearSyncError(ctx context.Context, id string) error {
+	return s.update(ctx, id, bson.M{"$unset": bson.M{"sync_error": "", "sync_error_at": ""}})
+}
+
 func (s *Store) MarkDirty(ctx context.Context, id string, now time.Time) error {
 	return s.update(ctx, id, bson.M{"$set": bson.M{"dirty": true, "dirty_at": now}})
 }
@@ -183,6 +205,34 @@ func (s *Store) ClaimDirty(ctx context.Context, now time.Time) (*Organization, e
 		return nil, storage.Decoded(err, "claim dirty organization")
 	}
 	return d.toModel(), nil
+}
+
+// ListNeedingSquad возвращает организации без сквада независимо от флага
+// сверки. Это страховка от обрыва между захватом записи и завершением работы:
+// ClaimDirty снимает флаг сразу, и если процесс умер следом, организация
+// осталась бы без сквада навсегда — молча, потому что в очереди её больше нет.
+func (s *Store) ListNeedingSquad(ctx context.Context, limit int) ([]Organization, error) {
+	cur, err := s.col.Find(ctx, bson.M{
+		"status": string(StatusActive),
+		"$or": []bson.M{
+			{"squad_uuid": bson.M{"$exists": false}},
+			{"squad_uuid": ""},
+		},
+	}, options.Find().SetLimit(int64(limit)))
+	if err != nil {
+		return nil, fmt.Errorf("organization: list needing squad: %w", err)
+	}
+
+	var docs []doc
+	if err := cur.All(ctx, &docs); err != nil {
+		return nil, fmt.Errorf("organization: list needing squad: %w", err)
+	}
+
+	orgs := make([]Organization, 0, len(docs))
+	for _, d := range docs {
+		orgs = append(orgs, *d.toModel())
+	}
+	return orgs, nil
 }
 
 func (s *Store) GetByID(ctx context.Context, id string) (*Organization, error) {

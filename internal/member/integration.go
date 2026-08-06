@@ -25,6 +25,8 @@ type IntegrationStatus struct {
 	// SquadReady — создан ли сквад организации: без него сотрудники не
 	// заводятся, сколько бы их ни добавляли.
 	SquadReady bool `json:"squad_ready"`
+	// SyncError — почему последняя сверка не удалась. Пусто, если всё хорошо.
+	SyncError string `json:"sync_error,omitempty"`
 	// Locations — какие локации выбраны организацией. Пустой список означает
 	// «все доступные», а не «никаких».
 	Locations []string `json:"locations"`
@@ -56,6 +58,7 @@ func (s *Service) IntegrationStatus(ctx context.Context, orgID string) (Integrat
 		Locations:    org.Locations,
 		AllLocations: len(org.Locations) == 0,
 		SquadReady:   org.SquadUUID != "",
+		SyncError:    org.SyncError,
 		InboundTags:  []string{},
 	}
 
@@ -117,6 +120,8 @@ func hintFor(s IntegrationStatus) string {
 		return "интеграция выключена: задайте REMNAWAVE_URL и REMNAWAVE_TOKEN и перезапустите сервис"
 	case !s.Reachable:
 		return "панель не отвечает: проверьте адрес, токен и доступность по приватной сети"
+	case s.SyncError != "":
+		return "последняя сверка не удалась: " + s.SyncError
 	case s.AllLocations && len(s.InboundTags) == 0:
 		return "в панели нет ни одного инбаунда: заведите их в профилях конфигурации Remnawave"
 	case len(s.InboundTags) == 0:

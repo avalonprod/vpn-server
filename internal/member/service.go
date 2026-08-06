@@ -77,6 +77,31 @@ func NewService(store *Store, orgs *organization.Store, locations *location.Stor
 
 func (s *Service) WaitBackground() { s.background.Wait() }
 
+// seatsRecountInterval — как часто счётчик мест сверяется с реальностью.
+// Он расходится при сбоях между занятием места и вставкой сотрудника, и без
+// пересчёта организация со временем упирается в лимит на пустом месте.
+const seatsRecountInterval = time.Hour
+
+// RunSeatsRecount держит счётчик мест в согласии с фактическим числом
+// сотрудников. Первый проход делается сразу при старте: расхождение могло
+// накопиться, пока сервис не работал.
+func (s *Service) RunSeatsRecount(ctx context.Context) {
+	ticker := time.NewTicker(seatsRecountInterval)
+	defer ticker.Stop()
+
+	for {
+		if err := s.RecountSeats(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("seats recount failed", "error", err)
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 // Create заводит сотрудника и ставит его в очередь на сверку. Панель здесь не
 // вызывается: её недоступность не должна мешать добавить человека.
 func (s *Service) Create(ctx context.Context, orgID string, inp CreateReq) (*Member, error) {

@@ -163,6 +163,10 @@ func Run() error {
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()
 
+	// Пересчёт мест не зависит от панели: счётчик расходится из-за сбоев
+	// на нашей стороне, а не из-за Remnawave.
+	go memberService.RunSeatsRecount(workerCtx)
+
 	if provider != nil {
 		reconciler := reconcile.New(organizations, members, locations,
 			reconcile.NewStateStore(db), provider, reconcile.Config{

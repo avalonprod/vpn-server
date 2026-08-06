@@ -117,6 +117,43 @@ func (r *Reconciler) RunOnce(ctx context.Context) error {
 }
 
 func (r *Reconciler) reconcileOrganizations(ctx context.Context) error {
+	if err := r.reconcileDirtyOrganizations(ctx); err != nil {
+		return err
+	}
+	return r.reconcileOrganizationsWithoutSquad(ctx)
+}
+
+// reconcileOrganizationsWithoutSquad подбирает тех, кто выпал из очереди:
+// флаг снят, а сквада нет. Без этого прохода одна оборванная сверка оставляла
+// организацию без доступа навсегда.
+func (r *Reconciler) reconcileOrganizationsWithoutSquad(ctx context.Context) error {
+	orgs, err := r.orgs.ListNeedingSquad(ctx, batchSize)
+	if err != nil {
+		return err
+	}
+
+	for i := range orgs {
+		org := &orgs[i]
+
+		slog.Warn("organization has no squad, reconciling out of queue",
+			"organization", org.Slug, "dirty", org.Dirty)
+
+		if err := r.applyOrganization(ctx, org); err != nil {
+			if err := r.orgs.SetSyncError(ctx, org.ID, err.Error(), time.Now().UTC()); err != nil {
+				slog.Error("save sync error failed", "organization", org.Slug, "error", err)
+			}
+			return err
+		}
+		if org.SyncError != "" {
+			if err := r.orgs.ClearSyncError(ctx, org.ID); err != nil {
+				slog.Error("clear sync error failed", "organization", org.Slug, "error", err)
+			}
+		}
+	}
+	return nil
+}
+
+func (r *Reconciler) reconcileDirtyOrganizations(ctx context.Context) error {
 	for range batchSize {
 		org, err := r.orgs.ClaimDirty(ctx, time.Now().UTC())
 		if errors.Is(err, storage.ErrNotFound) {
@@ -130,7 +167,19 @@ func (r *Reconciler) reconcileOrganizations(ctx context.Context) error {
 			// Флаг возвращается: работа не сделана, и следующий проход должен
 			// её увидеть. Иначе недоступность панели потеряла бы изменение.
 			r.requeueOrganization(ctx, org.ID)
+
+			// Причина сохраняется на организации: без этого «сквад не создался»
+			// видно только в логе, и то если знать, что искать.
+			if err := r.orgs.SetSyncError(ctx, org.ID, err.Error(), time.Now().UTC()); err != nil {
+				slog.Error("save sync error failed", "organization", org.Slug, "error", err)
+			}
 			return err
+		}
+
+		if org.SyncError != "" {
+			if err := r.orgs.ClearSyncError(ctx, org.ID); err != nil {
+				slog.Error("clear sync error failed", "organization", org.Slug, "error", err)
+			}
 		}
 	}
 	return nil

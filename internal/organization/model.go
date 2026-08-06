@@ -46,6 +46,12 @@ type Organization struct {
 	Dirty   bool       `json:"-"`
 	DirtyAt *time.Time `json:"-"`
 
+	// SyncError — почему последняя попытка сверки не удалась. Живёт здесь,
+	// а не только в логе: иначе «сквад не создался» приходится выяснять
+	// раскопками по journalctl.
+	SyncError   string     `json:"-"`
+	SyncErrorAt *time.Time `json:"-"`
+
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
