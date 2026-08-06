@@ -394,12 +394,13 @@ func (s *Service) Subscription(ctx context.Context, token, userAgent string) (vp
 		return vpn.Subscription{}, apperr.ErrForbidden
 	}
 
-	// Пока сверка не завела пользователя, отдавать нечего.
-	if m.RemnawaveUUID == "" || s.provider == nil {
+	// Пока сверка не завела пользователя, отдавать нечего. Проверяется
+	// короткий идентификатор: именно он нужен панели для выдачи подписки.
+	if m.RemnawaveShortUUID == "" || s.provider == nil {
 		return vpn.Subscription{}, apperr.ErrSubscriptionNotReady
 	}
 
-	sub, err := s.provider.GetSubscription(ctx, m.RemnawaveUUID, userAgent)
+	sub, err := s.provider.GetSubscription(ctx, m.RemnawaveShortUUID, userAgent)
 	if errors.Is(err, vpn.ErrNotFound) {
 		return vpn.Subscription{}, apperr.ErrSubscriptionNotReady
 	}

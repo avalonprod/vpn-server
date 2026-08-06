@@ -324,7 +324,7 @@ func (r *Reconciler) applyMember(ctx context.Context, m *member.Member) (bool, e
 	}
 
 	username := userName(org.Slug, m.ID)
-	uuid, err := r.provider.EnsureUser(ctx, vpn.UserSpec{
+	user, err := r.provider.EnsureUser(ctx, vpn.UserSpec{
 		Username:     username,
 		SquadUUIDs:   []string{org.SquadUUID},
 		TrafficLimit: org.TrafficLimitBytes,
@@ -336,12 +336,16 @@ func (r *Reconciler) applyMember(ctx context.Context, m *member.Member) (bool, e
 		return false, fmt.Errorf("reconcile: user %s: %w", username, err)
 	}
 
-	if uuid == m.RemnawaveUUID && username == m.RemnawaveUsername {
+	// Короткий идентификатор входит в сравнение: у сотрудников, заведённых
+	// до его появления, он пуст, и без этого они бы его не получили.
+	if user.UUID == m.RemnawaveUUID &&
+		user.ShortUUID == m.RemnawaveShortUUID &&
+		username == m.RemnawaveUsername {
 		return true, nil
 	}
 
 	slog.Info("member provisioned", "member_id", m.ID, "username", username)
-	return true, r.members.SetProvisioned(ctx, m.ID, uuid, username, time.Now().UTC())
+	return true, r.members.SetProvisioned(ctx, m.ID, user.UUID, user.ShortUUID, username, time.Now().UTC())
 }
 
 func (r *Reconciler) removeMember(ctx context.Context, m *member.Member) error {

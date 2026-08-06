@@ -42,6 +42,9 @@ type Member struct {
 	// Состояние в панели. Заполняет только воркер сверки.
 	RemnawaveUUID     string `json:"-"`
 	RemnawaveUsername string `json:"-"`
+	// RemnawaveShortUUID — по нему панель отдаёт подписку. Это не UUID
+	// пользователя: перепутать их значит получить 404 на каждой ссылке.
+	RemnawaveShortUUID string `json:"-"`
 
 	// SubToken — секрет ссылки подписки, наш собственный. Смена мгновенно
 	// обрывает доступ по старой ссылке, не трогая панель.

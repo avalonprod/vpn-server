@@ -4,20 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"log/slog"
+	"net/http"
 	"strings"
 	"time"
-
-	"github.com/google/uuid"
-
-	remapi "github.com/Jolymmiles/remnawave-api-go/v2/api"
 )
 
 const (
-	defaultTimeout    = 15 * time.Second
-	defaultRetries    = 3
-	maxSubscriptionKB = 4096
+	defaultTimeout = 15 * time.Second
+	defaultRetries = 3
 )
 
 type Config struct {
@@ -29,11 +23,15 @@ type Config struct {
 
 func (c Config) Enabled() bool { return strings.TrimSpace(c.BaseURL) != "" }
 
-// Remnawave — реализация Provider поверх community-SDK. Версия SDK
-// зафиксирована под версию панели: несовпадение ломает типы ответов.
+// Remnawave — клиент панели поверх её HTTP API.
+//
+// Сгенерированный SDK здесь не используется намеренно: он разбирает только
+// те формы ответа, что описаны в спецификации его версии, и на панели другой
+// версии падает с невнятным «statusCode (field required)» ещё до того, как
+// доберётся до нужных нам полей. Свой разбор берёт из ответа ровно то, что
+// требуется, и терпим к остальному.
 type Remnawave struct {
-	client *remapi.ClientExt
-	cfg    Config
+	api *client
 }
 
 func New(cfg Config) (*Remnawave, error) {
@@ -50,13 +48,29 @@ func New(cfg Config) (*Remnawave, error) {
 		cfg.Retries = defaultRetries
 	}
 
-	base, err := remapi.NewClient(strings.TrimRight(cfg.BaseURL, "/"),
-		remapi.StaticToken{Token: cfg.Token})
-	if err != nil {
-		return nil, fmt.Errorf("vpn: client: %w", err)
+	return &Remnawave{api: newClient(cfg)}, nil
+}
+
+func (r *Remnawave) ListInbounds(ctx context.Context) ([]Inbound, error) {
+	var payload inboundListDTO
+	if err := r.api.get(ctx, "/api/config-profiles/inbounds", &payload); err != nil {
+		return nil, err
 	}
 
-	return &Remnawave{client: remapi.NewClientExt(base), cfg: cfg}, nil
+	inbounds := make([]Inbound, 0, len(payload.Inbounds))
+	for _, item := range payload.Inbounds {
+		if item.Tag == "" {
+			continue
+		}
+		inbounds = append(inbounds, Inbound{
+			Tag:     item.Tag,
+			Type:    item.Type,
+			Port:    item.Port.Int(),
+			Profile: item.ProfileUUID,
+			UsedBy:  []string{},
+		})
+	}
+	return inbounds, nil
 }
 
 func (r *Remnawave) EnsureSquad(ctx context.Context, name string, inboundTags []string) (string, error) {
@@ -66,116 +80,89 @@ func (r *Remnawave) EnsureSquad(ctx context.Context, name string, inboundTags []
 	}
 
 	existing, err := r.findSquad(ctx, name)
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		return "", err
-	}
-
 	if errors.Is(err, ErrNotFound) {
 		return r.createSquad(ctx, name, inbounds)
 	}
-
-	// Сквад есть. Обновляем, только если набор инбаундов действительно другой:
-	// лишний вызов панели ничего не меняет, но нагружает её на каждом проходе.
-	if sameUUIDs(squadInboundUUIDs(existing), inbounds) {
-		return existing.UUID.String(), nil
-	}
-
-	res, err := call(ctx, r.cfg, func(ctx context.Context) (remapi.InternalSquadUpdateInternalSquadRes, error) {
-		return r.client.InternalSquad().UpdateInternalSquad(ctx, &remapi.UpdateInternalSquadRequest{
-			UUID:     existing.UUID,
-			Inbounds: inbounds,
-		})
-	})
 	if err != nil {
 		return "", err
 	}
 
-	switch v := res.(type) {
-	case *remapi.InternalSquadResponseResponse:
-		return v.Response.UUID.String(), nil
-	default:
-		return "", responseError("update squad", res)
+	// Обновляем, только если набор инбаундов действительно другой: иначе
+	// каждый проход сверки писал бы в панель без всякой причины.
+	if sameSet(squadInbounds(existing), inbounds) {
+		return existing.UUID, nil
 	}
+
+	var updated squadDTO
+	err = r.api.patch(ctx, "/api/internal-squads", updateSquadReq{
+		UUID:     existing.UUID,
+		Inbounds: inbounds,
+	}, &updated)
+	if err != nil {
+		return "", err
+	}
+	return updated.UUID, nil
 }
 
-func (r *Remnawave) createSquad(ctx context.Context, name string, inbounds []uuid.UUID) (string, error) {
-	res, err := call(ctx, r.cfg, func(ctx context.Context) (remapi.InternalSquadCreateInternalSquadRes, error) {
-		return r.client.InternalSquad().CreateInternalSquad(ctx, &remapi.CreateInternalSquadRequest{
-			Name:     name,
-			Inbounds: inbounds,
-		})
-	})
-	if err != nil {
-		return "", err
-	}
+func (r *Remnawave) createSquad(ctx context.Context, name string, inbounds []string) (string, error) {
+	var created squadDTO
 
-	switch v := res.(type) {
-	case *remapi.InternalSquadResponseResponse:
-		return v.Response.UUID.String(), nil
-	case *remapi.InternalSquadCreateInternalSquadConflict:
-		// Сквад успели создать между чтением и записью. Это не ошибка:
-		// перечитываем и берём существующий.
-		squad, err := r.findSquad(ctx, name)
-		if err != nil {
-			return "", err
+	err := r.api.post(ctx, "/api/internal-squads", createSquadReq{
+		Name:     name,
+		Inbounds: inbounds,
+	}, &created)
+
+	// Сквад успели создать между чтением и записью — не ошибка: перечитываем.
+	if isConflict(err) {
+		existing, findErr := r.findSquad(ctx, name)
+		if findErr != nil {
+			return "", findErr
 		}
-		return squad.UUID.String(), nil
-	default:
-		return "", responseError("create squad", res)
+		return existing.UUID, nil
 	}
+	if err != nil {
+		return "", err
+	}
+	return created.UUID, nil
 }
 
-func (r *Remnawave) findSquad(ctx context.Context, name string) (*remapi.InternalSquad, error) {
-	res, err := call(ctx, r.cfg, func(ctx context.Context) (remapi.InternalSquadGetInternalSquadsRes, error) {
-		return r.client.InternalSquad().GetInternalSquads(ctx)
-	})
-	if err != nil {
+func (r *Remnawave) findSquad(ctx context.Context, name string) (*squadDTO, error) {
+	var payload squadListDTO
+	if err := r.api.get(ctx, "/api/internal-squads", &payload); err != nil {
 		return nil, err
 	}
 
-	switch v := res.(type) {
-	case *remapi.InternalSquadsResponse:
-		for i := range v.Response.InternalSquads {
-			if v.Response.InternalSquads[i].Name == name {
-				return &v.Response.InternalSquads[i], nil
-			}
+	for i := range payload.InternalSquads {
+		if payload.InternalSquads[i].Name == name {
+			return &payload.InternalSquads[i], nil
 		}
-		return nil, ErrNotFound
-	default:
-		return nil, responseError("list squads", res)
 	}
+	return nil, ErrNotFound
 }
 
-// resolveInbounds переводит теги в UUID: сквад принимает идентификаторы, а
-// в нашей базе локации описаны тегами — они читаемы и не меняются при
-// пересоздании профиля конфигурации.
-func (r *Remnawave) resolveInbounds(ctx context.Context, tags []string) ([]uuid.UUID, error) {
+// resolveInbounds переводит теги в идентификаторы: сквад принимает UUID, а
+// локации у нас описаны тегами — они читаемы и переживают пересоздание
+// профиля конфигурации.
+func (r *Remnawave) resolveInbounds(ctx context.Context, tags []string) ([]string, error) {
 	if len(tags) == 0 {
-		return []uuid.UUID{}, nil
+		return []string{}, nil
 	}
 
-	res, err := call(ctx, r.cfg, func(ctx context.Context) (remapi.ConfigProfileGetAllInboundsRes, error) {
-		return r.client.ConfigProfile().GetAllInbounds(ctx)
-	})
-	if err != nil {
+	var payload inboundListDTO
+	if err := r.api.get(ctx, "/api/config-profiles/inbounds", &payload); err != nil {
 		return nil, err
 	}
 
-	byTag := map[string]uuid.UUID{}
-	switch v := res.(type) {
-	case *remapi.InboundsResponse:
-		for _, inbound := range v.Response.Inbounds {
-			byTag[inbound.Tag] = inbound.UUID
-		}
-	default:
-		return nil, responseError("list inbounds", res)
+	ids := make(map[string]string, len(payload.Inbounds))
+	for _, inbound := range payload.Inbounds {
+		ids[inbound.Tag] = inbound.UUID
 	}
 
-	out := make([]uuid.UUID, 0, len(tags))
+	out := make([]string, 0, len(tags))
 	var unknown []string
 	for _, tag := range tags {
-		id, ok := byTag[tag]
-		if !ok {
+		id, ok := ids[tag]
+		if !ok || id == "" {
 			unknown = append(unknown, tag)
 			continue
 		}
@@ -185,350 +172,191 @@ func (r *Remnawave) resolveInbounds(ctx context.Context, tags []string) ([]uuid.
 	// Неизвестный тег — ошибка данных, а не повод молча выдать урезанный
 	// доступ: сотрудники остались бы без локации, и никто бы не заметил.
 	if len(unknown) > 0 {
-		return nil, fmt.Errorf("vpn: unknown inbound tags: %s", strings.Join(unknown, ", "))
+		return nil, fmt.Errorf("vpn: panel has no inbounds with tags: %s", strings.Join(unknown, ", "))
 	}
 	return out, nil
 }
 
-func (r *Remnawave) ListInbounds(ctx context.Context) ([]Inbound, error) {
-	res, err := call(ctx, r.cfg, func(ctx context.Context) (remapi.ConfigProfileGetAllInboundsRes, error) {
-		return r.client.ConfigProfile().GetAllInbounds(ctx)
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	switch v := res.(type) {
-	case *remapi.InboundsResponse:
-		out := make([]Inbound, 0, len(v.Response.Inbounds))
-		for _, inbound := range v.Response.Inbounds {
-			out = append(out, Inbound{
-				Tag:     inbound.Tag,
-				Type:    inbound.Type,
-				Port:    int(inbound.Port.Or(0)),
-				Profile: inbound.ProfileUuid.String(),
-				UsedBy:  []string{},
-			})
-		}
-		return out, nil
-	default:
-		return nil, responseError("list inbounds", res)
-	}
-}
-
-func (r *Remnawave) EnsureUser(ctx context.Context, spec UserSpec) (string, error) {
-	squads, err := parseUUIDs(spec.SquadUUIDs)
-	if err != nil {
-		return "", err
-	}
-
+func (r *Remnawave) EnsureUser(ctx context.Context, spec UserSpec) (User, error) {
 	existing, err := r.findUser(ctx, spec.Username)
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		return "", err
-	}
-
 	if errors.Is(err, ErrNotFound) {
-		return r.createUser(ctx, spec, squads)
+		return r.createUser(ctx, spec)
 	}
-	return r.updateUser(ctx, existing, spec, squads)
+	if err != nil {
+		return User{}, err
+	}
+
+	if userMatches(existing, spec) {
+		return User{UUID: existing.UUID, ShortUUID: existing.ShortUUID}, nil
+	}
+
+	var updated userDTO
+	err = r.api.patch(ctx, "/api/users", updateUserReq{
+		UUID:         existing.UUID,
+		Status:       statusFor(spec.Enabled),
+		TrafficLimit: spec.TrafficLimit,
+		ExpireAt:     formatTime(spec.ExpiresAt),
+		DeviceLimit:  deviceLimit(spec.DeviceLimit),
+		Squads:       spec.SquadUUIDs,
+	}, &updated)
+	if err != nil {
+		return User{}, err
+	}
+	return User{UUID: updated.UUID, ShortUUID: updated.ShortUUID}, nil
 }
 
-func (r *Remnawave) createUser(ctx context.Context, spec UserSpec, squads []uuid.UUID) (string, error) {
-	req := &remapi.CreateUserRequest{
-		Username:             spec.Username,
-		Status:               remapi.NewOptCreateUserRequestStatus(createStatus(spec.Enabled)),
-		TrafficLimitBytes:    remapi.NewOptFloat64(float64(spec.TrafficLimit)),
-		ExpireAt:             spec.ExpiresAt,
-		ActiveInternalSquads: squads,
-	}
-	if spec.DeviceLimit > 0 {
-		req.HwidDeviceLimit = remapi.NewOptInt(spec.DeviceLimit)
-	}
+func (r *Remnawave) createUser(ctx context.Context, spec UserSpec) (User, error) {
+	var created userDTO
 
-	res, err := call(ctx, r.cfg, func(ctx context.Context) (remapi.UsersCreateUserRes, error) {
-		return r.client.Users().CreateUser(ctx, req)
-	})
+	err := r.api.post(ctx, "/api/users", createUserReq{
+		Username:     spec.Username,
+		Status:       statusFor(spec.Enabled),
+		TrafficLimit: spec.TrafficLimit,
+		ExpireAt:     formatTime(spec.ExpiresAt),
+		DeviceLimit:  deviceLimit(spec.DeviceLimit),
+		Squads:       spec.SquadUUIDs,
+	}, &created)
+
+	// Пользователя успели создать параллельно — перечитываем существующего.
+	if isConflict(err) {
+		existing, findErr := r.findUser(ctx, spec.Username)
+		if findErr != nil {
+			return User{}, findErr
+		}
+		return User{UUID: existing.UUID, ShortUUID: existing.ShortUUID}, nil
+	}
 	if err != nil {
-		return "", err
+		return User{}, err
 	}
-
-	switch v := res.(type) {
-	case *remapi.UserResponse:
-		return v.Response.UUID.String(), nil
-	default:
-		return "", responseError("create user", res)
-	}
+	return User{UUID: created.UUID, ShortUUID: created.ShortUUID}, nil
 }
 
-func (r *Remnawave) updateUser(ctx context.Context, existing *remapi.UserItemInfo, spec UserSpec, squads []uuid.UUID) (string, error) {
-	if userMatches(existing, spec, squads) {
-		return existing.UUID.String(), nil
-	}
-
-	req := &remapi.UpdateUserRequest{
-		UUID:                 remapi.NewOptUUID(existing.UUID),
-		Status:               remapi.NewOptUpdateUserRequestStatus(updateStatus(spec.Enabled)),
-		TrafficLimitBytes:    remapi.NewOptFloat64(float64(spec.TrafficLimit)),
-		ExpireAt:             remapi.NewOptDateTime(spec.ExpiresAt),
-		ActiveInternalSquads: squads,
-	}
-	if spec.DeviceLimit > 0 {
-		req.HwidDeviceLimit = remapi.NewOptNilInt(spec.DeviceLimit)
-	}
-
-	res, err := call(ctx, r.cfg, func(ctx context.Context) (remapi.UsersUpdateUserRes, error) {
-		return r.client.Users().UpdateUser(ctx, req)
-	})
-	if err != nil {
-		return "", err
-	}
-
-	switch v := res.(type) {
-	case *remapi.UserResponse:
-		return v.Response.UUID.String(), nil
-	default:
-		return "", responseError("update user", res)
-	}
-}
-
-func (r *Remnawave) findUser(ctx context.Context, username string) (*remapi.UserItemInfo, error) {
-	res, err := call(ctx, r.cfg, func(ctx context.Context) (remapi.UsersGetUserByUsernameRes, error) {
-		return r.client.Users().GetUserByUsername(ctx, username)
-	})
-	if err != nil {
+func (r *Remnawave) findUser(ctx context.Context, username string) (*userDTO, error) {
+	var user userDTO
+	if err := r.api.get(ctx, "/api/users/by-username/"+pathEscape(username), &user); err != nil {
 		return nil, err
 	}
-
-	switch v := res.(type) {
-	case *remapi.UserResponse:
-		return &v.Response, nil
-	case *remapi.NotFoundError:
+	if user.UUID == "" {
 		return nil, ErrNotFound
-	default:
-		return nil, responseError("get user by username", res)
 	}
+	return &user, nil
 }
 
-func (r *Remnawave) DeleteUser(ctx context.Context, id string) error {
-	res, err := call(ctx, r.cfg, func(ctx context.Context) (remapi.UsersDeleteUserRes, error) {
-		return r.client.Users().DeleteUser(ctx, id)
-	})
-	if err != nil {
-		return err
-	}
-
-	switch res.(type) {
-	case *remapi.DeleteResponse:
-		return nil
-	case *remapi.NotFoundError:
+func (r *Remnawave) DeleteUser(ctx context.Context, uuid string) error {
+	err := r.api.delete(ctx, "/api/users/"+pathEscape(uuid))
+	if errors.Is(err, ErrNotFound) {
 		// Уже удалён — это желаемое состояние, а не ошибка.
 		return nil
-	default:
-		return responseError("delete user", res)
 	}
+	return err
 }
 
-func (r *Remnawave) GetUsage(ctx context.Context, id string) (Usage, error) {
-	res, err := call(ctx, r.cfg, func(ctx context.Context) (remapi.UsersGetUserByUuidRes, error) {
-		return r.client.Users().GetUserByUuid(ctx, id)
-	})
-	if err != nil {
+func (r *Remnawave) GetUsage(ctx context.Context, uuid string) (Usage, error) {
+	var user userDTO
+	if err := r.api.get(ctx, "/api/users/"+pathEscape(uuid), &user); err != nil {
 		return Usage{}, err
 	}
 
-	switch v := res.(type) {
-	case *remapi.UserResponse:
-		return Usage{
-			CounterBytes: int64(v.Response.UserTraffic.UsedTrafficBytes),
-			Online:       !v.Response.UserTraffic.OnlineAt.Null,
-			Status:       string(v.Response.Status.Or(remapi.UserItemInfoStatusACTIVE)),
-		}, nil
-	case *remapi.NotFoundError:
-		return Usage{}, ErrNotFound
-	default:
-		return Usage{}, responseError("get user", res)
-	}
+	return Usage{
+		CounterBytes: user.Traffic.UsedTrafficBytes.Int64(),
+		Online:       user.Traffic.OnlineAt != nil && *user.Traffic.OnlineAt != "",
+		Status:       user.Status,
+	}, nil
 }
 
 func (r *Remnawave) GetSubscription(ctx context.Context, shortUUID, userAgent string) (Subscription, error) {
-	clientType, byType := clientTypeFor(userAgent)
+	path := "/api/sub/" + pathEscape(shortUUID)
 
-	if byType {
-		res, err := call(ctx, r.cfg, func(ctx context.Context) (remapi.SubscriptionGetSubscriptionByClientTypeOK, error) {
-			return r.client.Subscription().GetSubscriptionByClientType(ctx,
-				remapi.SubscriptionGetSubscriptionByClientTypeParams{
-					ClientType: clientType,
-					ShortUuid:  shortUUID,
-				})
-		})
-		if err != nil {
-			return Subscription{}, err
-		}
-		return readSubscription(res.Data, contentTypeFor(clientType))
+	// Клиентам, которым нужен особый формат, панель отдаёт его отдельной
+	// ручкой. Остальным подходит базовый список.
+	if format, ok := clientFormatFor(userAgent); ok {
+		path += "/" + format
 	}
 
-	res, err := call(ctx, r.cfg, func(ctx context.Context) (remapi.SubscriptionGetSubscriptionOK, error) {
-		return r.client.Subscription().GetSubscription(ctx, shortUUID)
-	})
+	body, contentType, err := r.api.raw(ctx, path)
 	if err != nil {
 		return Subscription{}, err
 	}
-	return readSubscription(res.Data, "text/plain; charset=utf-8")
-}
-
-func readSubscription(body io.Reader, contentType string) (Subscription, error) {
-	if body == nil {
-		return Subscription{}, fmt.Errorf("vpn: empty subscription body")
+	if len(body) == 0 {
+		return Subscription{}, fmt.Errorf("vpn: subscription %s: empty body", shortUUID)
 	}
 
-	// Размер ограничен: тело приходит от внешней системы, и незакрытый поток
-	// не должен съесть память процесса.
-	data, err := io.ReadAll(io.LimitReader(body, maxSubscriptionKB*1024))
-	if err != nil {
-		return Subscription{}, fmt.Errorf("vpn: read subscription: %w", err)
+	// Тип содержимого берём у панели, но не пробрасываем ничего сверх него:
+	// служебные заголовки выдали бы источник.
+	if contentType == "" {
+		contentType = "text/plain; charset=utf-8"
 	}
-	return Subscription{Body: data, ContentType: contentType}, nil
+	return Subscription{Body: body, ContentType: contentType}, nil
 }
 
-func createStatus(enabled bool) remapi.CreateUserRequestStatus {
-	if enabled {
-		return remapi.CreateUserRequestStatusACTIVE
-	}
-	return remapi.CreateUserRequestStatusDISABLED
-}
-
-func updateStatus(enabled bool) remapi.UpdateUserRequestStatus {
-	if enabled {
-		return remapi.UpdateUserRequestStatusACTIVE
-	}
-	return remapi.UpdateUserRequestStatusDISABLED
-}
-
-// userMatches — сравнение желаемого состояния с текущим. Нужно ради
+// userMatches сравнивает желаемое состояние с текущим. Нужно ради
 // идемпотентности: без него каждый проход сверки писал бы в панель.
-func userMatches(existing *remapi.UserItemInfo, spec UserSpec, squads []uuid.UUID) bool {
-	wantStatus := remapi.UserItemInfoStatusACTIVE
-	if !spec.Enabled {
-		wantStatus = remapi.UserItemInfoStatusDISABLED
-	}
-
-	// Панель сама переводит исчерпавшего лимит в LIMITED, а просроченного —
-	// в EXPIRED. Возвращать его в ACTIVE не нужно: это не наше расхождение.
-	current := existing.Status.Or(remapi.UserItemInfoStatusACTIVE)
-	statusOK := current == wantStatus ||
-		(wantStatus == remapi.UserItemInfoStatusACTIVE &&
-			(current == remapi.UserItemInfoStatusLIMITED || current == remapi.UserItemInfoStatusEXPIRED))
-
-	if !statusOK {
+func userMatches(existing *userDTO, spec UserSpec) bool {
+	if !statusMatches(existing.Status, spec.Enabled) {
 		return false
 	}
-	if int64(existing.TrafficLimitBytes.Or(0)) != spec.TrafficLimit {
+	if existing.TrafficLimitBytes.Int64() != spec.TrafficLimit {
 		return false
 	}
-	if !existing.ExpireAt.Truncate(time.Second).Equal(spec.ExpiresAt.Truncate(time.Second)) {
+	if !existing.ExpireAt.Truncate(time.Second).Equal(spec.ExpiresAt.UTC().Truncate(time.Second)) {
 		return false
 	}
-	if spec.DeviceLimit > 0 && existing.HwidDeviceLimit.Or(0) != spec.DeviceLimit {
+	if spec.DeviceLimit > 0 && existing.HwidDeviceLimit.Int() != spec.DeviceLimit {
 		return false
 	}
 
-	current2 := make([]uuid.UUID, 0, len(existing.ActiveInternalSquads))
-	for _, squad := range existing.ActiveInternalSquads {
-		current2 = append(current2, squad.UUID)
+	current := make([]string, 0, len(existing.Squads))
+	for _, squad := range existing.Squads {
+		current = append(current, squad.UUID)
 	}
-	return sameUUIDs(current2, squads)
+	return sameSet(current, spec.SquadUUIDs)
 }
 
-func squadInboundUUIDs(squad *remapi.InternalSquad) []uuid.UUID {
-	out := make([]uuid.UUID, 0, len(squad.Inbounds))
+// statusMatches: панель сама переводит исчерпавшего лимит в LIMITED, а
+// просроченного — в EXPIRED. Возвращать таких в ACTIVE не нужно, это не наше
+// расхождение, и попытка «починить» его гоняла бы запросы по кругу.
+func statusMatches(current string, enabled bool) bool {
+	if enabled {
+		return current == statusActive || current == statusLimited || current == statusExpired
+	}
+	return current == statusDisabled
+}
+
+func squadInbounds(squad *squadDTO) []string {
+	out := make([]string, 0, len(squad.Inbounds))
 	for _, inbound := range squad.Inbounds {
 		out = append(out, inbound.UUID)
 	}
 	return out
 }
 
-func sameUUIDs(a, b []uuid.UUID) bool {
+func deviceLimit(value int) *int {
+	if value <= 0 {
+		return nil
+	}
+	return &value
+}
+
+func isConflict(err error) bool {
+	var apiErr *apiError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict
+}
+
+// sameSet сравнивает наборы без учёта порядка и повторов.
+func sameSet(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
 	}
 
-	seen := make(map[uuid.UUID]int, len(a))
-	for _, id := range a {
-		seen[id]++
+	seen := make(map[string]int, len(a))
+	for _, value := range a {
+		seen[value]++
 	}
-	for _, id := range b {
-		seen[id]--
-		if seen[id] < 0 {
+	for _, value := range b {
+		seen[value]--
+		if seen[value] < 0 {
 			return false
 		}
 	}
 	return true
-}
-
-func parseUUIDs(values []string) ([]uuid.UUID, error) {
-	out := make([]uuid.UUID, 0, len(values))
-	for _, value := range values {
-		if value == "" {
-			continue
-		}
-		parsed, err := uuid.Parse(value)
-		if err != nil {
-			return nil, fmt.Errorf("vpn: bad uuid %q: %w", value, err)
-		}
-		out = append(out, parsed)
-	}
-	return out, nil
-}
-
-// responseError разбирает варианты ответа SDK. Ошибка приходит не только через
-// err: панель отвечает типом-вариантом, и приведение без проверки даст панику.
-func responseError(what string, res any) error {
-	switch v := res.(type) {
-	case *remapi.NotFoundError:
-		return ErrNotFound
-	case *remapi.BadRequestError:
-		return fmt.Errorf("vpn: %s: bad request: %s", what, v.Message)
-	case *remapi.InternalServerError:
-		return fmt.Errorf("vpn: %s: %w", what, ErrUnavailable)
-	case nil:
-		return fmt.Errorf("vpn: %s: empty response", what)
-	default:
-		return fmt.Errorf("vpn: %s: unexpected response %T", what, res)
-	}
-}
-
-// call выполняет запрос с таймаутом и повторами: панель может быть недоступна,
-// а сверка обязана это пережить и повторить позже.
-func call[T any](ctx context.Context, cfg Config, fn func(context.Context) (T, error)) (T, error) {
-	var (
-		zero T
-		last error
-	)
-
-	for attempt := range cfg.Retries {
-		if attempt > 0 {
-			// Backoff: 200 мс, 400 мс, 800 мс — не заваливаем поднимающуюся панель.
-			delay := time.Duration(200<<(attempt-1)) * time.Millisecond
-			select {
-			case <-ctx.Done():
-				return zero, ctx.Err()
-			case <-time.After(delay):
-			}
-		}
-
-		attemptCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
-		result, err := fn(attemptCtx)
-		cancel()
-
-		if err == nil {
-			return result, nil
-		}
-		last = err
-
-		if ctx.Err() != nil {
-			return zero, ctx.Err()
-		}
-		slog.Warn("remnawave call failed, retrying", "attempt", attempt+1, "error", err)
-	}
-	return zero, fmt.Errorf("vpn: %w: %v", ErrUnavailable, last)
 }

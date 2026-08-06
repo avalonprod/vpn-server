@@ -24,6 +24,7 @@ type doc struct {
 	DeviceLimit       int           `bson:"device_limit"`
 	RemnawaveUUID     string        `bson:"rw_uuid,omitempty"`
 	RemnawaveUsername string        `bson:"rw_username,omitempty"`
+	RemnawaveShortID  string        `bson:"rw_short_uuid,omitempty"`
 	SubToken          string        `bson:"sub_token,omitempty"`
 	SubTokenAt        *time.Time    `bson:"sub_token_at,omitempty"`
 	LastCounterBytes  int64         `bson:"last_counter_bytes"`
@@ -36,23 +37,24 @@ type doc struct {
 
 func (d doc) toModel() *Member {
 	return &Member{
-		ID:                d.ID.Hex(),
-		OrganizationID:    d.OrganizationID.Hex(),
-		Email:             d.Email,
-		EmailLC:           d.EmailLC,
-		FullName:          d.FullName,
-		Status:            Status(d.Status),
-		DeviceLimit:       d.DeviceLimit,
-		RemnawaveUUID:     d.RemnawaveUUID,
-		RemnawaveUsername: d.RemnawaveUsername,
-		SubToken:          d.SubToken,
-		SubTokenAt:        d.SubTokenAt,
-		LastCounterBytes:  d.LastCounterBytes,
-		LastSampledAt:     d.LastSampledAt,
-		Dirty:             d.Dirty,
-		DirtyAt:           d.DirtyAt,
-		CreatedAt:         d.CreatedAt,
-		UpdatedAt:         d.UpdatedAt,
+		ID:                 d.ID.Hex(),
+		OrganizationID:     d.OrganizationID.Hex(),
+		Email:              d.Email,
+		EmailLC:            d.EmailLC,
+		FullName:           d.FullName,
+		Status:             Status(d.Status),
+		DeviceLimit:        d.DeviceLimit,
+		RemnawaveUUID:      d.RemnawaveUUID,
+		RemnawaveUsername:  d.RemnawaveUsername,
+		RemnawaveShortUUID: d.RemnawaveShortID,
+		SubToken:           d.SubToken,
+		SubTokenAt:         d.SubTokenAt,
+		LastCounterBytes:   d.LastCounterBytes,
+		LastSampledAt:      d.LastSampledAt,
+		Dirty:              d.Dirty,
+		DirtyAt:            d.DirtyAt,
+		CreatedAt:          d.CreatedAt,
+		UpdatedAt:          d.UpdatedAt,
 	}
 }
 
@@ -263,19 +265,21 @@ func (s *Store) Update(ctx context.Context, id string, fields bson.M, now time.T
 
 // SetProvisioned записывает результат сверки. Флаг dirty здесь не поднимается:
 // это запись результата, а не изменение желаемого состояния.
-func (s *Store) SetProvisioned(ctx context.Context, id, rwUUID, rwUsername string, now time.Time) error {
+func (s *Store) SetProvisioned(ctx context.Context, id, rwUUID, rwShortUUID, rwUsername string, now time.Time) error {
 	return s.update(ctx, id, bson.M{"$set": bson.M{
-		"rw_uuid":     rwUUID,
-		"rw_username": rwUsername,
-		"synced_at":   now,
+		"rw_uuid":       rwUUID,
+		"rw_short_uuid": rwShortUUID,
+		"rw_username":   rwUsername,
+		"synced_at":     now,
 	}})
 }
 
 // ClearProvisioned вызывается после удаления пользователя из панели.
 func (s *Store) ClearProvisioned(ctx context.Context, id string, now time.Time) error {
 	return s.update(ctx, id, bson.M{
-		"$unset": bson.M{"rw_uuid": "", "rw_username": "", "sub_token": "", "sub_token_at": ""},
-		"$set":   bson.M{"synced_at": now, "updated_at": now},
+		"$unset": bson.M{"rw_uuid": "", "rw_short_uuid": "", "rw_username": "",
+			"sub_token": "", "sub_token_at": ""},
+		"$set": bson.M{"synced_at": now, "updated_at": now},
 	})
 }
 

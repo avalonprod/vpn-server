@@ -33,6 +33,7 @@ type fakeSquad struct {
 
 type fakeUser struct {
 	UUID         string
+	ShortUUID    string
 	Username     string
 	Squads       []string
 	TrafficLimit int64
@@ -74,12 +75,12 @@ func (f *Fake) EnsureSquad(_ context.Context, name string, inboundTags []string)
 	return squad.UUID, nil
 }
 
-func (f *Fake) EnsureUser(_ context.Context, spec UserSpec) (string, error) {
+func (f *Fake) EnsureUser(_ context.Context, spec UserSpec) (User, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	if f.FailWith != nil {
-		return "", f.FailWith
+		return User{}, f.FailWith
 	}
 	f.Calls["EnsureUser"]++
 
@@ -87,6 +88,7 @@ func (f *Fake) EnsureUser(_ context.Context, spec UserSpec) (string, error) {
 	if !ok {
 		user = fakeUser{
 			UUID:         uuid.NewString(),
+			ShortUUID:    uuid.NewString()[:16],
 			Username:     spec.Username,
 			Squads:       append([]string(nil), spec.SquadUUIDs...),
 			TrafficLimit: spec.TrafficLimit,
@@ -95,7 +97,7 @@ func (f *Fake) EnsureUser(_ context.Context, spec UserSpec) (string, error) {
 		}
 		f.users[spec.Username] = user
 		f.Calls["CreateUser"]++
-		return user.UUID, nil
+		return User{UUID: user.UUID, ShortUUID: user.ShortUUID}, nil
 	}
 
 	changed := user.Enabled != spec.Enabled ||
@@ -111,7 +113,7 @@ func (f *Fake) EnsureUser(_ context.Context, spec UserSpec) (string, error) {
 		f.users[spec.Username] = user
 		f.Calls["UpdateUser"]++
 	}
-	return user.UUID, nil
+	return User{UUID: user.UUID, ShortUUID: user.ShortUUID}, nil
 }
 
 func (f *Fake) DeleteUser(_ context.Context, id string) error {
@@ -169,7 +171,10 @@ func (f *Fake) GetUsage(_ context.Context, id string) (Usage, error) {
 	return Usage{}, ErrNotFound
 }
 
-func (f *Fake) GetSubscription(_ context.Context, id, userAgent string) (Subscription, error) {
+// GetSubscription ищет по короткому идентификатору — как настоящая панель.
+// Раньше заглушка принимала любую строку, и подмена UUID вместо ShortUUID
+// оставалась незамеченной.
+func (f *Fake) GetSubscription(_ context.Context, shortUUID, userAgent string) (Subscription, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -179,7 +184,7 @@ func (f *Fake) GetSubscription(_ context.Context, id, userAgent string) (Subscri
 	f.Calls["GetSubscription"]++
 
 	for _, user := range f.users {
-		if user.UUID == id {
+		if user.ShortUUID == shortUUID {
 			return Subscription{
 				Body:        []byte(fmt.Sprintf("subscription for %s, ua=%s", user.Username, userAgent)),
 				ContentType: "text/plain; charset=utf-8",

@@ -29,6 +29,17 @@ type UserSpec struct {
 	Enabled      bool
 }
 
+// User — то, что панель знает о заведённом пользователе.
+//
+// ShortUUID нужен отдельно от UUID: ссылка подписки строится именно по нему,
+// а не по идентификатору пользователя. Раньше сюда попадал UUID, и подписка
+// не открывалась бы ни у кого — на стенде это не всплывало, потому что
+// заглушка принимала любую строку.
+type User struct {
+	UUID      string
+	ShortUUID string
+}
+
 // Subscription — то, что отдаётся клиенту VPN.
 type Subscription struct {
 	Body        []byte
@@ -57,7 +68,7 @@ type Provider interface {
 
 	// EnsureUser создаёт или обновляет пользователя. Опознаёт существующего по
 	// детерминированному имени, поэтому переживает потерю UUID на нашей стороне.
-	EnsureUser(ctx context.Context, spec UserSpec) (uuid string, err error)
+	EnsureUser(ctx context.Context, spec UserSpec) (User, error)
 
 	DeleteUser(ctx context.Context, uuid string) error
 	GetUsage(ctx context.Context, uuid string) (Usage, error)
@@ -68,5 +79,6 @@ type Provider interface {
 	ListInbounds(ctx context.Context) ([]Inbound, error)
 
 	// GetSubscription отдаёт содержимое подписки в формате, подходящем клиенту.
-	GetSubscription(ctx context.Context, uuid, userAgent string) (Subscription, error)
+	// Идентификатор — короткий (ShortUUID), а не UUID пользователя.
+	GetSubscription(ctx context.Context, shortUUID, userAgent string) (Subscription, error)
 }
