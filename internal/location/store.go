@@ -21,6 +21,7 @@ type doc struct {
 	PricePerMonth float64       `bson:"price_per_month"`
 	Currency      string        `bson:"currency"`
 	InboundTags   []string      `bson:"inbound_tags"`
+	Active        bool          `bson:"active"`
 }
 
 func (d doc) toModel() Location {

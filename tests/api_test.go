@@ -32,7 +32,7 @@ func testRouter() http.Handler {
 
 	activityLog := activity.NewService(nil)
 	admins := admin.NewService(nil, nil, nil, activityLog, nil, tokens, admin.Config{})
-	members := member.NewService(nil, nil, nil, nil, member.Config{})
+	members := member.NewService(nil, nil, nil, nil, nil, member.Config{})
 	return api.New(admins, location.NewService(nil, "USD"), activityLog, members, api.Config{
 		ExposeDocs: true,
 	}).Router()
@@ -109,6 +109,12 @@ func TestOnlyExpectedRoutesExist(t *testing.T) {
 		"DELETE /api/v1/members/{id}":                   true,
 		"POST /api/v1/members/{id}/invite":              true,
 		"POST /api/v1/members/{id}/subscription/rotate": true,
+		"GET /api/v1/vpn/status":                        true,
+		"GET /api/v1/vpn/inbounds":                      true,
+		"GET /api/v1/vpn/locations":                     true,
+		"PUT /api/v1/vpn/locations":                     true,
+		"DELETE /api/v1/vpn/locations/{code}":           true,
+		"PUT /api/v1/organization/locations":            true,
 		"GET /api/v1/admins":                            true,
 		"PATCH /api/v1/admins/{id}":                     true,
 		"DELETE /api/v1/admins/{id}":                    true,
@@ -151,6 +157,12 @@ func TestProtectedRoutesRequireToken(t *testing.T) {
 		{http.MethodPatch, "/api/v1/organization"},
 		{http.MethodGet, "/api/v1/activity"},
 		{http.MethodGet, "/api/v1/permissions"},
+		{http.MethodGet, "/api/v1/vpn/status"},
+		{http.MethodGet, "/api/v1/vpn/inbounds"},
+		{http.MethodGet, "/api/v1/vpn/locations"},
+		{http.MethodPut, "/api/v1/vpn/locations"},
+		{http.MethodDelete, "/api/v1/vpn/locations/pl"},
+		{http.MethodPut, "/api/v1/organization/locations"},
 		{http.MethodGet, "/api/v1/members"},
 		{http.MethodPost, "/api/v1/members"},
 		{http.MethodGet, "/api/v1/members/000000000000000000000000"},

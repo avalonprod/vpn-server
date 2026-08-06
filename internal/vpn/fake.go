@@ -12,9 +12,10 @@ import (
 // разработки без Remnawave. Ведёт себя как настоящий в том, что важно для
 // сверки: идемпотентность, ошибка «не найдено», счётчик вызовов.
 type Fake struct {
-	mu     sync.Mutex
-	squads map[string]fakeSquad
-	users  map[string]fakeUser
+	mu       sync.Mutex
+	squads   map[string]fakeSquad
+	users    map[string]fakeUser
+	inbounds []Inbound
 
 	// Calls считает обращения по видам — по нему видно, что повторный проход
 	// сверки не пишет в панель.
@@ -129,6 +130,26 @@ func (f *Fake) DeleteUser(_ context.Context, id string) error {
 		}
 	}
 	return nil
+}
+
+// Inbounds — что «есть в панели». Задаётся тестом через SetInbounds.
+func (f *Fake) ListInbounds(_ context.Context) ([]Inbound, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if f.FailWith != nil {
+		return nil, f.FailWith
+	}
+	f.Calls["ListInbounds"]++
+
+	return append([]Inbound(nil), f.inbounds...), nil
+}
+
+func (f *Fake) SetInbounds(inbounds []Inbound) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.inbounds = append([]Inbound(nil), inbounds...)
 }
 
 func (f *Fake) GetUsage(_ context.Context, id string) (Usage, error) {

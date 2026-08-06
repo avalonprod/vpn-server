@@ -18,6 +18,7 @@ var (
 	ErrInviteInvalid        = errors.New("invite is invalid or expired")
 	ErrNoSeats              = errors.New("no seats left in the organization or it is not active")
 	ErrSubscriptionNotReady = errors.New("subscription is not ready yet, try again in a minute")
+	ErrIntegrationDisabled  = errors.New("vpn integration is disabled: set REMNAWAVE_URL and REMNAWAVE_TOKEN")
 	ErrEmailTaken           = errors.New("this email already belongs to another organization, use a different email address")
 )
 

@@ -190,6 +190,32 @@ func (r *Remnawave) resolveInbounds(ctx context.Context, tags []string) ([]uuid.
 	return out, nil
 }
 
+func (r *Remnawave) ListInbounds(ctx context.Context) ([]Inbound, error) {
+	res, err := call(ctx, r.cfg, func(ctx context.Context) (remapi.ConfigProfileGetAllInboundsRes, error) {
+		return r.client.ConfigProfile().GetAllInbounds(ctx)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	switch v := res.(type) {
+	case *remapi.InboundsResponse:
+		out := make([]Inbound, 0, len(v.Response.Inbounds))
+		for _, inbound := range v.Response.Inbounds {
+			out = append(out, Inbound{
+				Tag:     inbound.Tag,
+				Type:    inbound.Type,
+				Port:    int(inbound.Port.Or(0)),
+				Profile: inbound.ProfileUuid.String(),
+				UsedBy:  []string{},
+			})
+		}
+		return out, nil
+	default:
+		return nil, responseError("list inbounds", res)
+	}
+}
+
 func (r *Remnawave) EnsureUser(ctx context.Context, spec UserSpec) (string, error) {
 	squads, err := parseUUIDs(spec.SquadUUIDs)
 	if err != nil {

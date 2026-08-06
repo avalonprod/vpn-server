@@ -21,7 +21,7 @@ type doc struct {
 	Status            string        `bson:"status"`
 	Locations         []string      `bson:"locations"`
 	SeatsLimit        int           `bson:"seats_limit"`
-	SeatsUsed         int           `bson:"seats_used"`
+	SeatsUsed         *int          `bson:"seats_used"`
 	TrafficLimitBytes int64         `bson:"traffic_limit_bytes"`
 	ExpiresAt         *time.Time    `bson:"expires_at,omitempty"`
 	SquadUUID         string        `bson:"squad_uuid,omitempty"`
@@ -30,6 +30,17 @@ type doc struct {
 	CreatedAt         time.Time     `bson:"created_at"`
 	UpdatedAt         time.Time     `bson:"updated_at"`
 }
+
+// seatsUsed: поле может отсутствовать у организаций, созданных до интеграции.
+// Указатель отличает «нет поля» от «ноль» — это нужно миграции.
+func (d doc) seatsUsed() int {
+	if d.SeatsUsed == nil {
+		return 0
+	}
+	return *d.SeatsUsed
+}
+
+func (d doc) hasSeatsUsedField() bool { return d.SeatsUsed != nil }
 
 func (d doc) toModel() *Organization {
 	locations := d.Locations
@@ -46,7 +57,7 @@ func (d doc) toModel() *Organization {
 		Status:            Status(d.Status),
 		Locations:         locations,
 		SeatsLimit:        d.SeatsLimit,
-		SeatsUsed:         d.SeatsUsed,
+		SeatsUsed:         d.seatsUsed(),
 		TrafficLimitBytes: d.TrafficLimitBytes,
 		ExpiresAt:         d.ExpiresAt,
 		SquadUUID:         d.SquadUUID,
@@ -100,7 +111,7 @@ func (s *Store) Create(ctx context.Context, org *Organization) error {
 		Status:            string(org.Status),
 		Locations:         locations,
 		SeatsLimit:        org.SeatsLimit,
-		SeatsUsed:         org.SeatsUsed,
+		SeatsUsed:         &org.SeatsUsed,
 		TrafficLimitBytes: org.TrafficLimitBytes,
 		ExpiresAt:         org.ExpiresAt,
 		Dirty:             org.Dirty,

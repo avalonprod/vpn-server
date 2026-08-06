@@ -95,6 +95,12 @@ func Run() error {
 		}
 	}
 
+	// Организации, созданные до интеграции, дозаполняются один раз при старте:
+	// без нужных полей они не попали бы ни в сверку, ни в проверку мест.
+	if _, err := organizations.Backfill(indexCtx, time.Now().UTC()); err != nil {
+		return err
+	}
+
 	mail := mailer.New(mailer.Config{
 		Host:     cfg.SMTP.Host,
 		Port:     cfg.SMTP.Port,
@@ -147,7 +153,7 @@ func Run() error {
 		log.Warn("remnawave is not configured, vpn provisioning is disabled")
 	}
 
-	memberService := member.NewService(members, organizations, provider, mail, member.Config{
+	memberService := member.NewService(members, organizations, locations, provider, mail, member.Config{
 		InviteTTL:       cfg.MemberInviteTTL,
 		FrontendURL:     cfg.FrontendURL,
 		SubscriptionURL: cfg.SubscriptionURL,

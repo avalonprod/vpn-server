@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/spaceszone/vpn-server/internal/apperr"
+	"github.com/spaceszone/vpn-server/internal/location"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/storage"
 	"github.com/spaceszone/vpn-server/internal/vpn"
@@ -50,13 +51,15 @@ type Config struct {
 type Service struct {
 	store      *Store
 	orgs       *organization.Store
+	locations  *location.Store
 	provider   vpn.Provider
 	mailer     Mailer
 	cfg        Config
 	background *sync.WaitGroup
 }
 
-func NewService(store *Store, orgs *organization.Store, provider vpn.Provider, mailer Mailer, cfg Config) *Service {
+func NewService(store *Store, orgs *organization.Store, locations *location.Store,
+	provider vpn.Provider, mailer Mailer, cfg Config) *Service {
 	if cfg.InviteTTL <= 0 {
 		cfg.InviteTTL = defaultInviteTTL
 	}
@@ -64,6 +67,7 @@ func NewService(store *Store, orgs *organization.Store, provider vpn.Provider, m
 	return &Service{
 		store:      store,
 		orgs:       orgs,
+		locations:  locations,
 		provider:   provider,
 		mailer:     mailer,
 		cfg:        cfg,

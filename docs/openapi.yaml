@@ -33,6 +33,8 @@ servers:
     description: Текущий хост
 
 tags:
+  - name: vpn
+    description: Интеграция с Remnawave — регионы, каталог локаций, диагностика
   - name: members
     description: Сотрудники компании и их доступ к VPN
   - name: auth
@@ -551,6 +553,155 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /api/v1/vpn/status:
+    get:
+      tags: [vpn]
+      summary: Состояние интеграции с панелью
+      description: |
+        Одна ручка на вопрос «сотрудник заведён, а доступа нет — почему».
+        Требует право `manage_users`.
+
+        Поле `hint` называет **первую по порядку** причину: нет смысла советовать
+        выбрать локации, если панель вообще не настроена. Порядок проверок:
+        интеграция выключена → панель не отвечает → у организации нет локаций →
+        у локаций нет тегов инбаундов → сквад ещё не создан → часть сотрудников
+        в очереди на сверку.
+      responses:
+        "200":
+          description: Диагностика
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VPNStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/vpn/inbounds:
+    get:
+      tags: [vpn]
+      summary: Точки входа, заведённые в панели
+      description: |
+        Что на самом деле есть в Remnawave. По этому списку заводятся локации:
+        теги берутся отсюда, а не из головы — опечатка в теге даёт пустой сквад
+        и доступ в никуда.
+
+        `used_by` показывает, в каких локациях каталога тег уже используется:
+        пустой список означает, что регион ещё не заведён. Требует право
+        `manage_servers`.
+      responses:
+        "200":
+          description: Список точек входа
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  inbounds:
+                    type: array
+                    items: { $ref: "#/components/schemas/Inbound" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/IntegrationDisabled" }
+
+  /api/v1/vpn/locations:
+    get:
+      tags: [vpn]
+      summary: Каталог локаций целиком
+      description: |
+        В отличие от публичного `/api/v1/locations`, показывает теги инбаундов
+        и выключенные локации. Требует право `manage_servers`.
+      responses:
+        "200":
+          description: Каталог
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  locations:
+                    type: array
+                    items: { $ref: "#/components/schemas/LocationAdmin" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+    put:
+      tags: [vpn]
+      summary: Завести или изменить локацию
+      description: |
+        Каталог общий для всех организаций, поэтому меняет его только владелец.
+        Код — естественный ключ: повторный вызов с тем же кодом обновляет
+        локацию, а не создаёт вторую.
+
+        `inbound_tags` обязателен: локация без тегов не даёт доступа. Если
+        панель доступна, теги сверяются с её списком — неизвестный тег вернёт
+        400 вместо тихо неработающего доступа.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LocationUpsert" }
+      responses:
+        "200":
+          description: Локация сохранена
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LocationAdmin" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/IntegrationDisabled" }
+
+  /api/v1/vpn/locations/{code}:
+    delete:
+      tags: [vpn]
+      summary: Удалить локацию из каталога
+      description: |
+        Организации, которые её выбрали, теряют эту локацию и ставятся в очередь
+        на сверку: их сквады пересобираются без её тегов. Только владелец.
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string, example: pl }
+      responses:
+        "204": { description: Локация удалена }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/organization/locations:
+    put:
+      tags: [vpn]
+      summary: Выбрать локации организации
+      description: |
+        Какие регионы доступны сотрудникам компании. Сверка пересоберёт сквад
+        под новый набор и переприсвоит пользователей — конфиг нод при этом
+        не затрагивается.
+
+        Доступно владельцу и админу с правом `manage_servers`. Неизвестный или
+        выключенный код вернёт 400 со списком проблемных.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [locations]
+              properties:
+                locations:
+                  type: array
+                  items: { type: string }
+                  example: [pl, kz]
+      responses:
+        "200":
+          description: Организация обновлена
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Organization" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/IntegrationDisabled" }
+
   /api/v1/members:
     get:
       tags: [members]
@@ -929,6 +1080,14 @@ components:
       schema: { type: string, example: 6a6e485f826620294c3d52ca }
 
   responses:
+    IntegrationDisabled:
+      description: Интеграция с панелью выключена или панель недоступна
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            error: "vpn integration is disabled: set REMNAWAVE_URL and REMNAWAVE_TOKEN"
+
     TooManyRequests:
       description: Слишком частые запросы
       headers:
@@ -1007,6 +1166,75 @@ components:
           type: string
           format: date-time
           description: Момент последнего обновления пары токенов.
+
+    VPNStatus:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: Настроен ли адрес панели. Если нет, доступ не выдаётся никому.
+        reachable: { type: boolean, description: Отвечает ли панель прямо сейчас }
+        error: { type: string, description: Текст ошибки, если панель недоступна }
+        squad_ready:
+          type: boolean
+          description: Создан ли сквад организации. Без него сотрудники не заводятся.
+        locations:
+          type: array
+          items: { type: string }
+        inbound_tags:
+          type: array
+          items: { type: string }
+          description: Теги, которые попадут в сквад. Пустой список — доступ в никуда.
+        members: { type: integer }
+        members_provisioned: { type: integer }
+        members_pending: { type: integer, description: Сколько ещё в очереди на сверку }
+        hint:
+          type: string
+          description: Что делать дальше. Пусто, если всё в порядке.
+          example: "интеграция выключена: задайте REMNAWAVE_URL и REMNAWAVE_TOKEN и перезапустите сервис"
+
+    Inbound:
+      type: object
+      properties:
+        tag: { type: string, example: VLESS_PL }
+        type: { type: string, example: vless }
+        port: { type: integer, example: 443 }
+        profile: { type: string, description: UUID профиля конфигурации }
+        used_by:
+          type: array
+          items: { type: string }
+          description: Коды локаций каталога, где тег уже используется.
+
+    LocationUpsert:
+      type: object
+      required: [code, name, inbound_tags]
+      properties:
+        code:
+          type: string
+          maxLength: 20
+          description: Латиница, цифры и дефис. Естественный ключ, менять нельзя.
+          example: pl
+        name: { type: string, example: Польша }
+        description: { type: string }
+        city: { type: string }
+        country: { type: string }
+        price_per_month: { type: number, example: 5 }
+        currency: { type: string, example: USD }
+        inbound_tags:
+          type: array
+          items: { type: string }
+          example: [VLESS_PL, XHTTP_PL]
+        active: { type: boolean, default: true }
+
+    LocationAdmin:
+      allOf:
+        - $ref: "#/components/schemas/ServerLocation"
+        - type: object
+          properties:
+            active: { type: boolean }
+            inbound_tags:
+              type: array
+              items: { type: string }
 
     Member:
       type: object

@@ -80,8 +80,9 @@ func (a *API) Router() http.Handler {
 	r.Use(requestLogger)
 	r.Use(middleware.Recoverer)
 	r.Use(cors.Handler(cors.Options{
-		AllowedOrigins:   a.cfg.AllowedOrigins,
-		AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete, http.MethodOptions},
+		AllowedOrigins: a.cfg.AllowedOrigins,
+		AllowedMethods: []string{http.MethodGet, http.MethodPost, http.MethodPut,
+			http.MethodPatch, http.MethodDelete, http.MethodOptions},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
 		ExposedHeaders:   []string{"Retry-After"},
 		AllowCredentials: false,
@@ -131,6 +132,15 @@ func (a *API) Router() http.Handler {
 			r.Get("/permissions", a.listPermissions)
 
 			if a.members != nil {
+				r.Route("/vpn", func(r chi.Router) {
+					r.Get("/status", a.vpnStatus)
+					r.Get("/inbounds", a.listInbounds)
+					r.Get("/locations", a.listAllLocations)
+					r.Put("/locations", a.upsertLocation)
+					r.Delete("/locations/{code}", a.deleteLocation)
+				})
+				r.Put("/organization/locations", a.setOrganizationLocations)
+
 				r.Route("/members", func(r chi.Router) {
 					r.Get("/", a.listMembers)
 					r.Post("/", a.limit("member-create", limitInvite, a.createMember))

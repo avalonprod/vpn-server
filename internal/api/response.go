@@ -69,6 +69,8 @@ func writeError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusNotFound, errorResponse{Error: apperr.ErrNotFound.Error()})
 	case errors.Is(err, apperr.ErrEmailExists):
 		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrEmailExists.Error()})
+	case errors.Is(err, apperr.ErrIntegrationDisabled):
+		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: apperr.ErrIntegrationDisabled.Error()})
 	case errors.Is(err, apperr.ErrNoSeats):
 		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrNoSeats.Error()})
 	case errors.Is(err, apperr.ErrSubscriptionNotReady):

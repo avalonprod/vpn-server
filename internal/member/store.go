@@ -214,6 +214,30 @@ func (s *Store) List(ctx context.Context, params ListParams) ([]Member, int64, e
 	return members, total, nil
 }
 
+// CountProvisioned — сколько сотрудников есть всего и сколько уже заведено
+// в панели. Разница и есть очередь на сверку.
+func (s *Store) CountProvisioned(ctx context.Context, orgID string) (total, provisioned int64, err error) {
+	parsed, err := storage.ObjectID(orgID)
+	if err != nil {
+		return 0, 0, err
+	}
+
+	live := bson.M{"org_id": parsed, "status": bson.M{"$ne": string(StatusRemoved)}}
+
+	total, err = s.members.CountDocuments(ctx, live)
+	if err != nil {
+		return 0, 0, fmt.Errorf("member: count: %w", err)
+	}
+
+	provisioned, err = s.members.CountDocuments(ctx,
+		bson.M{"org_id": parsed, "status": bson.M{"$ne": string(StatusRemoved)},
+			"rw_uuid": bson.M{"$exists": true, "$ne": ""}})
+	if err != nil {
+		return 0, 0, fmt.Errorf("member: count provisioned: %w", err)
+	}
+	return total, provisioned, nil
+}
+
 func (s *Store) CountActive(ctx context.Context, orgID string) (int64, error) {
 	parsed, err := storage.ObjectID(orgID)
 	if err != nil {

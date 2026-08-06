@@ -35,6 +35,18 @@ type Subscription struct {
 	ContentType string
 }
 
+// Inbound — точка входа в панели. Тег отличает локацию: `VLESS_PL` на нодах
+// Польши, `VLESS_KZ` на нодах Казахстана. По тегам собирается сквад.
+type Inbound struct {
+	Tag     string `json:"tag"`
+	Type    string `json:"type"`
+	Port    int    `json:"port,omitempty"`
+	Profile string `json:"profile,omitempty"`
+	// UsedBy — коды локаций нашего каталога, где этот тег уже прописан.
+	// Заполняется не провайдером, а сервисом: так видно, что ещё не заведено.
+	UsedBy []string `json:"used_by"`
+}
+
 // Provider прячет SDK панели за своим интерфейсом: замена или отказ от него
 // затрагивает один пакет. Вызывается только из воркера сверки и из выдачи
 // подписки — прямых вызовов из хендлеров управления быть не должно.
@@ -49,6 +61,11 @@ type Provider interface {
 
 	DeleteUser(ctx context.Context, uuid string) error
 	GetUsage(ctx context.Context, uuid string) (Usage, error)
+
+	// ListInbounds перечисляет точки входа, заведённые в панели. Чтение, а не
+	// управление: по нему администратор видит, какие регионы вообще есть,
+	// и заводит локации по настоящим тегам, а не по памяти.
+	ListInbounds(ctx context.Context) ([]Inbound, error)
 
 	// GetSubscription отдаёт содержимое подписки в формате, подходящем клиенту.
 	GetSubscription(ctx context.Context, uuid, userAgent string) (Subscription, error)
