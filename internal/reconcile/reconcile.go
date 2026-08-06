@@ -23,6 +23,9 @@ const (
 	// Полная выверка отставших запускается не каждый проход: это защита от
 	// падения между захватом записи и записью результата, а не основной путь.
 	staleEvery = 20
+	// Сколько подряд застрявших записей терпим, прежде чем отложить проход:
+	// если упёрлись, остальные упрутся в то же самое.
+	blockedLimit = 3
 )
 
 type Config struct {
@@ -132,10 +135,21 @@ func (r *Reconciler) applyOrganization(ctx context.Context, org *organization.Or
 		return err
 	}
 
+	if len(tags) == 0 {
+		// Сквад без инбаундов не даёт доступа: пользователи в нём есть,
+		// а подключиться им некуда. Панель такое обычно принимает молча.
+		slog.Warn("organization has no inbound tags, access will not work",
+			"organization", org.Slug, "locations", org.Locations,
+			"hint", "check GET /api/v1/vpn/inbounds and location inbound_tags")
+	}
+
 	squadUUID, err := r.provider.EnsureSquad(ctx, squadName(org.Slug), tags)
 	if err != nil {
 		return fmt.Errorf("reconcile: squad for %s: %w", org.Slug, err)
 	}
+
+	slog.Info("organization squad ensured",
+		"organization", org.Slug, "squad", squadUUID, "inbound_tags", len(tags))
 
 	if squadUUID != org.SquadUUID {
 		if err := r.orgs.SetSquadUUID(ctx, org.ID, squadUUID, time.Now().UTC()); err != nil {
@@ -172,6 +186,11 @@ func (r *Reconciler) inboundTags(ctx context.Context, codes []string) ([]string,
 }
 
 func (r *Reconciler) reconcileMembers(ctx context.Context) error {
+	// blocked считает записи, которые вернулись в очередь, не сдвинувшись:
+	// без этого счётчика цикл забирал бы одного и того же сотрудника снова и
+	// снова до конца пачки — молча, без единой записи в лог.
+	blocked := 0
+
 	for range batchSize {
 		m, err := r.members.ClaimDirty(ctx, time.Now().UTC())
 		if errors.Is(err, storage.ErrNotFound) {
@@ -181,29 +200,43 @@ func (r *Reconciler) reconcileMembers(ctx context.Context) error {
 			return err
 		}
 
-		if err := r.applyMember(ctx, m); err != nil {
+		done, err := r.applyMember(ctx, m)
+		if err != nil {
 			r.requeueMember(ctx, m.ID)
 			return err
+		}
+		if !done {
+			blocked++
+			// Все оставшиеся упрутся в то же самое: ждём следующего прохода.
+			if blocked >= blockedLimit {
+				return nil
+			}
 		}
 	}
 	return nil
 }
 
-func (r *Reconciler) applyMember(ctx context.Context, m *member.Member) error {
+// applyMember возвращает done=false, если сотрудника обработать пока нельзя:
+// он возвращается в очередь, и это не ошибка, но и не прогресс.
+func (r *Reconciler) applyMember(ctx context.Context, m *member.Member) (bool, error) {
 	org, err := r.orgs.GetByID(ctx, m.OrganizationID)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	if m.Status == member.StatusRemoved {
-		return r.removeMember(ctx, m)
+		return true, r.removeMember(ctx, m)
 	}
 
-	// Пока сквада нет, заводить пользователя некуда: организация ждёт своей
-	// очереди в этом же проходе или в следующем.
+	// Пока сквада нет, заводить пользователя некуда. Причину называем вслух:
+	// иначе «сотрудник создан, а доступа нет» выглядит как полная тишина.
 	if org.SquadUUID == "" {
 		r.requeueMember(ctx, m.ID)
-		return nil
+		slog.Warn("member is waiting for organization squad",
+			"member_id", m.ID, "organization", org.Slug,
+			"locations", len(org.Locations),
+			"reason", squadBlockReason(org))
+		return false, nil
 	}
 
 	username := userName(org.Slug, m.ID)
@@ -216,13 +249,24 @@ func (r *Reconciler) applyMember(ctx context.Context, m *member.Member) error {
 		Enabled:      memberEnabled(org, m),
 	})
 	if err != nil {
-		return fmt.Errorf("reconcile: user %s: %w", username, err)
+		return false, fmt.Errorf("reconcile: user %s: %w", username, err)
 	}
 
 	if uuid == m.RemnawaveUUID && username == m.RemnawaveUsername {
-		return nil
+		return true, nil
 	}
-	return r.members.SetProvisioned(ctx, m.ID, uuid, username, time.Now().UTC())
+
+	slog.Info("member provisioned", "member_id", m.ID, "username", username)
+	return true, r.members.SetProvisioned(ctx, m.ID, uuid, username, time.Now().UTC())
+}
+
+// squadBlockReason объясняет, почему у организации нет сквада: без локаций
+// сквад собирать не из чего, и это самая частая причина.
+func squadBlockReason(org *organization.Organization) string {
+	if len(org.Locations) == 0 {
+		return "organization has no locations: set them via PUT /api/v1/organization/locations"
+	}
+	return "squad is not created yet, waiting for the next pass"
 }
 
 func (r *Reconciler) removeMember(ctx context.Context, m *member.Member) error {
@@ -245,7 +289,7 @@ func (r *Reconciler) reconcileStale(ctx context.Context) error {
 	}
 
 	for i := range members {
-		if err := r.applyMember(ctx, &members[i]); err != nil {
+		if _, err := r.applyMember(ctx, &members[i]); err != nil {
 			return err
 		}
 	}
