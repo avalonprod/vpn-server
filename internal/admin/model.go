@@ -2,15 +2,36 @@ package admin
 
 import "time"
 
+// Admin — доменная модель. Наружу она не отдаётся: за форму ответа отвечает
+// AdminResponse, поэтому новое поле не утечёт в API по недосмотру.
 type Admin struct {
+	ID                string
+	OrganizationID    string
+	Name              string
+	Email             string
+	PasswordHash      string
+	Role              Role
+	Permissions       []Permission
+	AcceptedTerms     bool
+	EmailVerified     bool
+	VerifiedAt        *time.Time
+	LastVisitAt       *time.Time
+	PasswordChangedAt time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
+func (a *Admin) HasPassword() bool {
+	return a.PasswordHash != ""
+}
+
+type AdminResponse struct {
 	ID             string       `json:"id"`
 	OrganizationID string       `json:"organization_id"`
 	Name           string       `json:"name"`
 	Email          string       `json:"email"`
-	PasswordHash   string       `json:"-"`
 	Role           Role         `json:"role"`
 	Permissions    []Permission `json:"permissions"`
-	AcceptedTerms  bool         `json:"accepted_terms"`
 	EmailVerified  bool         `json:"email_verified"`
 	VerifiedAt     *time.Time   `json:"verified_at,omitempty"`
 	LastVisitAt    *time.Time   `json:"last_visit_at,omitempty"`
@@ -18,17 +39,50 @@ type Admin struct {
 	UpdatedAt      time.Time    `json:"updated_at"`
 }
 
-func (a *Admin) HasPassword() bool {
-	return a.PasswordHash != ""
+func (a *Admin) Response() AdminResponse {
+	permissions := a.Permissions
+	if permissions == nil {
+		permissions = []Permission{}
+	}
+
+	return AdminResponse{
+		ID:             a.ID,
+		OrganizationID: a.OrganizationID,
+		Name:           a.Name,
+		Email:          a.Email,
+		Role:           a.Role,
+		Permissions:    permissions,
+		EmailVerified:  a.EmailVerified,
+		VerifiedAt:     a.VerifiedAt,
+		LastVisitAt:    a.LastVisitAt,
+		CreatedAt:      a.CreatedAt,
+		UpdatedAt:      a.UpdatedAt,
+	}
+}
+
+func AdminResponses(admins []Admin) []AdminResponse {
+	out := make([]AdminResponse, 0, len(admins))
+	for i := range admins {
+		out = append(out, admins[i].Response())
+	}
+	return out
 }
 
 type Session struct {
-	RefreshToken string
-	ExpiresAt    time.Time
+	ID         string    `json:"id"`
+	AdminID    string    `json:"-"`
+	UserAgent  string    `json:"user_agent,omitempty"`
+	IP         string    `json:"ip,omitempty"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	CreatedAt  time.Time `json:"created_at"`
+	LastUsedAt time.Time `json:"last_used_at"`
 }
 
-func (s *Session) Expired(now time.Time) bool {
-	return now.After(s.ExpiresAt)
+// SessionContext — то, что известно о клиенте в момент входа: попадает в список
+// активных сессий, чтобы владелец аккаунта узнавал свои устройства.
+type SessionContext struct {
+	UserAgent string
+	IP        string
 }
 
 type Verification struct {
@@ -77,11 +131,6 @@ type Invite struct {
 type CreateInviteReq struct {
 	Email       string       `json:"email"`
 	Permissions []Permission `json:"permissions"`
-}
-
-type InviteRes struct {
-	Invite *Invite `json:"invite"`
-	Token  string  `json:"token"`
 }
 
 type InviteInfo struct {

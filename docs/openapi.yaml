@@ -33,6 +33,8 @@ servers:
     description: Текущий хост
 
 tags:
+  - name: members
+    description: Сотрудники компании и их доступ к VPN
   - name: auth
     description: Регистрация, подтверждение почты, вход, приглашения
   - name: admins
@@ -55,6 +57,95 @@ paths:
                 type: object
                 properties:
                   status: { type: string, example: ok }
+
+  /join/{token}:
+    get:
+      tags: [members]
+      summary: Переход по приглашению сотрудника
+      description: |
+        Страница подключения, на которую ведёт ссылка из письма. Токен и есть
+        доказательство: авторизация не нужна.
+
+        Ссылка **одноразовая**. Повторный переход отвечает 400 — админ высылает
+        новую через `POST /api/v1/members/{id}/invite`. Размен осознанный:
+        одноразовость защищает от пересылки письма ценой обращений в поддержку.
+
+        Переход переводит сотрудника из `invited` в `active` и возвращает адрес
+        подписки, который показывается ссылкой и QR-кодом.
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Данные для страницы подключения
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  full_name: { type: string }
+                  email: { type: string, format: email }
+                  organization_name: { type: string }
+                  subscription_url:
+                    type: string
+                    example: https://sub.example.com/s/2f1a...
+        "400": { $ref: "#/components/responses/InviteInvalid" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /s/{token}:
+    get:
+      tags: [members]
+      summary: Содержимое подписки для клиента VPN
+      description: |
+        Адрес, который сотрудник добавляет в приложение. Формат выбирается по
+        `User-Agent`, как это делает панель: sing-box для Karing, Nekobox и
+        Throne, Mihomo и Clash для клиентов на их основе, JSON для Happ и V2RayTUN,
+        base64-список для остальных.
+
+        Отдаётся от нашего имени: заголовки и адрес панели наружу не уходят.
+        Скрывается домен панели и сам факт использования Remnawave — но не
+        адреса нод, порты и SNI: они обязаны быть в конфиге, и модель Reality
+        не строится на секретности адреса.
+
+        Пока сверка не завела пользователя в панели, приходит 503 с
+        `Retry-After`: состояние временное.
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Конфигурация клиента
+          content:
+            text/plain:
+              schema: { type: string }
+            application/json:
+              schema: { type: object }
+            text/yaml:
+              schema: { type: string }
+        "403":
+          description: Сотрудник заблокирован или организация приостановлена
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Ссылка неизвестна. Без подробностей.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: Доступ ещё не выдан, повторите позже
+          headers:
+            Retry-After:
+              schema: { type: integer }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /api/v1/locations:
     get:
@@ -141,12 +232,16 @@ paths:
       summary: Отправить письмо подтверждения ещё раз
       description: |
         Кнопка «Отправить ещё раз» в окне «перейдите по ссылке». Между отправками
-        выдерживается пауза `ACTIVATION_RESEND_COOLDOWN` (по умолчанию 2 минуты):
-        раньше — 429 с заголовком `Retry-After` и полем `retry_after` в теле.
+        выдерживается пауза `VERIFICATION_RESEND_COOLDOWN` (по умолчанию 2 минуты);
+        запрос, пришедший раньше, просто не приводит к новому письму.
 
-        Каждая отправка выдаёт новый токен, ссылки из предыдущих писем перестают
-        работать, срок жизни отсчитывается заново. Повторять можно сколько угодно
-        раз, пока почта не подтверждена.
+        Ответ всегда одинаковый — 200 с паузой до следующей попытки — независимо
+        от того, существует ли аккаунт и подтверждён ли он. Иначе перебором
+        адресов можно было бы узнать, кто зарегистрирован в сервисе. Ручка
+        публичная, поэтому дополнительно ограничена по частоте.
+
+        Каждая реальная отправка выдаёт новый токен, ссылки из предыдущих писем
+        перестают работать, срок жизни отсчитывается заново.
       security: []
       requestBody:
         required: true
@@ -162,38 +257,13 @@ paths:
                   description: Почта компании, указанная при регистрации.
       responses:
         "200":
-          description: Письмо поставлено в отправку
+          description: |
+            Запрос принят. Пришло ли письмо на самом деле, ответ не сообщает.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/VerificationStatus" }
         "400": { $ref: "#/components/responses/ValidationError" }
-        "404":
-          description: Аккаунт с такой почтой не найден
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-              example: { error: not found }
-        "409":
-          description: Почта уже подтверждена
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-              example: { error: email is already verified }
-        "429":
-          description: Слишком рано, дождитесь окончания паузы
-          headers:
-            Retry-After:
-              description: Через сколько секунд можно повторить
-              schema: { type: integer }
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  error:
-                    type: string
-                    example: verification email was already sent, try again in 43 seconds
-                  retry_after: { type: integer, example: 43 }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
 
   /api/v1/auth/login:
     post:
@@ -407,6 +477,41 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
               example: { error: invalid email or password }
 
+  /api/v1/me/sessions:
+    get:
+      tags: [auth]
+      summary: Активные сессии аккаунта
+      description: |
+        Устройства, с которых выполнен вход. Сессия появляется при логине и живёт
+        `REFRESH_TOKEN_TTL`; каждое обновление токена продлевает её и обновляет
+        `last_used_at`. Просроченные удаляются базой автоматически.
+
+        Сам refresh-токен не возвращается и в базе не хранится — там лежит только
+        его SHA-256, поэтому по этому списку нельзя войти в чужую сессию.
+      responses:
+        "200":
+          description: Список сессий, свежие сверху
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessions:
+                    type: array
+                    items: { $ref: "#/components/schemas/Session" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+    delete:
+      tags: [auth]
+      summary: Выйти на всех устройствах
+      description: |
+        Удаляет все сессии аккаунта, включая текущую. Выданные ранее
+        access-токены продолжают действовать до истечения `ACCESS_TOKEN_TTL` —
+        мгновенно их обрывает только смена пароля.
+      responses:
+        "204": { description: Сессии удалены }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
   /api/v1/activity:
     get:
       tags: [admins]
@@ -445,6 +550,194 @@ paths:
               schema: { $ref: "#/components/schemas/ActivityPage" }
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/members:
+    get:
+      tags: [members]
+      summary: Список сотрудников
+      description: |
+        Требует право `manage_users`. Показывает сотрудников своей организации;
+        удалённые скрыты, если не запрошены явно через `status=removed`.
+
+        Поле `provisioned` говорит, завёл ли сверщик пользователя в панели.
+        Сразу после создания оно `false` — доступ появляется в течение
+        нескольких секунд, когда отработает сверка.
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: per_page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: q
+          in: query
+          description: Поиск по адресу и имени, без учёта регистра.
+          schema: { type: string, maxLength: 200 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [invited, active, suspended, removed] }
+      responses:
+        "200":
+          description: Страница списка
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemberPage" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+    post:
+      tags: [members]
+      summary: Добавить сотрудника
+      description: |
+        Требует право `manage_users` и подтверждённую почту. Занимает место в
+        организации атомарно: два одновременных запроса на последнее место не
+        пройдут оба.
+
+        Панель здесь не вызывается — её недоступность не должна мешать завести
+        человека. Пользователь появится в панели, когда отработает сверка.
+
+        На адрес уходит письмо с **одноразовой** ссылкой на страницу подключения.
+        Ссылку подписки в письмо не кладём: почта пересылается и лежит в архивах,
+        а подписка — фактически пароль от VPN компании.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, full_name]
+              properties:
+                email: { type: string, format: email }
+                full_name: { type: string, maxLength: 200 }
+                device_limit:
+                  type: integer
+                  description: Сколько устройств разрешено. По умолчанию 3.
+                  minimum: 1
+                  maximum: 100
+      responses:
+        "201":
+          description: Сотрудник создан, письмо отправлено
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  member: { $ref: "#/components/schemas/Member" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: Мест не осталось, организация неактивна или адрес уже занят
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: no seats left in the organization or it is not active }
+
+  /api/v1/members/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [members]
+      summary: Карточка сотрудника
+      responses:
+        "200":
+          description: Сотрудник
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Member" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+    patch:
+      tags: [members]
+      summary: Изменить сотрудника
+      description: |
+        Меняет имя, лимит устройств и блокировку. `status` принимает только
+        `active` и `suspended`: в `active` из `invited` человек переходит сам
+        по ссылке из письма, а `removed` — это отдельный вызов DELETE.
+
+        Блокировка предпочтительнее удаления: она обратима, сохраняет историю
+        потребления и не требует новой рассылки при возврате.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                full_name: { type: string, maxLength: 200 }
+                device_limit: { type: integer, minimum: 1, maximum: 100 }
+                status: { type: string, enum: [active, suspended] }
+      responses:
+        "200":
+          description: Обновлённый сотрудник
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Member" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+    delete:
+      tags: [members]
+      summary: Уволить сотрудника
+      description: |
+        Переводит в `removed` и сразу освобождает место. Пользователь удаляется
+        из панели сверкой, ссылка подписки перестаёт работать.
+      responses:
+        "204": { description: Сотрудник удалён }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/members/{id}/invite:
+    post:
+      tags: [members]
+      summary: Выслать приглашение повторно
+      description: |
+        Выдаёт новую одноразовую ссылку; прежняя перестаёт работать. Нужен,
+        когда сотрудник потерял письмо или уже открыл ссылку — она одноразовая.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Письмо отправлено }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/members/{id}/subscription/rotate:
+    post:
+      tags: [members]
+      summary: Сменить ссылку подписки
+      description: |
+        Мгновенно обрывает доступ по старой ссылке, не трогая панель.
+
+        Уже настроенные клиенты продолжат работать до следующего обновления
+        подписки: для настоящего отзыва доступа нужна ещё и блокировка через
+        `PATCH` со `status: suspended`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Ссылка обновлена
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Member" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /api/v1/organization:
     patch:
@@ -568,8 +861,12 @@ paths:
         выдать право, которого нет у самого приглашающего. На указанный адрес
         уходит письмо со ссылкой на форму регистрации.
 
-        Токен возвращается один раз — на случай, если ссылку нужно передать
-        вручную.
+        Сам токен в ответе не приходит: ссылка уходит только письмом на указанный
+        адрес. Иначе пригласивший мог бы принять приглашение сам и завести
+        подтверждённый аккаунт на чужую почту.
+
+        Повторное приглашение на тот же адрес заменяет предыдущее: живой остаётся
+        одна ссылка, дубли не копятся.
 
         409 приходит только если этот адрес уже принадлежит админу **вашей**
         организации. Занятость адреса в чужих организациях наружу не выдаётся:
@@ -587,7 +884,10 @@ paths:
           description: Приглашение создано, письмо отправлено
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/InviteResult" }
+              schema:
+                type: object
+                properties:
+                  invite: { $ref: "#/components/schemas/Invite" }
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -629,6 +929,20 @@ components:
       schema: { type: string, example: 6a6e485f826620294c3d52ca }
 
   responses:
+    TooManyRequests:
+      description: Слишком частые запросы
+      headers:
+        Retry-After:
+          description: Через сколько секунд можно повторить
+          schema: { type: integer }
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: { type: string, example: too many requests, slow down }
+              retry_after: { type: integer, example: 12 }
+
     ValidationError:
       description: Некорректные данные запроса
       content:
@@ -677,6 +991,54 @@ components:
       type: object
       properties:
         error: { type: string }
+
+    Session:
+      type: object
+      properties:
+        id: { type: string }
+        user_agent:
+          type: string
+          description: Клиент, с которого вошли, как он представился при логине.
+          example: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)
+        ip: { type: string, example: 203.0.113.10 }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        last_used_at:
+          type: string
+          format: date-time
+          description: Момент последнего обновления пары токенов.
+
+    Member:
+      type: object
+      properties:
+        id: { type: string }
+        organization_id: { type: string }
+        email: { type: string, format: email }
+        full_name: { type: string, example: Иван Иванов }
+        status:
+          type: string
+          enum: [invited, active, suspended, removed]
+        device_limit: { type: integer, example: 3 }
+        provisioned:
+          type: boolean
+          description: Заведён ли пользователь в панели. До этого доступ не выдаётся.
+        last_sampled_at:
+          type: string
+          format: date-time
+          description: Когда последний раз снимали счётчик трафика.
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    MemberPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Member" }
+        page: { type: integer }
+        per_page: { type: integer }
+        total: { type: integer }
+        total_pages: { type: integer }
 
     ActivityEntry:
       type: object
@@ -767,14 +1129,6 @@ components:
         invited_by: { type: string }
         expires_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
-
-    InviteResult:
-      type: object
-      properties:
-        invite: { $ref: "#/components/schemas/Invite" }
-        token:
-          type: string
-          description: Одноразовый токен приглашения, возвращается только здесь.
 
     InviteInfo:
       type: object

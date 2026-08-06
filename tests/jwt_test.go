@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	gojwt "github.com/golang-jwt/jwt/v5"
+
 	"github.com/spaceszone/vpn-server/pkg/jwt"
 )
 
@@ -26,12 +28,15 @@ func TestJWTIssueAndParse(t *testing.T) {
 		t.Fatalf("issue: %v", err)
 	}
 
-	subject, err := manager(t, testSecret).Parse(signed)
+	claims, err := manager(t, testSecret).Parse(signed)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if subject != "admin-id" {
-		t.Fatalf("unexpected subject: %q", subject)
+	if claims.Subject != "admin-id" {
+		t.Fatalf("unexpected subject: %q", claims.Subject)
+	}
+	if time.Since(claims.IssuedAt) > time.Minute {
+		t.Fatalf("issued at must be filled in: %v", claims.IssuedAt)
 	}
 }
 
@@ -55,23 +60,30 @@ func TestJWTRejectsForeignSignature(t *testing.T) {
 	}
 }
 
-func TestRefreshTokenIsUnpredictable(t *testing.T) {
-	m := manager(t, testSecret)
-
-	first, err := m.NewRefreshToken()
+func TestJWTRejectsTokenWithoutExpiration(t *testing.T) {
+	// Токен подписан нашим ключом, но без exp: срок жизни обязателен, иначе
+	// украденный токен работал бы вечно.
+	claims := gojwt.MapClaims{"sub": "admin-id", "iat": time.Now().Unix()}
+	signed, err := gojwt.NewWithClaims(gojwt.SigningMethodHS256, claims).SignedString([]byte(testSecret))
 	if err != nil {
-		t.Fatalf("refresh token: %v", err)
-	}
-	second, err := m.NewRefreshToken()
-	if err != nil {
-		t.Fatalf("refresh token: %v", err)
+		t.Fatalf("sign: %v", err)
 	}
 
-	if first == second {
-		t.Fatal("refresh tokens issued in a row must differ")
+	if _, err := manager(t, testSecret).Parse(signed); err == nil {
+		t.Fatal("token without exp must be rejected")
 	}
-	if len(first) != 64 {
-		t.Fatalf("unexpected refresh token length: %d", len(first))
+}
+
+func TestJWTRejectsTokenWithoutIssuedAt(t *testing.T) {
+	// Без iat нельзя понять, выдан ли токен до смены пароля.
+	claims := gojwt.MapClaims{"sub": "admin-id", "exp": time.Now().Add(time.Hour).Unix()}
+	signed, err := gojwt.NewWithClaims(gojwt.SigningMethodHS256, claims).SignedString([]byte(testSecret))
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+
+	if _, err := manager(t, testSecret).Parse(signed); err == nil {
+		t.Fatal("token without iat must be rejected")
 	}
 }
 

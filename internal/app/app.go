@@ -16,7 +16,11 @@ import (
 	"github.com/spaceszone/vpn-server/internal/api"
 	"github.com/spaceszone/vpn-server/internal/config"
 	"github.com/spaceszone/vpn-server/internal/location"
+	"github.com/spaceszone/vpn-server/internal/member"
 	"github.com/spaceszone/vpn-server/internal/organization"
+	"github.com/spaceszone/vpn-server/internal/reconcile"
+	"github.com/spaceszone/vpn-server/internal/usage"
+	"github.com/spaceszone/vpn-server/internal/vpn"
 	"github.com/spaceszone/vpn-server/pkg/jwt"
 	"github.com/spaceszone/vpn-server/pkg/mailer"
 	"github.com/spaceszone/vpn-server/pkg/mongodb"
@@ -45,15 +49,21 @@ func Run() error {
 		"mongo_db", cfg.Mongo.Database,
 		"smtp_host", cfg.SMTP.Host,
 		"smtp_port", cfg.SMTP.Port,
+		"rate_limit", cfg.HTTP.RateLimit,
+		"trust_proxy", cfg.HTTP.TrustProxy,
+		"expose_docs", cfg.HTTP.ExposeDocs,
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	mongoClient, err := mongodb.Connect(ctx, mongodb.Config{
-		URI:      cfg.Mongo.URI,
-		Database: cfg.Mongo.Database,
-		Timeout:  cfg.Mongo.Timeout,
+		URI:            cfg.Mongo.URI,
+		Database:       cfg.Mongo.Database,
+		Timeout:        cfg.Mongo.Timeout,
+		MaxPoolSize:    cfg.Mongo.MaxPoolSize,
+		MinPoolSize:    cfg.Mongo.MinPoolSize,
+		MaxConnIdleTTL: cfg.Mongo.MaxConnIdleTTL,
 	})
 	if err != nil {
 		return err
@@ -68,13 +78,18 @@ func Run() error {
 
 	db := mongoClient.DB()
 	admins := admin.NewStore(db)
+	sessions := admin.NewSessionStore(db)
 	organizations := organization.NewStore(db)
 	locations := location.NewStore(db)
-	activityLogs := activity.NewStore(db)
+	activityLogs := activity.NewStore(db, cfg.ActivityTTL)
+	members := member.NewStore(db)
+	usageStore := usage.NewStore(db, cfg.Workers.UsageTTL)
 
 	indexCtx, cancelIndex := context.WithTimeout(ctx, cfg.Mongo.Timeout)
 	defer cancelIndex()
-	for _, store := range []indexer{admins, locations, activityLogs} {
+	for _, store := range []indexer{
+		admins, sessions, organizations, locations, activityLogs, members, usageStore,
+	} {
 		if err := store.EnsureIndexes(indexCtx); err != nil {
 			return err
 		}
@@ -100,7 +115,7 @@ func Run() error {
 	}
 
 	activityService := activity.NewService(activityLogs)
-	adminService := admin.NewService(admins, organizations, activityService, mail, tokens, admin.Config{
+	adminService := admin.NewService(admins, sessions, organizations, activityService, mail, tokens, admin.Config{
 		AccessTokenTTL:  cfg.JWT.AccessTokenTTL,
 		RefreshTokenTTL: cfg.JWT.RefreshTTL,
 		VerificationTTL: cfg.VerificationTTL,
@@ -112,10 +127,56 @@ func Run() error {
 	})
 	locationService := location.NewService(locations, cfg.DefaultCurrency)
 
-	handler := api.New(adminService, locationService, activityService, api.Config{
-		AllowedOrigins: cfg.HTTP.AllowedOrigins,
-		RequestTimeout: cfg.HTTP.RequestTimeout,
-		MaxBodyBytes:   cfg.HTTP.MaxBodyBytes,
+	// Интеграция с панелью включается наличием адреса. Пока его нет,
+	// приложение работает как раньше: сотрудников можно заводить, но доступ
+	// не выдаётся, и воркеры не запускаются.
+	var provider vpn.Provider
+	if cfg.Remnawave.Enabled() {
+		remnawave, err := vpn.New(vpn.Config{
+			BaseURL: cfg.Remnawave.URL,
+			Token:   cfg.Remnawave.Token,
+			Timeout: cfg.Remnawave.Timeout,
+			Retries: cfg.Remnawave.Retries,
+		})
+		if err != nil {
+			return err
+		}
+		provider = remnawave
+		log.Info("remnawave integration enabled", "url", cfg.Remnawave.URL)
+	} else {
+		log.Warn("remnawave is not configured, vpn provisioning is disabled")
+	}
+
+	memberService := member.NewService(members, organizations, provider, mail, member.Config{
+		InviteTTL:       cfg.MemberInviteTTL,
+		FrontendURL:     cfg.FrontendURL,
+		SubscriptionURL: cfg.SubscriptionURL,
+		SupportEmail:    cfg.SupportEmail,
+	})
+
+	workerCtx, stopWorkers := context.WithCancel(ctx)
+	defer stopWorkers()
+
+	if provider != nil {
+		reconciler := reconcile.New(organizations, members, locations,
+			reconcile.NewStateStore(db), provider, reconcile.Config{
+				Interval: cfg.Workers.SyncInterval,
+			})
+		go reconciler.Run(workerCtx)
+
+		collector := usage.NewCollector(members, usageStore, provider, usage.Config{
+			Interval: cfg.Workers.UsageInterval,
+		})
+		go collector.Run(workerCtx)
+	}
+
+	handler := api.New(adminService, locationService, activityService, memberService, api.Config{
+		AllowedOrigins:   cfg.HTTP.AllowedOrigins,
+		RequestTimeout:   cfg.HTTP.RequestTimeout,
+		MaxBodyBytes:     cfg.HTTP.MaxBodyBytes,
+		RateLimitEnabled: cfg.HTTP.RateLimit,
+		TrustProxy:       cfg.HTTP.TrustProxy,
+		ExposeDocs:       cfg.HTTP.ExposeDocs,
 	}).Router()
 
 	srv := &http.Server{
@@ -147,6 +208,8 @@ func Run() error {
 		return fmt.Errorf("app: shutdown: %w", err)
 	}
 
+	stopWorkers()
 	adminService.WaitBackground()
+	memberService.WaitBackground()
 	return nil
 }

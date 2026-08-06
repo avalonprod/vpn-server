@@ -12,7 +12,10 @@ services:
       HTTP_ADDR: ":8080"
       APP_ENV: ${APP_ENV:-production}
       # Обязательные переменные: без них контейнер не стартует
-      MONGO_URI: ${MONGO_URI:?MONGO_URI is required (external MongoDB)}
+      # База обязана быть реплика-сетом: без него не работают Change Streams,
+      # на которых держится сверка с панелью. Строка подключения должна
+      # содержать replicaSet, например mongodb://host:27017/?replicaSet=rs0
+      MONGO_URI: ${MONGO_URI:?MONGO_URI is required (external MongoDB replica set)}
       MONGO_DB: ${MONGO_DB:-vpn}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:?APP_PUBLIC_URL is required for activation links}
@@ -23,7 +26,12 @@ services:
       INVITE_TTL: ${INVITE_TTL:-72h}
       VERIFICATION_RESEND_COOLDOWN: ${VERIFICATION_RESEND_COOLDOWN:-2m}
       DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-USD}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-*}
+      # Явный список источников обязателен: в проде значения по умолчанию нет.
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS is required (list of origins or * to allow any)}
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      EXPOSE_DOCS: ${EXPOSE_DOCS:-false}
+      ACTIVITY_TTL: ${ACTIVITY_TTL:-4320h}
       HTTP_REQUEST_TIMEOUT: ${HTTP_REQUEST_TIMEOUT:-20s}
       SMTP_TLS: ${SMTP_TLS:-auto}
       SMTP_TIMEOUT: ${SMTP_TIMEOUT:-10s}

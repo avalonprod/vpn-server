@@ -15,6 +15,7 @@ import (
 	"github.com/spaceszone/vpn-server/internal/admin"
 	"github.com/spaceszone/vpn-server/internal/api"
 	"github.com/spaceszone/vpn-server/internal/location"
+	"github.com/spaceszone/vpn-server/internal/member"
 	"github.com/spaceszone/vpn-server/pkg/jwt"
 )
 
@@ -30,8 +31,11 @@ func testRouter() http.Handler {
 	}
 
 	activityLog := activity.NewService(nil)
-	admins := admin.NewService(nil, nil, activityLog, nil, tokens, admin.Config{})
-	return api.New(admins, location.NewService(nil, "USD"), activityLog, api.Config{}).Router()
+	admins := admin.NewService(nil, nil, nil, activityLog, nil, tokens, admin.Config{})
+	members := member.NewService(nil, nil, nil, nil, member.Config{})
+	return api.New(admins, location.NewService(nil, "USD"), activityLog, members, api.Config{
+		ExposeDocs: true,
+	}).Router()
 }
 
 func request(t *testing.T, method, path, authorization, body string) *httptest.ResponseRecorder {
@@ -76,30 +80,41 @@ func TestEveryRouteIsDocumented(t *testing.T) {
 
 func TestOnlyExpectedRoutesExist(t *testing.T) {
 	expected := map[string]bool{
-		"GET /health":                        true,
-		"GET /docs":                          true,
-		"GET /openapi.yaml":                  true,
-		"GET /api/v1/locations":              true,
-		"POST /api/v1/auth/register":         true,
-		"GET /api/v1/auth/verify":            true,
-		"POST /api/v1/auth/verify/resend":    true,
-		"POST /api/v1/auth/login":            true,
-		"POST /api/v1/auth/refresh":          true,
-		"POST /api/v1/auth/logout":           true,
-		"GET /api/v1/auth/invites/{token}":   true,
-		"POST /api/v1/auth/invites/accept":   true,
-		"GET /api/v1/me":                     true,
-		"PATCH /api/v1/me":                   true,
-		"POST /api/v1/me/password":           true,
-		"PATCH /api/v1/organization":         true,
-		"GET /api/v1/activity":               true,
-		"GET /api/v1/permissions":            true,
-		"GET /api/v1/admins":                 true,
-		"PATCH /api/v1/admins/{id}":          true,
-		"DELETE /api/v1/admins/{id}":         true,
-		"GET /api/v1/admins/invites":         true,
-		"POST /api/v1/admins/invites":        true,
-		"DELETE /api/v1/admins/invites/{id}": true,
+		"GET /health":                                   true,
+		"GET /docs":                                     true,
+		"GET /openapi.yaml":                             true,
+		"GET /api/v1/locations":                         true,
+		"POST /api/v1/auth/register":                    true,
+		"GET /api/v1/auth/verify":                       true,
+		"POST /api/v1/auth/verify/resend":               true,
+		"POST /api/v1/auth/login":                       true,
+		"POST /api/v1/auth/refresh":                     true,
+		"POST /api/v1/auth/logout":                      true,
+		"GET /api/v1/auth/invites/{token}":              true,
+		"POST /api/v1/auth/invites/accept":              true,
+		"GET /api/v1/me":                                true,
+		"PATCH /api/v1/me":                              true,
+		"POST /api/v1/me/password":                      true,
+		"GET /api/v1/me/sessions":                       true,
+		"DELETE /api/v1/me/sessions":                    true,
+		"PATCH /api/v1/organization":                    true,
+		"GET /api/v1/activity":                          true,
+		"GET /api/v1/permissions":                       true,
+		"GET /join/{token}":                             true,
+		"GET /s/{token}":                                true,
+		"GET /api/v1/members":                           true,
+		"POST /api/v1/members":                          true,
+		"GET /api/v1/members/{id}":                      true,
+		"PATCH /api/v1/members/{id}":                    true,
+		"DELETE /api/v1/members/{id}":                   true,
+		"POST /api/v1/members/{id}/invite":              true,
+		"POST /api/v1/members/{id}/subscription/rotate": true,
+		"GET /api/v1/admins":                            true,
+		"PATCH /api/v1/admins/{id}":                     true,
+		"DELETE /api/v1/admins/{id}":                    true,
+		"GET /api/v1/admins/invites":                    true,
+		"POST /api/v1/admins/invites":                   true,
+		"DELETE /api/v1/admins/invites/{id}":            true,
 	}
 
 	found := map[string]bool{}
@@ -131,9 +146,16 @@ func TestProtectedRoutesRequireToken(t *testing.T) {
 		{http.MethodGet, "/api/v1/me"},
 		{http.MethodPatch, "/api/v1/me"},
 		{http.MethodPost, "/api/v1/me/password"},
+		{http.MethodGet, "/api/v1/me/sessions"},
+		{http.MethodDelete, "/api/v1/me/sessions"},
 		{http.MethodPatch, "/api/v1/organization"},
 		{http.MethodGet, "/api/v1/activity"},
 		{http.MethodGet, "/api/v1/permissions"},
+		{http.MethodGet, "/api/v1/members"},
+		{http.MethodPost, "/api/v1/members"},
+		{http.MethodGet, "/api/v1/members/000000000000000000000000"},
+		{http.MethodPatch, "/api/v1/members/000000000000000000000000"},
+		{http.MethodDelete, "/api/v1/members/000000000000000000000000"},
 		{http.MethodGet, "/api/v1/admins"},
 		{http.MethodPatch, "/api/v1/admins/000000000000000000000000"},
 		{http.MethodDelete, "/api/v1/admins/000000000000000000000000"},
@@ -267,13 +289,13 @@ func TestNothingAcceptsEmailChange(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{"UpdateProfileReq", "UpdatePasswordReq", "UpdateOrganizationReq", "UpdatePermissionsReq"} {
-		typ := reflect.TypeOf(map[string]any{
-			"UpdateProfileReq":      admin.UpdateProfileReq{},
-			"UpdatePasswordReq":     admin.UpdatePasswordReq{},
-			"UpdateOrganizationReq": admin.UpdateOrganizationReq{},
-			"UpdatePermissionsReq":  admin.UpdatePermissionsReq{},
-		}[name])
+	for name, value := range map[string]any{
+		"UpdateProfileReq":      admin.UpdateProfileReq{},
+		"UpdatePasswordReq":     admin.UpdatePasswordReq{},
+		"UpdateOrganizationReq": admin.UpdateOrganizationReq{},
+		"UpdatePermissionsReq":  admin.UpdatePermissionsReq{},
+	} {
+		typ := reflect.TypeOf(value)
 		for i := 0; i < typ.NumField(); i++ {
 			if strings.Contains(strings.ToLower(typ.Field(i).Name), "email") {
 				t.Errorf("%s must not carry an email field: %s", name, typ.Field(i).Name)

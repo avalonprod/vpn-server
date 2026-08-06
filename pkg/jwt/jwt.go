@@ -1,8 +1,6 @@
 package jwt
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -10,14 +8,23 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-const minSigningKeyLength = 16
+const (
+	minSigningKeyLength = 16
+	claimIssuedAtMillis = "iat_ms"
+)
 
 var ErrInvalidToken = errors.New("invalid token")
 
+// Claims — то, что вытаскивается из access-токена: кому он выдан и когда.
+// Время выпуска нужно, чтобы обесценить токены, выданные до смены пароля.
+type Claims struct {
+	Subject  string
+	IssuedAt time.Time
+}
+
 type TokenManager interface {
 	NewJWT(subject string, ttl time.Duration) (string, error)
-	Parse(accessToken string) (string, error)
-	NewRefreshToken() (string, error)
+	Parse(accessToken string) (Claims, error)
 }
 
 type Manager struct {
@@ -45,42 +52,49 @@ func (m *Manager) NewJWT(subject string, ttl time.Duration) (string, error) {
 		"sub": subject,
 		"iat": now.Unix(),
 		"exp": now.Add(ttl).Unix(),
+		// Стандартный iat округлён до секунды, и по нему нельзя понять, выдан
+		// токен до или после смены пароля, случившейся в ту же секунду.
+		// Своё поле с миллисекундами убирает эту неоднозначность.
+		claimIssuedAtMillis: now.UnixMilli(),
 	})
 
 	return token.SignedString([]byte(m.signingKey))
 }
 
-func (m *Manager) Parse(accessToken string) (string, error) {
-	token, err := jwt.Parse(accessToken, func(token *jwt.Token) (i interface{}, err error) {
-		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
-		}
-
+func (m *Manager) Parse(accessToken string) (Claims, error) {
+	token, err := jwt.Parse(accessToken, func(token *jwt.Token) (any, error) {
 		return []byte(m.signingKey), nil
-	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired())
 	if err != nil {
-		return "", err
+		return Claims{}, err
 	}
 
 	claims, ok := token.Claims.(jwt.MapClaims)
 	if !ok {
-		return "", ErrInvalidToken
+		return Claims{}, ErrInvalidToken
 	}
 
 	subject, ok := claims["sub"].(string)
 	if !ok || subject == "" {
-		return "", ErrInvalidToken
+		return Claims{}, ErrInvalidToken
 	}
 
-	return subject, nil
+	issuedAt, err := issuedAtOf(claims)
+	if err != nil {
+		return Claims{}, err
+	}
+
+	return Claims{Subject: subject, IssuedAt: issuedAt}, nil
 }
 
-func (m *Manager) NewRefreshToken() (string, error) {
-	b := make([]byte, 32)
-
-	if _, err := rand.Read(b); err != nil {
-		return "", err
+func issuedAtOf(claims jwt.MapClaims) (time.Time, error) {
+	if millis, ok := claims[claimIssuedAtMillis].(float64); ok {
+		return time.UnixMilli(int64(millis)).UTC(), nil
 	}
 
-	return hex.EncodeToString(b), nil
+	issuedAt, err := claims.GetIssuedAt()
+	if err != nil || issuedAt == nil {
+		return time.Time{}, ErrInvalidToken
+	}
+	return issuedAt.Time.UTC(), nil
 }

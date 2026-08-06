@@ -10,3 +10,6 @@ var Invite string
 
 //go:embed password_changed.html
 var PasswordChanged string
+
+//go:embed member_invite.html
+var MemberInvite string

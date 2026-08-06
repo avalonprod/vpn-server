@@ -27,6 +27,16 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	}
 }
 
+func writeTooManyRequests(w http.ResponseWriter, retryAfter time.Duration) {
+	seconds := max(int(retryAfter.Round(time.Second).Seconds()), 1)
+
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	writeJSON(w, http.StatusTooManyRequests, map[string]any{
+		"error":       "too many requests, slow down",
+		"retry_after": seconds,
+	})
+}
+
 func writeError(w http.ResponseWriter, err error) {
 	var (
 		validationErr *apperr.ValidationError
@@ -59,16 +69,24 @@ func writeError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusNotFound, errorResponse{Error: apperr.ErrNotFound.Error()})
 	case errors.Is(err, apperr.ErrEmailExists):
 		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrEmailExists.Error()})
+	case errors.Is(err, apperr.ErrNoSeats):
+		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrNoSeats.Error()})
+	case errors.Is(err, apperr.ErrSubscriptionNotReady):
+		// 503: состояние временное, клиенту имеет смысл повторить.
+		w.Header().Set("Retry-After", "60")
+		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: apperr.ErrSubscriptionNotReady.Error()})
 	case errors.Is(err, apperr.ErrEmailTaken):
 		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrEmailTaken.Error()})
-	case errors.Is(err, apperr.ErrAlreadyVerified):
-		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrAlreadyVerified.Error()})
 	case errors.Is(err, apperr.ErrVerificationInvalid):
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: apperr.ErrVerificationInvalid.Error()})
 	default:
 		slog.Error("unhandled error", "error", err)
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal server error"})
 	}
+}
+
+func writeLogError(message string, err error) {
+	slog.Error(message, "error", err)
 }
 
 func decodeJSON(r *http.Request, dst any) error {

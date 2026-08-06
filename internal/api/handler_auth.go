@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/spaceszone/vpn-server/internal/admin"
 	"github.com/spaceszone/vpn-server/internal/apperr"
@@ -70,12 +71,49 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := a.admins.SignIn(r.Context(), in)
+	// Второй лимит — на конкретный адрес почты: подбор пароля к одному аккаунту
+	// не должен обходиться сменой IP.
+	if ok, retryAfter := a.limitKey(a.loginByEmail, strings.ToLower(strings.TrimSpace(in.Email))); !ok {
+		writeTooManyRequests(w, retryAfter)
+		return
+	}
+
+	res, err := a.admins.SignIn(r.Context(), in, sessionContext(r))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (a *API) listSessions(w http.ResponseWriter, r *http.Request) {
+	sessions, err := a.admins.Sessions(r.Context(), adminFromContext(r.Context()))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
+}
+
+func (a *API) revokeSessions(w http.ResponseWriter, r *http.Request) {
+	if err := a.admins.LogoutAll(r.Context(), adminFromContext(r.Context())); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusNoContent, nil)
+}
+
+// sessionContext запоминает, с какого устройства вошли, чтобы владелец аккаунта
+// узнавал свои сессии в списке. Строка режется: заголовок присылает клиент.
+func sessionContext(r *http.Request) admin.SessionContext {
+	const maxUserAgent = 200
+
+	userAgent := r.UserAgent()
+	if len(userAgent) > maxUserAgent {
+		userAgent = userAgent[:maxUserAgent]
+	}
+
+	return admin.SessionContext{UserAgent: userAgent, IP: clientIP(r)}
 }
 
 func (a *API) refresh(w http.ResponseWriter, r *http.Request) {
@@ -117,7 +155,7 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"admin":        account,
+		"admin":        account.Response(),
 		"organization": org,
 		"permissions":  account.EffectivePermissions(),
 		"verification": a.admins.VerificationStatus(r.Context(), account),
@@ -136,7 +174,7 @@ func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, account)
+	writeJSON(w, http.StatusOK, account.Response())
 }
 
 func (a *API) updatePassword(w http.ResponseWriter, r *http.Request) {

@@ -7,6 +7,8 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	"github.com/spaceszone/vpn-server/internal/storage"
 )
 
 type doc struct {
@@ -18,6 +20,7 @@ type doc struct {
 	Country       string        `bson:"country"`
 	PricePerMonth float64       `bson:"price_per_month"`
 	Currency      string        `bson:"currency"`
+	InboundTags   []string      `bson:"inbound_tags"`
 }
 
 func (d doc) toModel() Location {
@@ -30,6 +33,7 @@ func (d doc) toModel() Location {
 		Country:       d.Country,
 		PricePerMonth: d.PricePerMonth,
 		Currency:      d.Currency,
+		InboundTags:   d.InboundTags,
 	}
 }
 
@@ -42,16 +46,39 @@ func NewStore(db *mongo.Database) *Store {
 }
 
 func (s *Store) EnsureIndexes(ctx context.Context) error {
-	_, err := s.col.Indexes().CreateMany(ctx, []mongo.IndexModel{
+	return storage.EnsureIndexes(ctx, s.col, "location", []mongo.IndexModel{
 		{
 			Keys:    bson.D{{Key: "code", Value: 1}},
 			Options: options.Index().SetUnique(true),
 		},
 	})
-	if err != nil {
-		return fmt.Errorf("location: ensure indexes: %w", err)
+}
+
+// ListByCodes возвращает включённые локации по кодам. Используется сверкой,
+// чтобы собрать теги инбаундов для сквада организации.
+func (s *Store) ListByCodes(ctx context.Context, codes []string) ([]Location, error) {
+	if len(codes) == 0 {
+		return []Location{}, nil
 	}
-	return nil
+
+	cur, err := s.col.Find(ctx, bson.M{
+		"code":   bson.M{"$in": codes},
+		"active": bson.M{"$ne": false},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("location: list by codes: %w", err)
+	}
+
+	var docs []doc
+	if err := cur.All(ctx, &docs); err != nil {
+		return nil, fmt.Errorf("location: list by codes: %w", err)
+	}
+
+	locations := make([]Location, 0, len(docs))
+	for _, d := range docs {
+		locations = append(locations, d.toModel())
+	}
+	return locations, nil
 }
 
 func (s *Store) List(ctx context.Context) ([]Location, error) {

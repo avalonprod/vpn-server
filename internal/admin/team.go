@@ -19,40 +19,43 @@ func (s *Service) List(ctx context.Context, actor *Admin) ([]Admin, error) {
 	return s.store.ListByOrganization(ctx, actor.OrganizationID)
 }
 
-func (s *Service) CreateInvite(ctx context.Context, actor *Admin, inp CreateInviteReq) (InviteRes, error) {
+// CreateInvite не возвращает сам токен: ссылка уходит только письмом на
+// указанный адрес. Иначе пригласивший мог бы принять приглашение сам и завести
+// подтверждённый аккаунт на чужую почту.
+func (s *Service) CreateInvite(ctx context.Context, actor *Admin, inp CreateInviteReq) (*Invite, error) {
 	if err := requireVerifiedEmail(actor); err != nil {
-		return InviteRes{}, err
+		return nil, err
 	}
 	if !actor.Can(PermissionInviteAdmins) {
-		return InviteRes{}, apperr.ErrForbidden
+		return nil, apperr.ErrForbidden
 	}
 
 	email := normalizeEmail(inp.Email)
 	if err := validateEmail(email); err != nil {
-		return InviteRes{}, err
+		return nil, err
 	}
 	if email == actor.Email {
-		return InviteRes{}, apperr.Invalid("you are already an admin of this organization")
+		return nil, apperr.Invalid("you are already an admin of this organization")
 	}
 
 	permissions := NormalizePermissions(inp.Permissions)
 	for _, p := range permissions {
 		if !actor.Can(p) {
-			return InviteRes{}, apperr.ErrForbidden
+			return nil, apperr.ErrForbidden
 		}
 	}
 
 	existing, err := s.store.GetByEmail(ctx, email)
 	switch {
 	case err == nil && existing.OrganizationID == actor.OrganizationID:
-		return InviteRes{}, apperr.ErrEmailExists
+		return nil, apperr.ErrEmailExists
 	case err != nil && !errors.Is(err, storage.ErrNotFound):
-		return InviteRes{}, err
+		return nil, err
 	}
 
 	token, err := secret.Token()
 	if err != nil {
-		return InviteRes{}, err
+		return nil, err
 	}
 
 	now := time.Now().UTC()
@@ -67,7 +70,7 @@ func (s *Service) CreateInvite(ctx context.Context, actor *Admin, inp CreateInvi
 		CreatedAt:      now,
 	}
 	if err := s.store.CreateInvite(ctx, invite); err != nil {
-		return InviteRes{}, err
+		return nil, err
 	}
 
 	organizationName := ""
@@ -77,7 +80,7 @@ func (s *Service) CreateInvite(ctx context.Context, actor *Admin, inp CreateInvi
 	s.sendInviteEmail(invite, actor.Name, organizationName, token)
 	s.record(ctx, actor, activity.ActionInviteCreated, activity.TypeCreate, invite.Email)
 
-	return InviteRes{Invite: invite, Token: token}, nil
+	return invite, nil
 }
 
 func (s *Service) ListInvites(ctx context.Context, actor *Admin) ([]Invite, error) {
@@ -156,18 +159,19 @@ func (s *Service) AcceptInvite(ctx context.Context, inp AcceptInviteReq) error {
 	}
 
 	account := &Admin{
-		ID:             storage.NewID(),
-		OrganizationID: invite.OrganizationID,
-		Name:           name,
-		Email:          invite.Email,
-		PasswordHash:   passwordHash,
-		Role:           RoleAdmin,
-		Permissions:    invite.Permissions,
-		AcceptedTerms:  true,
-		EmailVerified:  true,
-		VerifiedAt:     &now,
-		CreatedAt:      now,
-		UpdatedAt:      now,
+		ID:                storage.NewID(),
+		OrganizationID:    invite.OrganizationID,
+		Name:              name,
+		Email:             invite.Email,
+		PasswordHash:      passwordHash,
+		Role:              RoleAdmin,
+		Permissions:       invite.Permissions,
+		AcceptedTerms:     true,
+		EmailVerified:     true,
+		VerifiedAt:        &now,
+		PasswordChangedAt: now,
+		CreatedAt:         now,
+		UpdatedAt:         now,
 	}
 	if err := s.store.Create(ctx, account); err != nil {
 		if errors.Is(err, storage.ErrDuplicate) {
@@ -241,6 +245,9 @@ func (s *Service) Delete(ctx context.Context, actor *Admin, adminID string) erro
 
 	if err := s.store.Delete(ctx, target.ID); err != nil {
 		return notFoundOr(err)
+	}
+	if err := s.sessions.DeleteByAdmin(ctx, target.ID); err != nil {
+		slog.Error("delete sessions of removed admin failed", "admin_id", target.ID, "error", err)
 	}
 
 	s.record(ctx, actor, activity.ActionAdminDeleted, activity.TypeDelete, target.Email)

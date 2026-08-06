@@ -12,43 +12,39 @@ import (
 	"github.com/spaceszone/vpn-server/internal/storage"
 )
 
-type sessionDoc struct {
-	RefreshToken string    `bson:"refresh_token"`
-	ExpiresAt    time.Time `bson:"expires_at"`
-}
-
 type doc struct {
-	ID             bson.ObjectID `bson:"_id,omitempty"`
-	OrganizationID bson.ObjectID `bson:"organization_id"`
-	Name           string        `bson:"name"`
-	Email          string        `bson:"email"`
-	PasswordHash   string        `bson:"password_hash"`
-	Role           string        `bson:"role"`
-	Permissions    []string      `bson:"permissions"`
-	AcceptedTerms  bool          `bson:"accepted_terms"`
-	EmailVerified  bool          `bson:"email_verified"`
-	VerifiedAt     *time.Time    `bson:"verified_at"`
-	Session        *sessionDoc   `bson:"session,omitempty"`
-	LastVisitAt    *time.Time    `bson:"last_visit_at,omitempty"`
-	CreatedAt      time.Time     `bson:"created_at"`
-	UpdatedAt      time.Time     `bson:"updated_at"`
+	ID                bson.ObjectID `bson:"_id,omitempty"`
+	OrganizationID    bson.ObjectID `bson:"organization_id"`
+	Name              string        `bson:"name"`
+	Email             string        `bson:"email"`
+	PasswordHash      string        `bson:"password_hash"`
+	Role              string        `bson:"role"`
+	Permissions       []string      `bson:"permissions"`
+	AcceptedTerms     bool          `bson:"accepted_terms"`
+	EmailVerified     bool          `bson:"email_verified"`
+	VerifiedAt        *time.Time    `bson:"verified_at"`
+	LastVisitAt       *time.Time    `bson:"last_visit_at,omitempty"`
+	PasswordChangedAt time.Time     `bson:"password_changed_at"`
+	CreatedAt         time.Time     `bson:"created_at"`
+	UpdatedAt         time.Time     `bson:"updated_at"`
 }
 
 func (d doc) toModel() *Admin {
 	return &Admin{
-		ID:             d.ID.Hex(),
-		OrganizationID: d.OrganizationID.Hex(),
-		Name:           d.Name,
-		Email:          d.Email,
-		PasswordHash:   d.PasswordHash,
-		Role:           Role(d.Role),
-		Permissions:    toPermissions(d.Permissions),
-		AcceptedTerms:  d.AcceptedTerms,
-		EmailVerified:  d.EmailVerified,
-		VerifiedAt:     d.VerifiedAt,
-		LastVisitAt:    d.LastVisitAt,
-		CreatedAt:      d.CreatedAt,
-		UpdatedAt:      d.UpdatedAt,
+		ID:                d.ID.Hex(),
+		OrganizationID:    d.OrganizationID.Hex(),
+		Name:              d.Name,
+		Email:             d.Email,
+		PasswordHash:      d.PasswordHash,
+		Role:              Role(d.Role),
+		Permissions:       toPermissions(d.Permissions),
+		AcceptedTerms:     d.AcceptedTerms,
+		EmailVerified:     d.EmailVerified,
+		VerifiedAt:        d.VerifiedAt,
+		LastVisitAt:       d.LastVisitAt,
+		PasswordChangedAt: d.PasswordChangedAt,
+		CreatedAt:         d.CreatedAt,
+		UpdatedAt:         d.UpdatedAt,
 	}
 }
 
@@ -125,20 +121,17 @@ func NewStore(db *mongo.Database) *Store {
 }
 
 func (s *Store) EnsureIndexes(ctx context.Context) error {
-	if _, err := s.admins.Indexes().CreateMany(ctx, []mongo.IndexModel{
+	if err := storage.EnsureIndexes(ctx, s.admins, "admin", []mongo.IndexModel{
 		{
 			Keys:    bson.D{{Key: "email", Value: 1}},
 			Options: options.Index().SetUnique(true),
 		},
-		{
-			Keys:    bson.D{{Key: "session.refresh_token", Value: 1}},
-			Options: options.Index().SetSparse(true),
-		},
+		{Keys: bson.D{{Key: "organization_id", Value: 1}, {Key: "created_at", Value: 1}}},
 	}); err != nil {
-		return fmt.Errorf("admin: ensure indexes: %w", err)
+		return err
 	}
 
-	if _, err := s.verifications.Indexes().CreateMany(ctx, []mongo.IndexModel{
+	if err := storage.EnsureIndexes(ctx, s.verifications, "verification", []mongo.IndexModel{
 		{
 			Keys:    bson.D{{Key: "token_hash", Value: 1}},
 			Options: options.Index().SetUnique(true),
@@ -152,23 +145,23 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 			Options: options.Index().SetExpireAfterSeconds(0),
 		},
 	}); err != nil {
-		return fmt.Errorf("verification: ensure indexes: %w", err)
+		return err
 	}
 
-	if _, err := s.invites.Indexes().CreateMany(ctx, []mongo.IndexModel{
+	return storage.EnsureIndexes(ctx, s.invites, "invite", []mongo.IndexModel{
 		{
 			Keys:    bson.D{{Key: "token_hash", Value: 1}},
 			Options: options.Index().SetUnique(true),
 		},
-		{Keys: bson.D{{Key: "organization_id", Value: 1}}},
+		{
+			Keys:    bson.D{{Key: "organization_id", Value: 1}, {Key: "email", Value: 1}},
+			Options: options.Index().SetUnique(true),
+		},
 		{
 			Keys:    bson.D{{Key: "expires_at", Value: 1}},
 			Options: options.Index().SetExpireAfterSeconds(0),
 		},
-	}); err != nil {
-		return fmt.Errorf("invite: ensure indexes: %w", err)
-	}
-	return nil
+	})
 }
 
 func (s *Store) Create(ctx context.Context, a *Admin) error {
@@ -182,18 +175,19 @@ func (s *Store) Create(ctx context.Context, a *Admin) error {
 	}
 
 	if _, err := s.admins.InsertOne(ctx, doc{
-		ID:             id,
-		OrganizationID: orgID,
-		Name:           a.Name,
-		Email:          a.Email,
-		PasswordHash:   a.PasswordHash,
-		Role:           string(a.Role),
-		Permissions:    toStrings(a.Permissions),
-		AcceptedTerms:  a.AcceptedTerms,
-		EmailVerified:  a.EmailVerified,
-		VerifiedAt:     a.VerifiedAt,
-		CreatedAt:      a.CreatedAt,
-		UpdatedAt:      a.UpdatedAt,
+		ID:                id,
+		OrganizationID:    orgID,
+		Name:              a.Name,
+		Email:             a.Email,
+		PasswordHash:      a.PasswordHash,
+		Role:              string(a.Role),
+		Permissions:       toStrings(a.Permissions),
+		AcceptedTerms:     a.AcceptedTerms,
+		EmailVerified:     a.EmailVerified,
+		VerifiedAt:        a.VerifiedAt,
+		PasswordChangedAt: a.PasswordChangedAt,
+		CreatedAt:         a.CreatedAt,
+		UpdatedAt:         a.UpdatedAt,
 	}); err != nil {
 		if storage.IsDuplicate(err) {
 			return storage.ErrDuplicate
@@ -215,52 +209,15 @@ func (s *Store) GetByEmail(ctx context.Context, email string) (*Admin, error) {
 	return s.findOne(ctx, bson.M{"email": email})
 }
 
-func (s *Store) GetByRefreshToken(ctx context.Context, refreshToken string, now time.Time) (*Admin, error) {
-	if refreshToken == "" {
-		return nil, storage.ErrNotFound
-	}
-	return s.findOne(ctx, bson.M{
-		"session.refresh_token": refreshToken,
-		"session.expires_at":    bson.M{"$gt": now},
-	})
-}
-
-func (s *Store) SetSession(ctx context.Context, id string, session Session, lastVisitAt time.Time) error {
+func (s *Store) TouchLastVisit(ctx context.Context, id string, now time.Time) error {
 	parsed, err := storage.ObjectID(id)
 	if err != nil {
 		return err
 	}
 
-	res, err := s.admins.UpdateOne(ctx, bson.M{"_id": parsed}, bson.M{"$set": bson.M{
-		"session": sessionDoc{
-			RefreshToken: session.RefreshToken,
-			ExpiresAt:    session.ExpiresAt,
-		},
-		"last_visit_at": lastVisitAt,
-		"updated_at":    lastVisitAt,
-	}})
-	if err != nil {
-		return fmt.Errorf("admin: set session: %w", err)
-	}
-	if res.MatchedCount == 0 {
-		return storage.ErrNotFound
-	}
-	return nil
-}
-
-func (s *Store) ClearSession(ctx context.Context, refreshToken string) error {
-	if refreshToken == "" {
-		return storage.ErrNotFound
-	}
-
-	res, err := s.admins.UpdateOne(ctx,
-		bson.M{"session.refresh_token": refreshToken},
-		bson.M{"$unset": bson.M{"session": ""}})
-	if err != nil {
-		return fmt.Errorf("admin: clear session: %w", err)
-	}
-	if res.MatchedCount == 0 {
-		return storage.ErrNotFound
+	if _, err := s.admins.UpdateOne(ctx, bson.M{"_id": parsed},
+		bson.M{"$set": bson.M{"last_visit_at": now}}); err != nil {
+		return fmt.Errorf("admin: touch last visit: %w", err)
 	}
 	return nil
 }
@@ -291,8 +248,9 @@ func (s *Store) UpdatePassword(ctx context.Context, id, passwordHash string, now
 	}
 
 	res, err := s.admins.UpdateOne(ctx, bson.M{"_id": parsed}, bson.M{"$set": bson.M{
-		"password_hash": passwordHash,
-		"updated_at":    now,
+		"password_hash":       passwordHash,
+		"password_changed_at": now,
+		"updated_at":          now,
 	}})
 	if err != nil {
 		return fmt.Errorf("admin: update password: %w", err)
@@ -434,10 +392,6 @@ func (s *Store) UpdatePermissions(ctx context.Context, id string, permissions []
 }
 
 func (s *Store) CreateInvite(ctx context.Context, invite *Invite) error {
-	id, err := storage.ObjectID(invite.ID)
-	if err != nil {
-		return err
-	}
 	orgID, err := storage.ObjectID(invite.OrganizationID)
 	if err != nil {
 		return err
@@ -447,18 +401,32 @@ func (s *Store) CreateInvite(ctx context.Context, invite *Invite) error {
 		return err
 	}
 
-	if _, err := s.invites.InsertOne(ctx, inviteDoc{
-		ID:             id,
-		OrganizationID: orgID,
-		Email:          invite.Email,
-		Permissions:    toStrings(invite.Permissions),
-		TokenHash:      invite.TokenHash,
-		InvitedBy:      invitedBy,
-		ExpiresAt:      invite.ExpiresAt,
-		CreatedAt:      invite.CreatedAt,
-	}); err != nil {
+	// Повторное приглашение на тот же адрес заменяет предыдущее: старая ссылка
+	// перестаёт работать, вместо очереди дублей остаётся одно живое приглашение.
+	// _id в замену не попадает — у существующего приглашения он неизменяем,
+	// а для нового его проставит upsert.
+	var d inviteDoc
+	err = s.invites.FindOneAndReplace(ctx,
+		bson.M{"organization_id": orgID, "email": invite.Email},
+		bson.M{
+			"organization_id": orgID,
+			"email":           invite.Email,
+			"permissions":     toStrings(invite.Permissions),
+			"token_hash":      invite.TokenHash,
+			"invited_by":      invitedBy,
+			"expires_at":      invite.ExpiresAt,
+			"created_at":      invite.CreatedAt,
+		},
+		options.FindOneAndReplace().SetUpsert(true).SetReturnDocument(options.After),
+	).Decode(&d)
+	if err != nil {
+		if storage.IsDuplicate(err) {
+			return storage.ErrDuplicate
+		}
 		return fmt.Errorf("invite: create: %w", err)
 	}
+
+	invite.ID = d.ID.Hex()
 	return nil
 }
 

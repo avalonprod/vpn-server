@@ -10,9 +10,12 @@ import (
 )
 
 type Config struct {
-	URI      string
-	Database string
-	Timeout  time.Duration
+	URI            string
+	Database       string
+	Timeout        time.Duration
+	MaxPoolSize    uint64
+	MinPoolSize    uint64
+	MaxConnIdleTTL time.Duration
 }
 
 type Client struct {
@@ -28,7 +31,21 @@ func Connect(ctx context.Context, cfg Config) (*Client, error) {
 	ctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	defer cancel()
 
-	client, err := mongo.Connect(options.Client().ApplyURI(cfg.URI))
+	opts := options.Client().
+		ApplyURI(cfg.URI).
+		SetServerSelectionTimeout(cfg.Timeout).
+		SetConnectTimeout(cfg.Timeout)
+	if cfg.MaxPoolSize > 0 {
+		opts.SetMaxPoolSize(cfg.MaxPoolSize)
+	}
+	if cfg.MinPoolSize > 0 {
+		opts.SetMinPoolSize(cfg.MinPoolSize)
+	}
+	if cfg.MaxConnIdleTTL > 0 {
+		opts.SetMaxConnIdleTime(cfg.MaxConnIdleTTL)
+	}
+
+	client, err := mongo.Connect(opts)
 	if err != nil {
 		return nil, fmt.Errorf("mongodb: connect: %w", err)
 	}

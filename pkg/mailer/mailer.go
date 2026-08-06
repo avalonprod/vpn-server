@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"mime"
 	"net"
+	"net/mail"
 	"net/smtp"
 	"strings"
 	"time"
@@ -45,6 +47,13 @@ func (c Config) implicitTLS() bool {
 
 func (c Config) Enabled() bool { return c.Host != "" }
 
+// requireTLS: раз настроены учётные данные, отправлять их открытым текстом
+// нельзя ни при каких обстоятельствах. Явный SMTP_TLS=starttls тоже означает
+// требование шифрования, а не пожелание.
+func (c Config) requireTLS() bool {
+	return c.Password != "" || c.TLS == TLSStartTLS
+}
+
 type Mailer struct {
 	cfg Config
 }
@@ -70,9 +79,14 @@ func New(cfg Config) *Mailer {
 
 func (m *Mailer) Send(ctx context.Context, to, subject, htmlBody string) error {
 	if !m.cfg.Enabled() {
-		slog.Warn("smtp is not configured, email was not sent",
-			"to", to, "subject", subject, "body", htmlBody)
+		// Тело письма в лог не попадает: там ссылки активации и приглашений,
+		// то есть действующие одноразовые токены.
+		slog.Warn("smtp is not configured, email was not sent", "to", to, "subject", subject)
 		return nil
+	}
+
+	if err := validateAddress(to); err != nil {
+		return fmt.Errorf("mailer: %w", err)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, m.cfg.Timeout)
@@ -119,20 +133,35 @@ func (m *Mailer) send(ctx context.Context, to string, msg []byte) error {
 	}
 	defer client.Close()
 
-	if !m.cfg.implicitTLS() {
-		if ok, _ := client.Extension("STARTTLS"); ok {
+	encrypted := m.cfg.implicitTLS()
+	if !encrypted {
+		ok, _ := client.Extension("STARTTLS")
+		switch {
+		case ok:
 			if err := client.StartTLS(tlsConfig); err != nil {
 				return fmt.Errorf("starttls: %w", err)
 			}
+			encrypted = true
+		case m.cfg.requireTLS():
+			// Сервер не предложил STARTTLS. Это либо действительно открытый
+			// сервер, либо посредник вырезал расширение из ответа EHLO — в обоих
+			// случаях учётные данные и письмо ушли бы открытым текстом.
+			return errors.New("server does not support STARTTLS and credentials must not be sent in clear text")
 		}
 	}
 
 	if m.cfg.Username != "" {
-		if ok, _ := client.Extension("AUTH"); ok {
-			auth := smtp.PlainAuth("", m.cfg.Username, m.cfg.Password, m.cfg.Host)
-			if err := client.Auth(auth); err != nil {
-				return fmt.Errorf("auth: %w", err)
-			}
+		ok, _ := client.Extension("AUTH")
+		if !ok {
+			return errors.New("server does not advertise AUTH but credentials are configured")
+		}
+		if !encrypted {
+			return errors.New("refusing to authenticate over an unencrypted connection")
+		}
+
+		auth := smtp.PlainAuth("", m.cfg.Username, m.cfg.Password, m.cfg.Host)
+		if err := client.Auth(auth); err != nil {
+			return fmt.Errorf("auth: %w", err)
 		}
 	}
 
@@ -159,6 +188,21 @@ func (m *Mailer) send(ctx context.Context, to string, msg []byte) error {
 
 func encodeHeader(value string) string {
 	return mime.QEncoding.Encode("utf-8", value)
+}
+
+// validateAddress отсекает перевод строки в адресе: иначе значение попадает в
+// заголовок письма и позволяет дописать свои — например скрытых получателей.
+func validateAddress(address string) error {
+	if address == "" {
+		return errors.New("empty recipient address")
+	}
+	if strings.ContainsAny(address, "\r\n") {
+		return errors.New("recipient address must not contain line breaks")
+	}
+	if _, err := mail.ParseAddress(address); err != nil {
+		return fmt.Errorf("invalid recipient address: %w", err)
+	}
+	return nil
 }
 
 func buildMessage(fromName, from, to, subject, htmlBody string) []byte {

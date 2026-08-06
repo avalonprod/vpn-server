@@ -14,7 +14,7 @@ func (a *API) listAdmins(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"admins": admins})
+	writeJSON(w, http.StatusOK, map[string]any{"admins": admin.AdminResponses(admins)})
 }
 
 func (a *API) updateAdminPermissions(w http.ResponseWriter, r *http.Request) {
@@ -29,7 +29,7 @@ func (a *API) updateAdminPermissions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, updated)
+	writeJSON(w, http.StatusOK, updated.Response())
 }
 
 func (a *API) deleteAdmin(w http.ResponseWriter, r *http.Request) {
@@ -47,12 +47,12 @@ func (a *API) createInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := a.admins.CreateInvite(r.Context(), adminFromContext(r.Context()), in)
+	invite, err := a.admins.CreateInvite(r.Context(), adminFromContext(r.Context()), in)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, res)
+	writeJSON(w, http.StatusCreated, map[string]any{"invite": invite})
 }
 
 func (a *API) listInvites(w http.ResponseWriter, r *http.Request) {
