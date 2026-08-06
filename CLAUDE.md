@@ -262,6 +262,19 @@ db.activity_logs.find({organization_id: id}).sort({created_at:-1,_id:-1}).limit(
 Добавляя маршрут, правьте разом: `internal/api/api.go`, `docs/openapi.yaml`,
 список в `tests/api_test.go`, таблицу в `README.md`.
 
+## Переменные окружения
+
+Compose передаёт `.env` целиком через `env_file`, поэтому новая переменная
+доедет до контейнера сама. Но два теста всё равно стерегут:
+
+- `TestComposePassesEveryConfigVar` — переменная читается кодом, но её нет
+  ни в одном compose-файле;
+- `TestEnvExampleDocumentsEveryConfigVar` — её нет в `.env.example`.
+
+Это не формальность: перечисление переменных по одной в `environment:` уже
+приводило к тому, что интеграция с панелью молча оставалась выключенной —
+в `.env` адрес был, в процессе его не было.
+
 ## Конфигурация
 
 `internal/config` собирает все проблемы разом и падает со списком, а не берёт
