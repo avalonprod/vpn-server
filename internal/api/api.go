@@ -10,6 +10,7 @@ import (
 
 	"github.com/spaceszone/vpn-server/internal/activity"
 	"github.com/spaceszone/vpn-server/internal/location"
+	"github.com/spaceszone/vpn-server/internal/server"
 	"github.com/spaceszone/vpn-server/internal/user"
 )
 
@@ -20,6 +21,7 @@ type Config struct {
 	RateLimitEnabled bool
 	TrustProxy       bool
 	ExposeDocs       bool
+	ProbeToken       string
 }
 
 var (
@@ -29,17 +31,19 @@ var (
 	limitInvite       = rateLimit{burst: 20, per: 30 * time.Second}
 	limitAccept       = rateLimit{burst: 10, per: time.Minute}
 	limitSubscription = rateLimit{burst: 60, per: 10 * time.Second}
+	limitProbe        = rateLimit{burst: 60, per: 10 * time.Second}
 )
 
 type API struct {
 	users        *user.Service
 	locations    *location.Service
+	servers      *server.Service
 	activity     *activity.Service
 	cfg          Config
 	loginByEmail *limiter
 }
 
-func New(users *user.Service, locations *location.Service,
+func New(users *user.Service, locations *location.Service, servers *server.Service,
 	activityLog *activity.Service, cfg Config) *API {
 	if len(cfg.AllowedOrigins) == 0 {
 		cfg.AllowedOrigins = []string{"*"}
@@ -54,6 +58,7 @@ func New(users *user.Service, locations *location.Service,
 	return &API{
 		users:        users,
 		locations:    locations,
+		servers:      servers,
 		activity:     activityLog,
 		cfg:          cfg,
 		loginByEmail: newLimiter(10, 30*time.Second),
@@ -96,6 +101,11 @@ func (a *API) Router() http.Handler {
 
 		r.Get("/connection/{token}", a.limit("connection", limitSubscription, a.connection))
 
+		r.Route("/probes", func(r chi.Router) {
+			r.Get("/targets", a.limit("probe-targets", limitProbe, a.probeTargets))
+			r.Post("/report", a.limit("probe-report", limitProbe, a.probeReport))
+		})
+
 		r.Route("/auth", func(r chi.Router) {
 			r.Post("/register", a.limit("register", limitRegister, a.register))
 			r.Get("/verify", a.verifyEmail)
@@ -117,6 +127,7 @@ func (a *API) Router() http.Handler {
 			r.Delete("/me/sessions", a.revokeSessions)
 			r.Patch("/organization", a.updateOrganization)
 			r.Get("/activity", a.listActivity)
+			r.Get("/servers", a.listServers)
 
 			r.Route("/vpn", func(r chi.Router) {
 				r.Get("/status", a.vpnStatus)
@@ -124,6 +135,10 @@ func (a *API) Router() http.Handler {
 				r.Get("/locations", a.listAllLocations)
 				r.Put("/locations", a.upsertLocation)
 				r.Delete("/locations/{code}", a.deleteLocation)
+				r.Get("/servers", a.listAllServers)
+				r.Put("/servers", a.upsertServer)
+				r.Patch("/servers/{code}", a.setServerStatus)
+				r.Delete("/servers/{code}", a.deleteServer)
 			})
 			r.Put("/organization/locations", a.setOrganizationLocations)
 

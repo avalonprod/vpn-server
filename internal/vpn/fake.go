@@ -13,6 +13,7 @@ type Fake struct {
 	squads   map[string]fakeSquad
 	users    map[string]fakeUser
 	inbounds []Inbound
+	nodes    []Node
 
 	Calls map[string]int
 
@@ -137,6 +138,26 @@ func (f *Fake) ListInbounds(_ context.Context) ([]Inbound, error) {
 	f.Calls["ListInbounds"]++
 
 	return append([]Inbound(nil), f.inbounds...), nil
+}
+
+func (f *Fake) ListNodes(_ context.Context) ([]Node, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.Calls["ListNodes"]++
+	if f.FailWith != nil {
+		return nil, f.FailWith
+	}
+
+	out := make([]Node, len(f.nodes))
+	copy(out, f.nodes)
+	return out, nil
+}
+
+func (f *Fake) SetNodes(nodes []Node) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nodes = nodes
 }
 
 func (f *Fake) SetInbounds(inbounds []Inbound) {

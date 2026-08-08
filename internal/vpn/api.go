@@ -20,6 +20,18 @@ type inboundDTO struct {
 	ProfileUUID string  `json:"profileUuid"`
 }
 
+type nodeDTO struct {
+	UUID              string    `json:"uuid"`
+	Name              string    `json:"name"`
+	Address           string    `json:"address"`
+	Port              flexInt   `json:"port"`
+	CountryCode       string    `json:"countryCode"`
+	IsDisabled        *flexBool `json:"isDisabled"`
+	IsConnected       *flexBool `json:"isConnected"`
+	IsXrayRunning     *flexBool `json:"isXrayRunning"`
+	LastStatusMessage *string   `json:"lastStatusMessage"`
+}
+
 type inboundListDTO struct {
 	Inbounds []inboundDTO `json:"inbounds"`
 }
@@ -129,6 +141,41 @@ func (f *flexInt) UnmarshalJSON(data []byte) error {
 
 func (f flexInt) Int64() int64 { return int64(f) }
 func (f flexInt) Int() int     { return int(f) }
+
+type flexBool bool
+
+func (f *flexBool) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+
+	if trimmed[0] == '"' {
+		var text string
+		if err := json.Unmarshal(trimmed, &text); err != nil {
+			return err
+		}
+		trimmed = []byte(text)
+	}
+
+	switch string(trimmed) {
+	case "true", "1", "yes", "on":
+		*f = true
+	case "false", "0", "no", "off", "":
+		*f = false
+	default:
+		return fmt.Errorf("vpn: expected a boolean, got %s", trimmed)
+	}
+	return nil
+}
+
+func (f *flexBool) value() *bool {
+	if f == nil {
+		return nil
+	}
+	out := bool(*f)
+	return &out
+}
 
 type flexTime struct{ time.Time }
 

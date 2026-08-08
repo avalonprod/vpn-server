@@ -35,6 +35,18 @@ type Subscription struct {
 	ContentType string
 }
 
+type Node struct {
+	UUID        string
+	Name        string
+	Address     string
+	Port        int
+	Country     string
+	Disabled    bool
+	Connected   *bool
+	XrayRunning *bool
+	Message     string
+}
+
 type Inbound struct {
 	Tag     string   `json:"tag"`
 	Type    string   `json:"type"`
@@ -52,6 +64,8 @@ type Provider interface {
 	GetUsage(ctx context.Context, uuid string) (Usage, error)
 
 	ListInbounds(ctx context.Context) ([]Inbound, error)
+
+	ListNodes(ctx context.Context) ([]Node, error)
 
 	GetSubscription(ctx context.Context, shortUUID, userAgent string) (Subscription, error)
 }

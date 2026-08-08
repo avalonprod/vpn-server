@@ -67,9 +67,11 @@ type Remnawave struct {
 func (r Remnawave) Enabled() bool { return r.URL != "" }
 
 type Workers struct {
-	SyncInterval  time.Duration
-	UsageInterval time.Duration
-	UsageTTL      time.Duration
+	SyncInterval   time.Duration
+	UsageInterval  time.Duration
+	UsageTTL       time.Duration
+	HealthInterval time.Duration
+	ProbeTTL       time.Duration
 }
 
 type SMTP struct {
@@ -101,6 +103,7 @@ type Config struct {
 	ResendCooldown  time.Duration
 	ActivityTTL     time.Duration
 	DefaultCurrency string
+	ProbeToken      string
 }
 
 func (c *Config) IsProduction() bool { return c.Env == envProduction }
@@ -147,9 +150,11 @@ func Load() (*Config, error) {
 			Retries: envInt("REMNAWAVE_RETRIES", 3, fail),
 		},
 		Workers: Workers{
-			SyncInterval:  envDuration("SYNC_INTERVAL", 30*time.Second, fail),
-			UsageInterval: envDuration("USAGE_INTERVAL", 10*time.Minute, fail),
-			UsageTTL:      envDuration("USAGE_SAMPLE_TTL", 2*365*24*time.Hour, fail),
+			SyncInterval:   envDuration("SYNC_INTERVAL", 30*time.Second, fail),
+			UsageInterval:  envDuration("USAGE_INTERVAL", 10*time.Minute, fail),
+			UsageTTL:       envDuration("USAGE_SAMPLE_TTL", 2*365*24*time.Hour, fail),
+			HealthInterval: envDuration("HEALTH_INTERVAL", time.Minute, fail),
+			ProbeTTL:       envDuration("PROBE_TTL", 5*time.Minute, fail),
 		},
 		SMTP: SMTP{
 			Host:     env("SMTP_HOST", ""),
@@ -171,6 +176,7 @@ func Load() (*Config, error) {
 		ResendCooldown:  envDuration("VERIFICATION_RESEND_COOLDOWN", 2*time.Minute, fail),
 		ActivityTTL:     envDuration("ACTIVITY_TTL", 180*24*time.Hour, fail),
 		DefaultCurrency: strings.ToUpper(env("DEFAULT_CURRENCY", "USD")),
+		ProbeToken:      strings.TrimSpace(env("PROBE_TOKEN", "")),
 	}
 
 	if cfg.SubscriptionURL == "" {

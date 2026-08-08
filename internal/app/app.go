@@ -17,6 +17,7 @@ import (
 	"github.com/spaceszone/vpn-server/internal/location"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/reconcile"
+	"github.com/spaceszone/vpn-server/internal/server"
 	"github.com/spaceszone/vpn-server/internal/usage"
 	"github.com/spaceszone/vpn-server/internal/user"
 	"github.com/spaceszone/vpn-server/internal/vpn"
@@ -80,13 +81,14 @@ func Run() error {
 	sessions := user.NewSessionStore(db)
 	organizations := organization.NewStore(db)
 	locations := location.NewStore(db)
+	servers := server.NewStore(db)
 	activityLogs := activity.NewStore(db, cfg.ActivityTTL)
 	usageStore := usage.NewStore(db, cfg.Workers.UsageTTL)
 
 	indexCtx, cancelIndex := context.WithTimeout(ctx, cfg.Mongo.Timeout)
 	defer cancelIndex()
 	for _, store := range []indexer{
-		users, sessions, organizations, locations, activityLogs, usageStore,
+		users, sessions, organizations, locations, servers, activityLogs, usageStore,
 	} {
 		if err := store.EnsureIndexes(indexCtx); err != nil {
 			return err
@@ -114,6 +116,7 @@ func Run() error {
 
 	activityService := activity.NewService(activityLogs)
 	locationService := location.NewService(locations, cfg.DefaultCurrency)
+	serverService := server.NewService(servers, locations)
 
 	var provider vpn.Provider
 	if cfg.Remnawave.Enabled() {
@@ -161,15 +164,22 @@ func Run() error {
 			Interval: cfg.Workers.UsageInterval,
 		})
 		go collector.Run(workerCtx)
+
+		checker := server.NewChecker(servers, provider, server.Config{
+			Interval: cfg.Workers.HealthInterval,
+			ProbeTTL: cfg.Workers.ProbeTTL,
+		})
+		go checker.Run(workerCtx)
 	}
 
-	handler := api.New(userService, locationService, activityService, api.Config{
+	handler := api.New(userService, locationService, serverService, activityService, api.Config{
 		AllowedOrigins:   cfg.HTTP.AllowedOrigins,
 		RequestTimeout:   cfg.HTTP.RequestTimeout,
 		MaxBodyBytes:     cfg.HTTP.MaxBodyBytes,
 		RateLimitEnabled: cfg.HTTP.RateLimit,
 		TrustProxy:       cfg.HTTP.TrustProxy,
 		ExposeDocs:       cfg.HTTP.ExposeDocs,
+		ProbeToken:       cfg.ProbeToken,
 	}).Router()
 
 	srv := &http.Server{

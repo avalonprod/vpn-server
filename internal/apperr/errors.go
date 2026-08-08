@@ -19,6 +19,7 @@ var (
 	ErrNoSeats              = errors.New("no seats left in the organization or it is not active")
 	ErrSubscriptionNotReady = errors.New("subscription is not ready yet, try again in a minute")
 	ErrIntegrationDisabled  = errors.New("vpn integration is disabled: set REMNAWAVE_URL and REMNAWAVE_TOKEN")
+	ErrProbesDisabled       = errors.New("health probe reporting is disabled: set PROBE_TOKEN")
 )
 
 type ValidationError struct {

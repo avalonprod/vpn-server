@@ -66,6 +66,38 @@ func (r *Remnawave) ListInbounds(ctx context.Context) ([]Inbound, error) {
 	return inbounds, nil
 }
 
+func (r *Remnawave) ListNodes(ctx context.Context) ([]Node, error) {
+	var payload []nodeDTO
+	if err := r.api.get(ctx, "/api/nodes", &payload); err != nil {
+		return nil, err
+	}
+
+	nodes := make([]Node, 0, len(payload))
+	for _, item := range payload {
+		if item.UUID == "" {
+			continue
+		}
+
+		message := ""
+		if item.LastStatusMessage != nil {
+			message = strings.TrimSpace(*item.LastStatusMessage)
+		}
+
+		nodes = append(nodes, Node{
+			UUID:        item.UUID,
+			Name:        item.Name,
+			Address:     item.Address,
+			Port:        item.Port.Int(),
+			Country:     item.CountryCode,
+			Disabled:    item.IsDisabled.value() != nil && *item.IsDisabled.value(),
+			Connected:   item.IsConnected.value(),
+			XrayRunning: item.IsXrayRunning.value(),
+			Message:     message,
+		})
+	}
+	return nodes, nil
+}
+
 func (r *Remnawave) EnsureSquad(ctx context.Context, name string, inboundTags []string) (string, error) {
 	inbounds, err := r.resolveInbounds(ctx, inboundTags)
 	if err != nil {

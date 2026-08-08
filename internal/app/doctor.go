@@ -12,6 +12,7 @@ import (
 	"github.com/spaceszone/vpn-server/internal/config"
 	"github.com/spaceszone/vpn-server/internal/location"
 	"github.com/spaceszone/vpn-server/internal/organization"
+	"github.com/spaceszone/vpn-server/internal/server"
 	"github.com/spaceszone/vpn-server/internal/user"
 	"github.com/spaceszone/vpn-server/internal/vpn"
 	"github.com/spaceszone/vpn-server/pkg/mongodb"
@@ -120,6 +121,44 @@ func Doctor(ctx context.Context, out io.Writer) error {
 			if len(inbounds) == 0 {
 				p("    ни одного инбаунда — заведите их в панели, иначе доступ невозможен")
 			}
+		}
+	}
+
+	p("")
+	p("=== Серверы ===")
+
+	servers := server.NewStore(db)
+	fleet, err := servers.List(ctx)
+	if err != nil {
+		p("  ОШИБКА: %v", err)
+		return err
+	}
+	if len(fleet) == 0 {
+		p("  пусто — заведите серверы через PUT /api/v1/vpn/servers")
+	}
+	if len(fleet) > 0 && cfg.ProbeToken == "" {
+		p("  PROBE_TOKEN не задан: внешних проверок нет, degraded не появится")
+	}
+	for i := range fleet {
+		srv := &fleet[i]
+
+		p("  %-12s %-12s health=%-8s итог=%s", srv.Code, srv.AdminStatus, srv.Health, srv.Status())
+		if srv.NodeUUID == "" {
+			p("      нода панели      не связана, ищется по имени %q", srv.Code)
+		}
+		if srv.HealthReason != "" {
+			p("      причина          %s", srv.HealthReason)
+		}
+		if srv.HealthCheckedAt == nil {
+			p("      ПРОВЕРОК НЕ БЫЛО")
+		}
+		for _, probe := range srv.Probes {
+			state := "дошёл"
+			if !probe.Reachable {
+				state = "НЕ ДОШЁЛ"
+			}
+			p("      %-16s %s, %s назад", probe.Region, state,
+				time.Since(probe.CheckedAt).Truncate(time.Second))
 		}
 	}
 

@@ -36,7 +36,9 @@ tags:
   - name: users
     description: Люди организации — администраторы и сотрудники одной ручкой
   - name: vpn
-    description: Интеграция с Remnawave — регионы, каталог локаций, диагностика
+    description: Интеграция с Remnawave — регионы, каталог локаций, серверы, диагностика
+  - name: probes
+    description: "Внешние проверяющие: получают список целей и присылают результаты"
   - name: auth
     description: Регистрация, подтверждение почты, вход, приглашения
   - name: meta
@@ -846,7 +848,7 @@ paths:
       summary: Каталог локаций целиком
       description: |
         В отличие от публичного `/api/v1/locations`, показывает теги инбаундов
-        и выключенные локации. Требует право `manage_servers`.
+        и выключенные локации. Доступен всем, кто входит в панель.
       responses:
         "200":
           description: Каталог
@@ -864,8 +866,7 @@ paths:
       tags: [vpn]
       summary: Завести или изменить локацию
       description: |
-        Каталог общий для всех организаций, поэтому меняет его только владелец.
-        Код — естественный ключ: повторный вызов с тем же кодом обновляет
+        Каталог общий для всех организаций. Код — естественный ключ: повторный вызов с тем же кодом обновляет
         локацию, а не создаёт вторую.
 
         `inbound_tags` обязателен: локация без тегов не даёт доступа. Если
@@ -893,7 +894,7 @@ paths:
       summary: Удалить локацию из каталога
       description: |
         Организации, которые её выбрали, теряют эту локацию и ставятся в очередь
-        на сверку: их сквады пересобираются без её тегов. Только владелец.
+        на сверку: их сквады пересобираются без её тегов.
       parameters:
         - name: code
           in: path
@@ -960,6 +961,212 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/v1/servers:
+    get:
+      tags: [vpn]
+      summary: Серверы для интерфейса
+      description: |
+        Список для показа людям: только название и статус. Всё остальное —
+        адреса, заметки, связь с панелью — остаётся в `/api/v1/vpn/servers`.
+
+        Показываются серверы в статусах `active` и `maintenance`. `standby`
+        и `retired` не выводятся: холодный резерв и выведенная навсегда машина
+        пользователю ничего не говорят.
+
+        `status` — одно значение вместо двух. Оно собирается из решения
+        оператора (`admin_status`) и наблюдаемого состояния (`health`):
+        решение оператора старше. Сервер в обслуживании остаётся
+        `maintenance`, даже когда панель считает ноду живой.
+
+        | Условие | status |
+        |---|---|
+        | `admin_status: maintenance` | `maintenance` |
+        | `active` + `health: up` | `available` |
+        | `active` + `health: degraded` | `degraded` |
+        | `active` + `health: down` | `unavailable` |
+        | `active` + `health: unknown` | `unknown` |
+      responses:
+        "200":
+          description: Серверы
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  servers:
+                    type: array
+                    items: { $ref: "#/components/schemas/ServerPublic" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/vpn/servers:
+    get:
+      tags: [vpn]
+      summary: Серверы целиком
+      description: |
+        Всё, что известно о серверах: адреса, связь с панелью, заметка
+        оператора, причина текущего health и последние ответы внешних
+        проверяющих по регионам. Не показывайте это людям вне вашей команды.
+      responses:
+        "200":
+          description: Серверы
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  servers:
+                    type: array
+                    items: { $ref: "#/components/schemas/Server" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+    put:
+      tags: [vpn]
+      summary: Завести или изменить сервер
+      description: |
+        `code` — естественный ключ, он же имя ноды в панели: повторный вызов
+        с тем же кодом обновляет запись, а не создаёт вторую. По этому имени
+        проверка находит ноду, если `rw_node_uuid` ещё не проставлен, и
+        запоминает его сама.
+
+        `admin_status` обязателен при создании и необязателен при изменении.
+        Значения по умолчанию тут нет намеренно: и «сразу отдавать клиентам»,
+        и «положить в резерв» — решения, которые должен принять человек.
+
+        `location_code` сверяется с каталогом локаций: неизвестный код вернёт
+        400. Поля, которых нет в запросе, остаются как были.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServerUpsert" }
+      responses:
+        "200":
+          description: Сервер сохранён
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Server" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/vpn/servers/{code}:
+    patch:
+      tags: [vpn]
+      summary: Сменить решение по серверу
+      description: |
+        Меняет `admin_status` и заметку — то, что ставится руками. `health`
+        этой ручкой не трогается: его пишут проверки, и попытка выставить его
+        вручную сделала бы наблюдаемое состояние ненаблюдаемым.
+
+        Время смены записывается в `admin_changed_at`.
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string, example: kz1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServerAdminStatus" }
+      responses:
+        "200":
+          description: Сервер обновлён
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Server" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+    delete:
+      tags: [vpn]
+      summary: Убрать сервер из каталога
+      description: |
+        Удаляет только нашу запись. Нода в панели, профили и хосты не трогаются:
+        их изменение перезапускает Xray и рвёт живые сессии.
+
+        Для машины, выведенной навсегда, обычно нужен не этот вызов, а
+        `admin_status: retired` — так остаётся история.
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string, example: kz1 }
+      responses:
+        "204": { description: Сервер удалён }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/probes/targets:
+    get:
+      tags: [probes]
+      summary: Что проверять
+      security: []
+      description: |
+        Список целей для внешнего проверяющего. Авторизация — заголовок
+        `X-Probe-Token` со значением `PROBE_TOKEN`; access-токен здесь не
+        используется, проверяющий не человек и в панель не входит.
+
+        Отдаются только серверы в статусе `active` и только те, у которых есть
+        адрес и порт: проверять резерв и выведенные машины незачем.
+
+        Если `PROBE_TOKEN` не задан, ручка отвечает 503 — это лучше, чем
+        открытый доступ к адресам инфраструктуры.
+      responses:
+        "200":
+          description: Цели
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  targets:
+                    type: array
+                    items: { $ref: "#/components/schemas/ProbeTarget" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ProbesDisabled" }
+
+  /api/v1/probes/report:
+    post:
+      tags: [probes]
+      summary: Результаты проверки
+      security: []
+      description: |
+        Проверяющий из своего региона докладывает, до каких серверов он смог
+        достучаться. Авторизация — заголовок `X-Probe-Token`.
+
+        Результат хранится по одному на регион: новый отчёт из того же региона
+        затирает предыдущий. Отчёт старше `PROBE_TTL` (по умолчанию 5 минут)
+        перестаёт учитываться — умолкнувший проверяющий не должен вечно
+        держать сервер в `degraded`.
+
+        Достаточно одного региона, который не смог подключиться, чтобы сервер
+        стал `degraded`: именно так выглядит блокировка из одной страны при
+        живой ноде.
+
+        Коды, которых нет в каталоге, возвращаются в `unknown` — иначе опечатка
+        в коде сервера выглядела бы как успешная отправка.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProbeReport" }
+      responses:
+        "200":
+          description: Отчёт принят
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProbeReportResult" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ProbesDisabled" }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -985,6 +1192,14 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example:
             error: "vpn integration is disabled: set REMNAWAVE_URL and REMNAWAVE_TOKEN"
+
+    ProbesDisabled:
+      description: Приём отчётов выключен — не задан PROBE_TOKEN
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            error: "health probe reporting is disabled: set PROBE_TOKEN"
 
     TooManyRequests:
       description: Слишком частые запросы
@@ -1380,6 +1595,183 @@ components:
         refresh_token:
           type: string
           description: Одноразовый токен для POST /api/v1/auth/refresh
+
+    ServerPublic:
+      type: object
+      properties:
+        name:
+          type: string
+          description: Название для показа. Если не задано — совпадает с кодом.
+          example: Казахстан 1
+        status:
+          type: string
+          enum: [available, degraded, maintenance, unavailable, unknown]
+          description: |
+            Одно значение для интерфейса, собранное из `admin_status` и `health`.
+          example: available
+
+    ServerProbe:
+      type: object
+      description: Последний ответ внешнего проверяющего из одного региона.
+      properties:
+        region: { type: string, example: ru-msk }
+        reachable: { type: boolean, example: false }
+        latency_ms: { type: integer, example: 42 }
+        error:
+          type: string
+          description: Текст ошибки от проверяющего, обрезается до 200 символов.
+          example: "dial tcp: i/o timeout"
+        checked_at: { type: string, format: date-time }
+
+    Server:
+      type: object
+      properties:
+        id: { type: string, example: 665f1e2a9c1d4b0012a3f7e1 }
+        code:
+          type: string
+          description: Ключ записи и имя ноды в панели.
+          example: kz1
+        name: { type: string, example: Казахстан 1 }
+        location_code:
+          type: string
+          description: Код локации из каталога.
+          example: kz
+        provider: { type: string, example: hetzner }
+        domain: { type: string, example: kz1.example.ru }
+        public_ip: { type: string, example: 1.2.3.4 }
+        node_port: { type: integer, example: 41337 }
+        admin_status:
+          type: string
+          enum: [active, maintenance, standby, retired]
+          description: |
+            Решение оператора, меняется только руками.
+
+            - `active` — в работе, отдаётся клиентам
+            - `maintenance` — выведена, из подписок убрана
+            - `standby` — холодный резерв
+            - `retired` — выведена навсегда; проверки её не трогают
+          example: active
+        admin_note:
+          type: string
+          description: Заметка оператора. Наружу не отдаётся.
+          example: меняем IP после бана
+        admin_changed_at: { type: string, format: date-time }
+        health:
+          type: string
+          enum: [up, degraded, down, unknown]
+          description: |
+            Наблюдаемое состояние, пишут проверки. Руками не меняется.
+
+            - `up` — панель говорит, что нода подключена
+            - `degraded` — панель зелёная, но внешний проверяющий не подключился
+            - `down` — нода не отвечает панели, выключена в ней или её там нет
+            - `unknown` — панель недоступна, данных нет
+          example: up
+        health_reason:
+          type: string
+          description: |
+            Почему health такой. Пусто при `up`. Ради этого поля не приходится
+            лезть в логи, когда сервер молча перестал работать.
+          example: "панель видит ноду, но чекеры не подключаются: ru-msk"
+        health_checked_at: { type: string, format: date-time }
+        status:
+          type: string
+          enum: [available, degraded, maintenance, unavailable, unknown]
+          description: То же, что отдаётся в `/api/v1/servers`.
+        rw_node_uuid:
+          type: string
+          description: |
+            Связь с нодой панели. Можно не задавать: проверка найдёт ноду
+            по имени, совпадающему с `code`, и проставит его сама.
+        config_profile: { type: string, example: prod-kz }
+        probes:
+          type: array
+          description: По одному последнему ответу на регион.
+          items: { $ref: "#/components/schemas/ServerProbe" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ServerUpsert:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          description: "2–32 символа: строчные буквы, цифры и дефис."
+          example: kz1
+        name: { type: string, example: Казахстан 1 }
+        location_code:
+          type: string
+          description: Код из каталога локаций, сверяется при сохранении.
+          example: kz
+        provider: { type: string, example: hetzner }
+        domain: { type: string, example: kz1.example.ru }
+        public_ip: { type: string, example: 1.2.3.4 }
+        node_port: { type: integer, minimum: 1, maximum: 65535, example: 41337 }
+        admin_status:
+          type: string
+          enum: [active, maintenance, standby, retired]
+          description: Обязателен при создании.
+          example: standby
+        admin_note: { type: string, example: меняем IP после бана }
+        rw_node_uuid: { type: string }
+        config_profile: { type: string, example: prod-kz }
+
+    ServerAdminStatus:
+      type: object
+      required: [admin_status]
+      properties:
+        admin_status:
+          type: string
+          enum: [active, maintenance, standby, retired]
+          example: maintenance
+        admin_note:
+          type: string
+          description: Если поля нет в запросе, прежняя заметка сохраняется.
+          example: меняем IP после бана
+
+    ProbeTarget:
+      type: object
+      properties:
+        code: { type: string, example: kz1 }
+        host:
+          type: string
+          description: Домен, а если его нет — публичный адрес.
+          example: kz1.example.ru
+        port: { type: integer, example: 41337 }
+
+    ProbeReport:
+      type: object
+      required: [region, results]
+      properties:
+        region:
+          type: string
+          description: Откуда проверяли. 2–32 символа, строчные буквы, цифры и дефис.
+          example: ru-msk
+        results:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            required: [code, reachable]
+            properties:
+              code: { type: string, example: kz1 }
+              reachable: { type: boolean, example: false }
+              latency_ms: { type: integer, example: 42 }
+              error: { type: string, example: "dial tcp: i/o timeout" }
+
+    ProbeReportResult:
+      type: object
+      properties:
+        accepted:
+          type: integer
+          description: Сколько результатов записано.
+          example: 3
+        unknown:
+          type: array
+          description: Коды, которых нет в каталоге. Обычно это опечатка.
+          items: { type: string }
+          example: [kz9]
 
 security:
   - bearerAuth: []
