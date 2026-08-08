@@ -59,3 +59,64 @@ func TestRenderActivationEmailEscapesInput(t *testing.T) {
 		t.Error("attribute injection must be escaped")
 	}
 }
+
+func TestRenderConnectPage(t *testing.T) {
+	page, err := user.RenderConnectPage(user.ConnectPageData{
+		SubscriptionURL: "https://sub.acme.com/s/2f1a9c",
+	})
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+
+	if !strings.Contains(page, `var SUBSCRIPTION_URL = 'https://sub.acme.com/s/2f1a9c'`) {
+		t.Fatal("адрес подписки не подставился в страницу")
+	}
+	if strings.Contains(page, "DEMO-TOKEN") {
+		t.Fatal("в странице осталась демонстрационная ссылка")
+	}
+	if strings.Contains(page, "{{") {
+		t.Fatal("в странице остались плейсхолдеры шаблона")
+	}
+	for _, want := range []string{"qrcode", "Скопировать ссылку", "id=\"clients\""} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("страница потеряла %q", want)
+		}
+	}
+}
+
+func TestConnectPageEscapesSubscriptionURL(t *testing.T) {
+	clean, err := user.RenderConnectPage(user.ConnectPageData{SubscriptionURL: "https://x/s/ok"})
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	scriptTags := strings.Count(clean, "</script>")
+
+	t.Run("кавычка не закрывает строку", func(t *testing.T) {
+		page, err := user.RenderConnectPage(user.ConnectPageData{
+			SubscriptionURL: `https://x/s/a'); alert(1); //`,
+		})
+		if err != nil {
+			t.Fatalf("render: %v", err)
+		}
+
+		if !strings.Contains(page, `a\'); alert(1)`) {
+			t.Fatal("кавычка обязана быть экранирована")
+		}
+		if strings.Contains(page, `= 'https://x/s/a';`) {
+			t.Fatal("строка оборвалась на подставленной кавычке")
+		}
+	})
+
+	t.Run("тег не закрывает скрипт", func(t *testing.T) {
+		page, err := user.RenderConnectPage(user.ConnectPageData{
+			SubscriptionURL: `https://x/s/</script><script>alert(1)</script>`,
+		})
+		if err != nil {
+			t.Fatalf("render: %v", err)
+		}
+
+		if got := strings.Count(page, "</script>"); got != scriptTags {
+			t.Fatalf("закрывающих тегов %d вместо %d: значение вырвалось из скрипта", got, scriptTags)
+		}
+	})
+}

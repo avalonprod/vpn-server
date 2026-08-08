@@ -32,7 +32,7 @@ func (b *letterbox) Send(_ context.Context, _, _, htmlBody string) error {
 	return nil
 }
 
-var codeInLetter = regexp.MustCompile(`(?s)letter-spacing:9px;[^>]*>\s*(\d{6})`)
+var codeInLetter = regexp.MustCompile(`>\s*(\d{6})\s*<`)
 
 func (b *letterbox) codes(t *testing.T) []string {
 	t.Helper()
@@ -41,11 +41,16 @@ func (b *letterbox) codes(t *testing.T) []string {
 
 	out := make([]string, 0, len(b.letters))
 	for _, letter := range b.letters {
-		m := codeInLetter.FindStringSubmatch(letter)
-		if m == nil {
-			t.Fatalf("в письме нет шестизначного кода")
+		found := map[string]bool{}
+		for _, m := range codeInLetter.FindAllStringSubmatch(letter, -1) {
+			found[m[1]] = true
 		}
-		out = append(out, m[1])
+		if len(found) != 1 {
+			t.Fatalf("в письме должен быть ровно один шестизначный код, нашли %d: %v", len(found), found)
+		}
+		for code := range found {
+			out = append(out, code)
+		}
 	}
 	return out
 }

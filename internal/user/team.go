@@ -141,11 +141,8 @@ func (s *Service) List(ctx context.Context, actor *User, params ListParams) (Pag
 	if len(params.Query) > maxQueryLength {
 		return Page{}, apperr.Invalid("q must be at most %d characters", maxQueryLength)
 	}
-	if params.Status != "" && !params.Status.Valid() {
-		return Page{}, apperr.Invalid("status must be one of: invited, active, suspended, removed")
-	}
-	if params.Role != "" && !params.Role.Valid() {
-		return Page{}, apperr.Invalid("role must be one of: owner, admin, user")
+	if params.Role != "" && params.Role != RoleAdmin && params.Role != RoleUser {
+		return Page{}, apperr.Invalid("role must be admin or user")
 	}
 	params.OrganizationID = actor.OrganizationID
 

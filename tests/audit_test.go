@@ -3,6 +3,8 @@ package tests
 import (
 	"context"
 	"errors"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -250,5 +252,115 @@ func TestExplicitZeroDeviceLimitIsRejected(t *testing.T) {
 	var invalid *apperr.ValidationError
 	if !errors.As(err, &invalid) {
 		t.Fatalf("device_limit=0 обязан быть ошибкой валидации, получили %v", err)
+	}
+}
+
+func TestUserListFiltersOnlyByRole(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, 20)
+
+	now := time.Now().UTC()
+	seed := func(email string, role user.Role, status user.Status) *user.User {
+		t.Helper()
+
+		m := r.addUser(t, email)
+		fields := map[string]any{"role": string(role), "status": string(status)}
+		if err := r.users.Update(ctx, m.ID, fields, now); err != nil {
+			t.Fatalf("подготовка %s: %v", email, err)
+		}
+		return m
+	}
+
+	seed("owner@acme.com", user.RoleOwner, user.StatusActive)
+	seed("admin@acme.com", user.RoleAdmin, user.StatusActive)
+	seed("blocked@acme.com", user.RoleAdmin, user.StatusSuspended)
+	seed("worker@acme.com", user.RoleUser, user.StatusActive)
+	gone := seed("gone@acme.com", user.RoleUser, user.StatusActive)
+
+	if _, err := r.users.MarkRemoved(ctx, gone.ID, now); err != nil {
+		t.Fatalf("удаление: %v", err)
+	}
+
+	list := func(role user.Role) []user.User {
+		t.Helper()
+
+		items, _, err := r.users.List(ctx, user.ListParams{
+			OrganizationID: r.org.ID, Role: role, Page: 1, PerPage: 50,
+		})
+		if err != nil {
+			t.Fatalf("список role=%q: %v", role, err)
+		}
+		return items
+	}
+
+	emails := func(items []user.User) []string {
+		out := make([]string, 0, len(items))
+		for i := range items {
+			out = append(out, items[i].EmailLC)
+		}
+		sort.Strings(out)
+		return out
+	}
+
+	t.Run("без фильтра — все, кроме удалённых", func(t *testing.T) {
+		got := emails(list(""))
+		want := []string{"admin@acme.com", "blocked@acme.com", "owner@acme.com", "worker@acme.com"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("получили %v, ждали %v", got, want)
+		}
+	})
+
+	t.Run("администраторы включают владельца", func(t *testing.T) {
+		got := emails(list(user.RoleAdmin))
+		want := []string{"admin@acme.com", "blocked@acme.com", "owner@acme.com"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("получили %v, ждали %v: владелец тоже администратор", got, want)
+		}
+	})
+
+	t.Run("сотрудники", func(t *testing.T) {
+		got := emails(list(user.RoleUser))
+		want := []string{"worker@acme.com"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("получили %v, ждали %v", got, want)
+		}
+	})
+
+	t.Run("заблокированный остаётся в списке", func(t *testing.T) {
+		for _, item := range list(user.RoleAdmin) {
+			if item.EmailLC == "blocked@acme.com" && item.Status != user.StatusSuspended {
+				t.Fatalf("статус потерялся: %s", item.Status)
+			}
+		}
+	})
+}
+
+func TestUserListAcceptsOnlyAdminAndUserRoles(t *testing.T) {
+	ctx := context.Background()
+	s := newSignup(t, 2*time.Minute, 2*time.Minute)
+	s.register(t, "own@acme.com")
+
+	owner, err := s.store.GetByEmail(ctx, "own@acme.com")
+	if err != nil {
+		t.Fatalf("владелец: %v", err)
+	}
+
+	for _, role := range []user.Role{user.RoleAdmin, user.RoleUser, ""} {
+		t.Run("принимается "+string(role), func(t *testing.T) {
+			if _, err := s.service.List(ctx, owner, user.ListParams{Role: role}); err != nil {
+				t.Fatalf("role=%q должна приниматься: %v", role, err)
+			}
+		})
+	}
+
+	for _, role := range []user.Role{"owner", "removed", "suspended", "нечто"} {
+		t.Run("отвергается "+string(role), func(t *testing.T) {
+			_, err := s.service.List(ctx, owner, user.ListParams{Role: role})
+
+			var invalid *apperr.ValidationError
+			if !errors.As(err, &invalid) {
+				t.Fatalf("role=%q обязана быть ошибкой валидации, получили %v", role, err)
+			}
+		})
 	}
 }

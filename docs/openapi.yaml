@@ -428,6 +428,38 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
               example: { error: invalid email or password }
 
+  /connect/{token}:
+    get:
+      tags: [meta]
+      summary: Страница подключения для сотрудника
+      security: []
+      description: |
+        Готовая HTML-страница, на которую ведёт кнопка «Получить конфигурацию»
+        из письма. Отдаёт её backend целиком: QR-код рисуется в браузере из
+        адреса подписки, там же кнопка «Скопировать ссылку» и список клиентов.
+
+        Авторизации нет — токен из ссылки и есть доказательство. Страница
+        закрыта от индексации (`X-Robots-Tag`) и не кэшируется: в ней рабочий
+        адрес подписки.
+
+        Отвечает 503, пока сверка не завела доступ, и 403, если человек
+        заблокирован или организация приостановлена.
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Страница подключения
+          content:
+            text/html:
+              schema: { type: string }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/SubscriptionNotReady" }
+
   /api/v1/connection/{token}:
     get:
       tags: [users]
@@ -567,8 +599,12 @@ paths:
       summary: Список людей организации
       description: |
         Один список на всех: администраторы и сотрудники различаются полем
-        `role`. Требует право `manage_users`. Удалённые скрыты, если не
-        запрошены явно через `status=removed`.
+        `role`. Удалённые не показываются никогда.
+
+        Фильтр только один — `role`, и у него два значения. `admin` включает
+        владельца: он тоже администратор, и отделять его в интерфейсе незачем.
+        Заблокированные (`status: suspended`) остаются в списке — их видно
+        по полю `status`, но отдельного фильтра для них нет.
 
         `provisioned` говорит, заведён ли доступ в панели. Сразу после создания
         он `false` — сверка доводит это за несколько секунд.
@@ -585,10 +621,10 @@ paths:
           schema: { type: string, maxLength: 200 }
         - name: role
           in: query
-          schema: { type: string, enum: [owner, admin, user] }
-        - name: status
-          in: query
-          schema: { type: string, enum: [invited, active, suspended, removed] }
+          description: |
+            `admin` — владелец и администраторы, `user` — сотрудники.
+            Без параметра возвращаются все.
+          schema: { type: string, enum: [admin, user] }
       responses:
         "200":
           description: Страница списка
@@ -1153,6 +1189,17 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: not found }
+    SubscriptionNotReady:
+      description: Доступ ещё не заведён в панели — сверка доводит это за несколько секунд
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            error: subscription is not ready yet, try again in a minute
+
     InviteInvalid:
       description: Приглашение не найдено, просрочено или уже использовано
       content:

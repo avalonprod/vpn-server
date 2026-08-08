@@ -208,7 +208,6 @@ type ListParams struct {
 	OrganizationID string
 	Query          string
 	Role           Role
-	Status         Status
 	Page           int
 	PerPage        int
 }

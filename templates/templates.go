@@ -16,3 +16,6 @@ var MemberInvite string
 
 //go:embed subscription.html
 var Subscription string
+
+//go:embed connect.html
+var Connect string

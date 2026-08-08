@@ -34,6 +34,7 @@ type Mailer interface {
 
 type Config struct {
 	SubscriptionURL string
+	PublicURL       string
 	Squad           string
 	AccessTokenTTL  time.Duration
 	RefreshTokenTTL time.Duration

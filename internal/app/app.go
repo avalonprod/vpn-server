@@ -143,6 +143,7 @@ func Run() error {
 			FrontendURL:     cfg.FrontendURL,
 			SupportEmail:    cfg.SupportEmail,
 			SubscriptionURL: cfg.SubscriptionURL,
+			PublicURL:       cfg.PublicURL,
 			Squad:           cfg.Remnawave.Squad,
 		})
 

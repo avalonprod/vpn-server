@@ -536,14 +536,15 @@ func (s *Store) List(ctx context.Context, params ListParams) ([]User, int64, err
 		return nil, 0, err
 	}
 
-	filter := bson.M{"organization_id": orgID}
-	if params.Status != "" {
-		filter["status"] = string(params.Status)
-	} else {
-		filter["status"] = bson.M{"$ne": string(StatusRemoved)}
+	filter := bson.M{
+		"organization_id": orgID,
+		"status":          bson.M{"$ne": string(StatusRemoved)},
 	}
-	if params.Role != "" {
-		filter["role"] = string(params.Role)
+	switch params.Role {
+	case RoleAdmin:
+		filter["role"] = bson.M{"$in": bson.A{string(RoleOwner), string(RoleAdmin)}}
+	case RoleUser:
+		filter["role"] = string(RoleUser)
 	}
 	if params.Query != "" {
 		needle := regexp.QuoteMeta(strings.ToLower(params.Query))

@@ -6,8 +6,8 @@
   <meta http-equiv="X-UA-Compatible" content="IE=edge" />
   <meta name="x-apple-disable-message-reformatting" />
   <meta name="format-detection" content="telephone=no, date=no, address=no, email=no" />
-  <meta name="color-scheme" content="dark" />
-  <meta name="supported-color-schemes" content="dark" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="supported-color-schemes" content="light dark" />
   <title>Приглашение в Contact</title>
 
   <!--[if mso]>
@@ -31,61 +31,90 @@
     body { margin: 0 !important; padding: 0 !important; width: 100% !important; height: 100% !important; }
     a { text-decoration: none; }
 
-    [data-ogsc] .sg-body, [data-ogsb] .sg-body { background-color: #070b14 !important; }
-    [data-ogsc] .sg-card, [data-ogsb] .sg-card { background-color: #0c1220 !important; }
-    [data-ogsc] .sg-title { color: #ffffff !important; }
-    [data-ogsc] .sg-text { color: #a9b4c6 !important; }
-    [data-ogsc] .sg-muted { color: #7c8aa1 !important; }
-    [data-ogsc] .sg-btn-cell { background-color: #5b5bf0 !important; }
-    [data-ogsc] .sg-btn-cell a { color: #ffffff !important; }
-
     @media (prefers-color-scheme: dark) {
-      .sg-body { background-color: #070b14 !important; }
-      .sg-card { background-color: #0c1220 !important; }
-      .sg-title { color: #ffffff !important; }
-      .sg-text { color: #a9b4c6 !important; }
+      .sg-body    { background-color: #0a0a0a !important; }
+      .sg-card    { background-color: #171717 !important; border-color: #2a2a2a !important; }
+      .sg-head    { border-color: #2a2a2a !important; }
+      .sg-line    { background-color: #2a2a2a !important; }
+      .sg-title, .sg-brand, .sg-strong, .sg-code, .sg-link { color: #fafafa !important; }
+      .sg-text    { color: #d4d4d4 !important; }
+      .sg-muted, .sg-url { color: #a3a3a3 !important; }
+      .sg-block   { background-color: #262626 !important; border-color: #2a2a2a !important; }
+      .sg-badge   { background-color: #262626 !important; border-color: #2a2a2a !important; color: #a3a3a3 !important; }
+      .sg-mark    { background-color: #ededed !important; color: #171717 !important; }
+      .sg-btn-cell { background-color: #ededed !important; }
+      .sg-btn-cell a { background-color: #ededed !important; color: #171717 !important; }
+      .sg-outer   { color: #737373 !important; }
     }
 
+    [data-ogsc] .sg-body    { background-color: #0a0a0a !important; }
+    [data-ogsc] .sg-card    { background-color: #171717 !important; border-color: #2a2a2a !important; }
+    [data-ogsc] .sg-head    { border-color: #2a2a2a !important; }
+    [data-ogsc] .sg-line    { background-color: #2a2a2a !important; }
+    [data-ogsc] .sg-title, [data-ogsc] .sg-brand, [data-ogsc] .sg-strong,
+    [data-ogsc] .sg-code, [data-ogsc] .sg-link { color: #fafafa !important; }
+    [data-ogsc] .sg-text    { color: #d4d4d4 !important; }
+    [data-ogsc] .sg-muted, [data-ogsc] .sg-url { color: #a3a3a3 !important; }
+    [data-ogsc] .sg-block   { background-color: #262626 !important; border-color: #2a2a2a !important; }
+    [data-ogsc] .sg-badge   { background-color: #262626 !important; border-color: #2a2a2a !important; color: #a3a3a3 !important; }
+    [data-ogsc] .sg-mark    { background-color: #ededed !important; color: #171717 !important; }
+    [data-ogsc] .sg-btn-cell { background-color: #ededed !important; }
+    [data-ogsc] .sg-btn-cell a { background-color: #ededed !important; color: #171717 !important; }
+    [data-ogsc] .sg-outer   { color: #737373 !important; }
+
     @media only screen and (max-width: 620px) {
-      .sg-wrap { width: 100% !important; max-width: 100% !important; }
-      .sg-pad { padding-left: 22px !important; padding-right: 22px !important; }
-      .sg-title { font-size: 24px !important; line-height: 32px !important; }
-      .sg-btn a { display: block !important; padding-left: 12px !important; padding-right: 12px !important; }
+      .sg-wrap  { width: 100% !important; }
+      .sg-pad   { padding-left: 20px !important; padding-right: 20px !important; }
+      .sg-title { font-size: 22px !important; line-height: 29px !important; }
+      .sg-btn, .sg-btn-cell { width: 100% !important; }
+      .sg-btn a { display: block !important; text-align: center !important; }
     }
   </style>
 </head>
 
-<body class="sg-body" bgcolor="#070b14" style="margin:0; padding:0; width:100%; background-color:#070b14;">
+<body class="sg-body" bgcolor="#fafafa" style="margin:0; padding:0; width:100%; background-color:#fafafa;">
 
-  <div style="display:none; font-size:1px; color:#070b14; line-height:1px; max-height:0; max-width:0; opacity:0; overflow:hidden; mso-hide:all;">
+  <div style="display:none; font-size:1px; color:#fafafa; line-height:1px; max-height:0; max-width:0; opacity:0; overflow:hidden; mso-hide:all;">
     Вас пригласили в команду {{.OrganizationName}}. Ссылка действует {{.ExpiresInHours}} часа.
     &#8199;&#65279;&#847; &#8199;&#65279;&#847; &#8199;&#65279;&#847; &#8199;&#65279;&#847; &#8199;&#65279;&#847; &#8199;&#65279;&#847; &#8199;&#65279;&#847;
   </div>
 
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#070b14"
-         class="sg-body" style="width:100%; background-color:#070b14;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#fafafa"
+         class="sg-body" style="width:100%; background-color:#fafafa;">
     <tr>
-      <td align="center" valign="top" style="padding:28px 10px;">
+      <td align="center" valign="top" style="padding:32px 12px;">
 
         <!--[if mso]>
         <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0"><tr><td>
         <![endif]-->
 
-        <table role="presentation" class="sg-wrap sg-card" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="#0c1220"
-               style="width:600px; max-width:600px; background-color:#0c1220; border:1px solid #1e2740; border-radius:16px;">
+        <table role="presentation" class="sg-wrap sg-card" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff"
+               style="width:100%; max-width:600px; background-color:#ffffff; border:1px solid #e5e5e5; border-radius:14px;">
 
           <tr>
-            <td class="sg-pad" align="left" valign="top" style="padding:28px 36px 0 36px;">
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="left">
+            <td align="left" valign="top" style="padding:0;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="sg-head"
+                     style="width:100%; border-bottom:1px solid #e5e5e5;">
                 <tr>
-                  <td width="40" height="40" align="center" valign="middle" bgcolor="#5b5bf0"
-                      style="width:40px; height:40px; background-color:#5b5bf0; border-radius:10px; font-family:Arial, Helvetica, sans-serif; font-size:18px; font-weight:bold; color:#ffffff; mso-line-height-rule:exactly; line-height:40px;">
-                    C
-                  </td>
-                  <td width="12" style="width:12px; font-size:1px; line-height:1px;">&nbsp;</td>
-                  <td align="left" valign="middle"
-                      style="font-family:Arial, Helvetica, sans-serif; font-size:17px; font-weight:bold; color:#ffffff; mso-line-height-rule:exactly; line-height:22px;">
-                    Contact&nbsp;<span style="font-size:12px; font-weight:normal; color:#a5b4fc;">Business</span>
+                  <td class="sg-pad" align="left" valign="middle" style="padding:18px 32px;">
+                    <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="left">
+                      <tr>
+                        <td class="sg-mark" width="32" height="32" align="center" valign="middle" bgcolor="#171717"
+                            style="width:32px; height:32px; background-color:#171717; border-radius:8px; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size:14px; font-weight:600; color:#fafafa; mso-line-height-rule:exactly; line-height:32px;">
+                          C
+                        </td>
+                        <td width="10" style="width:10px; font-size:1px; line-height:1px;">&nbsp;</td>
+                        <td class="sg-brand" align="left" valign="middle"
+                            style="font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size:15px; font-weight:600; letter-spacing:-0.01em; color:#0a0a0a; mso-line-height-rule:exactly; line-height:20px; white-space:nowrap;">
+                          Contact
+                        </td>
+                        <td width="8" style="width:8px; font-size:1px; line-height:1px;">&nbsp;</td>
+                        <td class="sg-badge" align="center" valign="middle" bgcolor="#f5f5f5"
+                            style="background-color:#f5f5f5; border:1px solid #e5e5e5; border-radius:6px; padding:3px 8px; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size:11px; font-weight:500; color:#737373; mso-line-height-rule:exactly; line-height:14px; white-space:nowrap;">
+                          Business
+                        </td>
+                      </tr>
+                    </table>
                   </td>
                 </tr>
               </table>
@@ -93,44 +122,42 @@
           </tr>
 
           <tr>
-            <td class="sg-pad" align="left" valign="top" style="padding:26px 36px 0 36px;">
+            <td class="sg-pad" align="left" valign="top" style="padding:28px 32px 0 32px;">
               <h1 class="sg-title"
-                  style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:27px; line-height:34px; font-weight:bold; color:#ffffff; mso-line-height-rule:exactly;">
+                  style="margin:0; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size:24px; line-height:32px; font-weight:600; letter-spacing:-0.02em; color:#0a0a0a; mso-line-height-rule:exactly;">
                 Приглашение в команду
               </h1>
             </td>
           </tr>
-
           <tr>
-            <td class="sg-pad" align="left" valign="top" style="padding:14px 36px 0 36px;">
+            <td class="sg-pad" align="left" valign="top" style="padding:10px 32px 0 32px;">
               <p class="sg-text"
-                 style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:15px; line-height:24px; color:#a9b4c6; mso-line-height-rule:exactly;">
+                 style="margin:0; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size:15px; line-height:23px; color:#525252; mso-line-height-rule:exactly;">
                 {{.InviterName}} подключает вас к VPN компании
-                <span style="color:#e2e8f0; font-weight:bold;">{{.OrganizationName}}</span>.
+                <span class="sg-strong" style="color:#0a0a0a; font-weight:600;">{{.OrganizationName}}</span>.
                 Примите приглашение, укажите имя и придумайте пароль - после этого можно входить.
               </p>
             </td>
           </tr>
-
           <tr>
-            <td class="sg-pad" align="center" valign="top" style="padding:26px 36px 0 36px;">
-              <table role="presentation" class="sg-btn" cellpadding="0" cellspacing="0" border="0" align="center">
+            <td class="sg-pad" align="left" valign="top" style="padding:22px 32px 0 32px;">
+              <table role="presentation" class="sg-btn" cellpadding="0" cellspacing="0" border="0" align="left">
                 <tr>
-                  <td class="sg-btn-cell" align="center" valign="middle" bgcolor="#5b5bf0"
-                      style="background-color:#5b5bf0; border-radius:10px;">
+                  <td class="sg-btn-cell" align="center" valign="middle" bgcolor="#171717"
+                      style="background-color:#171717; border-radius:8px;">
                     <!--[if mso]>
                     <v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word"
-                                 href="{{.InviteURL}}" style="height:48px; v-text-anchor:middle; width:280px;"
-                                 arcsize="21%" stroke="f" fillcolor="#5b5bf0">
+                                 href="{{.InviteURL}}" style="height:40px; v-text-anchor:middle; width:160px;"
+                                 arcsize="20%" stroke="f" fillcolor="#171717">
                       <w:anchorlock/>
-                      <center style="color:#ffffff; font-family:Arial, sans-serif; font-size:16px; font-weight:bold;">
+                      <center style="color:#fafafa; font-family:Arial, sans-serif; font-size:14px; font-weight:600;">
                         Подключиться
                       </center>
                     </v:roundrect>
                     <![endif]-->
                     <!--[if !mso]><!-- -->
                     <a href="{{.InviteURL}}" target="_blank"
-                       style="display:inline-block; padding:15px 32px; font-family:Arial, Helvetica, sans-serif; font-size:16px; font-weight:bold; line-height:18px; color:#ffffff; text-decoration:none; border-radius:10px; background-color:#5b5bf0; mso-line-height-rule:exactly;">
+                       style="display:inline-block; padding:11px 20px; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size:14px; font-weight:600; line-height:18px; color:#fafafa; text-decoration:none; border-radius:8px; background-color:#171717; mso-line-height-rule:exactly;">
                       Подключиться
                     </a>
                     <!--<![endif]-->
@@ -139,61 +166,57 @@
               </table>
             </td>
           </tr>
-
           <tr>
-            <td class="sg-pad" align="center" valign="top" style="padding:14px 36px 0 36px;">
+            <td class="sg-pad" align="left" valign="top" style="padding:12px 32px 0 32px;">
               <p class="sg-muted"
-                 style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:13px; line-height:20px; color:#7c8aa1; mso-line-height-rule:exactly;">
+                 style="margin:0; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size:13px; line-height:20px; color:#737373; mso-line-height-rule:exactly;">
                 Ссылка действует {{.ExpiresInHours}} часа и открывается один раз.
               </p>
             </td>
           </tr>
-
           <tr>
-            <td class="sg-pad" align="left" valign="top" style="padding:22px 36px 0 36px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#111a2e"
-                     style="width:100%; background-color:#111a2e; border:1px solid #1e2740; border-radius:10px;">
+            <td class="sg-pad" align="left" valign="top" style="padding:20px 32px 0 32px;">
+              <table role="presentation" class="sg-block" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f5f5f5"
+                     style="width:100%; background-color:#f5f5f5; border:1px solid #e5e5e5; border-radius:8px;">
                 <tr>
-                  <td align="left" valign="top"
-                      style="padding:14px 16px; font-family:Arial, Helvetica, sans-serif; font-size:12px; line-height:20px; color:#7c8aa1; mso-line-height-rule:exactly;">
+                  <td class="sg-muted" align="left" valign="top"
+                      style="padding:14px 16px; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size:12px; line-height:19px; color:#737373; mso-line-height-rule:exactly;">
                     Кнопка не сработала? Скопируйте адрес в браузер:<br />
-                    <a href="{{.InviteURL}}" target="_blank"
-                       style="color:#a5b4fc; text-decoration:underline; word-break:break-all;">{{.InviteURL}}</a>
+                    <a class="sg-url" href="{{.InviteURL}}" target="_blank"
+                       style="font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Courier New', Courier, monospace; font-size:12px; color:#737373; text-decoration:underline; word-break:break-all;">{{.InviteURL}}</a>
                   </td>
                 </tr>
               </table>
             </td>
           </tr>
-
           <tr>
-            <td class="sg-pad" style="padding:26px 36px 0 36px;">
+            <td class="sg-pad" align="left" valign="top" style="padding:28px 32px 0 32px;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;">
                 <tr>
-                  <td height="1" bgcolor="#1e2740" style="height:1px; line-height:1px; font-size:1px; background-color:#1e2740;">&nbsp;</td>
+                  <td class="sg-line" height="1" bgcolor="#e5e5e5" style="height:1px; line-height:1px; font-size:1px; background-color:#e5e5e5;">&nbsp;</td>
                 </tr>
               </table>
             </td>
           </tr>
-
           <tr>
-            <td class="sg-pad" align="left" valign="top" style="padding:18px 36px 30px 36px;">
+            <td class="sg-pad" align="left" valign="top" style="padding:18px 32px 28px 32px;">
               <p class="sg-muted"
-                 style="margin:0 0 12px 0; font-family:Arial, Helvetica, sans-serif; font-size:12px; line-height:20px; color:#7c8aa1; mso-line-height-rule:exactly;">
+                 style="margin:0 0 10px 0; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size:12px; line-height:19px; color:#737373; mso-line-height-rule:exactly;">
                 Если вы не ждали этого приглашения, просто удалите письмо - без него доступ не появится.
               </p>
               <p class="sg-muted"
-                 style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:12px; line-height:20px; color:#7c8aa1; mso-line-height-rule:exactly;">
-                Вопросы: <a href="mailto:{{.SupportEmail}}" style="color:#a5b4fc; text-decoration:underline;">{{.SupportEmail}}</a>
+                 style="margin:0; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size:12px; line-height:19px; color:#737373; mso-line-height-rule:exactly;">
+                Вопросы: <a class="sg-link" href="mailto:{{.SupportEmail}}" style="color:#0a0a0a; font-weight:500; text-decoration:underline;">{{.SupportEmail}}</a>
               </p>
             </td>
           </tr>
 
         </table>
 
-        <table role="presentation" class="sg-wrap" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px; max-width:600px;">
+        <table role="presentation" class="sg-wrap" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%; max-width:600px;">
           <tr>
-            <td align="center" valign="top"
-                style="padding:16px 20px 0 20px; font-family:Arial, Helvetica, sans-serif; font-size:11px; line-height:18px; color:#5b6981; mso-line-height-rule:exactly;">
+            <td class="sg-outer" align="center" valign="top"
+                style="padding:16px 20px 0 20px; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size:11px; line-height:18px; color:#a3a3a3; mso-line-height-rule:exactly;">
               Contact Business - приватная сеть для распределённых команд
             </td>
           </tr>

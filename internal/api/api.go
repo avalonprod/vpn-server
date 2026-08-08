@@ -93,6 +93,7 @@ func (a *API) Router() http.Handler {
 	}
 
 	r.Get("/s/{token}", a.limit("subscription", limitSubscription, a.subscription))
+	r.Get("/connect/{token}", a.limit("connect-page", limitSubscription, a.connectPage))
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Get("/connection/{token}", a.limit("connection", limitSubscription, a.connection))

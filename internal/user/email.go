@@ -83,6 +83,23 @@ func RenderPasswordChangedEmail(data PasswordChangedEmailData) (string, error) {
 	return buf.String(), nil
 }
 
+type ConnectPageData struct {
+	SubscriptionURL string
+}
+
+var connectTemplate = template.Must(template.New("connect").Parse(templates.Connect))
+
+func RenderConnectPage(data ConnectPageData) (string, error) {
+	var buf bytes.Buffer
+	err := connectTemplate.Execute(&buf, ConnectPageData{
+		SubscriptionURL: template.JSEscapeString(data.SubscriptionURL),
+	})
+	if err != nil {
+		return "", fmt.Errorf("service: render connect page: %w", err)
+	}
+	return buf.String(), nil
+}
+
 type SubscriptionEmailData struct {
 	Name             string
 	OrganizationName string

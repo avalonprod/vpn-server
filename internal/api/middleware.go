@@ -37,6 +37,7 @@ func requestLogger(next http.Handler) http.Handler {
 
 var secretPathPrefixes = []string{
 	"/s/",
+	"/connect/",
 	"/api/v1/connection/",
 	"/api/v1/auth/invites/",
 }

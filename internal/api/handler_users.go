@@ -1,6 +1,7 @@
 package api
 
 import (
+	"io"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -25,7 +26,6 @@ func (a *API) listUsers(w http.ResponseWriter, r *http.Request) {
 	result, err := a.users.List(r.Context(), userFromContext(r.Context()), user.ListParams{
 		Query:   query.Get("q"),
 		Role:    user.Role(query.Get("role")),
-		Status:  user.Status(query.Get("status")),
 		Page:    page,
 		PerPage: perPage,
 	})
@@ -150,6 +150,24 @@ func (a *API) subscription(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write(sub.Body); err != nil {
 		writeLogError("write subscription failed", err)
+	}
+}
+
+func (a *API) connectPage(w http.ResponseWriter, r *http.Request) {
+	page, err := a.users.ConnectPage(r.Context(), chi.URLParam(r, "token"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.WriteHeader(http.StatusOK)
+
+	if _, err := io.WriteString(w, page); err != nil {
+		writeLogError("write connect page failed", err)
 	}
 }
 

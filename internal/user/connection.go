@@ -88,5 +88,13 @@ func (s *Service) ConnectPageURL(target *User) string {
 	if target.SubToken == "" {
 		return ""
 	}
-	return strings.TrimRight(s.cfg.FrontendURL, "/") + "?connect=" + target.SubToken
+	return strings.TrimRight(s.cfg.PublicURL, "/") + "/connect/" + target.SubToken
+}
+
+func (s *Service) ConnectPage(ctx context.Context, token string) (string, error) {
+	connection, err := s.ConnectionByToken(ctx, token)
+	if err != nil {
+		return "", err
+	}
+	return RenderConnectPage(ConnectPageData{SubscriptionURL: connection.SubscriptionURL})
 }
