@@ -9,7 +9,7 @@ import (
 var (
 	ErrNotFound             = errors.New("not found")
 	ErrUnauthorized         = errors.New("unauthorized")
-	ErrEmailExists          = errors.New("email already in use")
+	ErrEmailExists          = errors.New("a user with this email already exists")
 	ErrInvalidCredentials   = errors.New("invalid email or password")
 	ErrVerificationInvalid  = errors.New("confirmation code is invalid, expired or already used")
 	ErrRefreshInvalid       = errors.New("refresh token is invalid or expired")

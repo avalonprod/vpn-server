@@ -14,6 +14,7 @@ import (
 const (
 	minJWTSecretLength     = 16
 	minJWTSecretProduction = 32
+	envDevelopment         = "development"
 	envProduction          = "production"
 )
 
@@ -60,6 +61,7 @@ type JWT struct {
 type Remnawave struct {
 	URL     string
 	Token   string
+	Squad   string
 	Timeout time.Duration
 	Retries int
 }
@@ -98,7 +100,6 @@ type Config struct {
 	SupportEmail    string
 	VerificationTTL time.Duration
 	InviteTTL       time.Duration
-	MemberInviteTTL time.Duration
 	SubscriptionURL string
 	ResendCooldown  time.Duration
 	ActivityTTL     time.Duration
@@ -113,7 +114,10 @@ func Load() (*Config, error) {
 
 	fail := &loadError{}
 	requestTimeout := envDuration("HTTP_REQUEST_TIMEOUT", 20*time.Second, fail)
-	appEnv := env("APP_ENV", "development")
+	appEnv := env("APP_ENV", envDevelopment)
+	if appEnv != envDevelopment && appEnv != envProduction {
+		fail.add("APP_ENV must be %q or %q, got %q", envDevelopment, envProduction, appEnv)
+	}
 	production := appEnv == envProduction
 
 	cfg := &Config{
@@ -146,6 +150,7 @@ func Load() (*Config, error) {
 		Remnawave: Remnawave{
 			URL:     strings.TrimRight(env("REMNAWAVE_URL", ""), "/"),
 			Token:   env("REMNAWAVE_TOKEN", ""),
+			Squad:   env("REMNAWAVE_SQUAD", ""),
 			Timeout: envDuration("REMNAWAVE_TIMEOUT", 15*time.Second, fail),
 			Retries: envInt("REMNAWAVE_RETRIES", 3, fail),
 		},
@@ -164,14 +169,13 @@ func Load() (*Config, error) {
 			From:     env("SMTP_FROM", ""),
 			FromName: env("SMTP_FROM_NAME", "VPN"),
 			Timeout:  envDuration("SMTP_TIMEOUT", 10*time.Second, fail),
-			TLS:      strings.ToLower(env("SMTP_TLS", "auto")),
+			TLS:      smtpTLS(env("SMTP_TLS", "auto"), fail),
 		},
 		PublicURL:       strings.TrimRight(env("APP_PUBLIC_URL", "http://localhost:8080"), "/"),
 		FrontendURL:     strings.TrimRight(env("FRONTEND_URL", "http://localhost:3000"), "/"),
 		SupportEmail:    normalizeEmail(env("SUPPORT_EMAIL", "")),
 		VerificationTTL: envDuration("VERIFICATION_TTL", 2*time.Minute, fail),
 		InviteTTL:       envDuration("INVITE_TTL", 72*time.Hour, fail),
-		MemberInviteTTL: envDuration("MEMBER_INVITE_TTL", 24*time.Hour, fail),
 		SubscriptionURL: strings.TrimRight(env("SUBSCRIPTION_PUBLIC_URL", ""), "/"),
 		ResendCooldown:  envDuration("VERIFICATION_RESEND_COOLDOWN", 2*time.Minute, fail),
 		ActivityTTL:     envDuration("ACTIVITY_TTL", 180*24*time.Hour, fail),
@@ -235,6 +239,10 @@ func (c *Config) validate(fail *loadError) {
 	if c.Remnawave.URL == "" && c.Remnawave.Token != "" {
 		fail.add("REMNAWAVE_URL is required when REMNAWAVE_TOKEN is set")
 	}
+	if c.Remnawave.URL != "" && c.Remnawave.Squad == "" {
+		fail.add("REMNAWAVE_SQUAD is required when REMNAWAVE_URL is set: " +
+			"name or uuid of the internal squad every user is put into")
+	}
 	if c.Remnawave.URL != "" {
 		if err := validateURL(c.Remnawave.URL, "REMNAWAVE_URL"); err != nil {
 			fail.add("%s", err)
@@ -251,6 +259,17 @@ func (c *Config) validate(fail *loadError) {
 	if c.IsProduction() && !c.HTTP.RateLimit {
 		fail.add("RATE_LIMIT_ENABLED must not be disabled in production")
 	}
+}
+
+func smtpTLS(raw string, fail *loadError) string {
+	mode := strings.ToLower(strings.TrimSpace(raw))
+	switch mode {
+	case "auto", "starttls", "tls", "none":
+		return mode
+	}
+
+	fail.add("SMTP_TLS must be one of auto, starttls, tls, none, got %q", raw)
+	return "auto"
 }
 
 func validateURL(raw, key string) error {

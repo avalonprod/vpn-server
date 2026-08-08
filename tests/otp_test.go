@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"strings"
 	"sync"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/spaceszone/vpn-server/internal/activity"
 	"github.com/spaceszone/vpn-server/internal/apperr"
-	"github.com/spaceszone/vpn-server/internal/location"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/user"
 	"github.com/spaceszone/vpn-server/pkg/jwt"
@@ -74,10 +74,9 @@ func newSignup(t *testing.T, ttl, cooldown time.Duration) *signup {
 	users := user.NewStore(db)
 	sessions := user.NewSessionStore(db)
 	orgs := organization.NewStore(db)
-	locations := location.NewStore(db)
 	logs := activity.NewStore(db, time.Hour)
 
-	for _, store := range []interface{ EnsureIndexes(context.Context) error }{users, sessions, orgs, locations, logs} {
+	for _, store := range []interface{ EnsureIndexes(context.Context) error }{users, sessions, orgs, logs} {
 		if err := store.EnsureIndexes(ctx); err != nil {
 			t.Fatalf("indexes: %v", err)
 		}
@@ -89,11 +88,10 @@ func newSignup(t *testing.T, ttl, cooldown time.Duration) *signup {
 	}
 
 	box := &letterbox{}
-	service := user.NewService(users, sessions, orgs, locations,
+	service := user.NewService(users, sessions, orgs,
 		activity.NewService(logs), nil, box, tokens, user.Config{
 			VerificationTTL: ttl,
 			ResendCooldown:  cooldown,
-			PublicURL:       "http://localhost:8080",
 			FrontendURL:     "http://localhost:3000",
 		})
 
@@ -378,6 +376,101 @@ func TestVerifyAnswersTheSameForUnknownEmailAndWrongCode(t *testing.T) {
 	if !strings.Contains(missing.Error(), apperr.ErrVerificationInvalid.Error()) {
 		t.Fatalf("неожиданная ошибка: %v", missing)
 	}
+}
+
+func TestAnswerTimeDoesNotRevealWhetherEmailExists(t *testing.T) {
+	ctx := context.Background()
+	s := newSignup(t, 2*time.Minute, time.Millisecond)
+	s.register(t, "own@acme.com")
+
+	const floor = 150 * time.Millisecond
+
+	measure := func(call func()) time.Duration {
+		started := time.Now()
+		call()
+		return time.Since(started)
+	}
+
+	cases := []struct {
+		name string
+		call func()
+	}{
+		{"известный адрес, неверный код", func() {
+			_ = s.service.VerifyEmail(ctx, "own@acme.com", "000000")
+		}},
+		{"неизвестный адрес", func() {
+			_ = s.service.VerifyEmail(ctx, "nobody@acme.com", "000000")
+		}},
+		{"кривой код", func() {
+			_ = s.service.VerifyEmail(ctx, "own@acme.com", "12345")
+		}},
+		{"повтор известному", func() {
+			_, _ = s.service.ResendVerification(ctx, "own@acme.com")
+		}},
+		{"повтор неизвестному", func() {
+			_, _ = s.service.ResendVerification(ctx, "nobody@acme.com")
+		}},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if elapsed := measure(c.call); elapsed < floor {
+				t.Fatalf("ответ за %v, а пол — %v: по времени видно, какой это случай", elapsed, floor)
+			}
+		})
+	}
+}
+
+func TestRegistrationHasFourOutcomes(t *testing.T) {
+	ctx := context.Background()
+	s := newSignup(t, 2*time.Minute, 2*time.Minute)
+
+	form := func(email string) user.SignUpUserReq {
+		return user.SignUpUserReq{
+			Name:            "Роман",
+			CompanyName:     "Acme",
+			TeamSize:        5,
+			Email:           email,
+			Password:        "supersecret",
+			PasswordConfirm: "supersecret",
+			AcceptedTerms:   true,
+		}
+	}
+
+	if _, err := s.service.SignUp(ctx, form("own@acme.com")); err != nil {
+		t.Fatalf("первая регистрация: %v", err)
+	}
+
+	t.Run("адрес занят", func(t *testing.T) {
+		_, err := s.service.SignUp(ctx, form("own@acme.com"))
+		if !errors.Is(err, apperr.ErrEmailExists) {
+			t.Fatalf("ждали ErrEmailExists, получили %v", err)
+		}
+	})
+
+	t.Run("занят независимо от регистра", func(t *testing.T) {
+		_, err := s.service.SignUp(ctx, form("OWN@Acme.COM"))
+		if !errors.Is(err, apperr.ErrEmailExists) {
+			t.Fatalf("ждали ErrEmailExists, получили %v", err)
+		}
+	})
+
+	t.Run("занятый адрес не выдаёт токенов", func(t *testing.T) {
+		status, err := s.service.SignUp(ctx, form("own@acme.com"))
+		if err == nil {
+			t.Fatal("повторная регистрация обязана быть ошибкой")
+		}
+		if status != (user.VerificationStatus{}) {
+			t.Fatalf("вместе с ошибкой уехало состояние: %+v", status)
+		}
+	})
+
+	t.Run("адрес не разобрать", func(t *testing.T) {
+		var invalid *apperr.ValidationError
+		if _, err := s.service.SignUp(ctx, form("не-адрес")); !errors.As(err, &invalid) {
+			t.Fatalf("ждали ошибку разбора, получили %v", err)
+		}
+	})
 }
 
 func TestGeneratedCodesLookRandom(t *testing.T) {

@@ -19,26 +19,15 @@ type doc struct {
 	OwnerID           bson.ObjectID `bson:"owner_id"`
 	TeamSize          int           `bson:"team_size"`
 	Status            string        `bson:"status"`
-	Locations         []string      `bson:"locations"`
 	SeatsLimit        int           `bson:"seats_limit"`
 	SeatsUsed         int           `bson:"seats_used"`
 	TrafficLimitBytes int64         `bson:"traffic_limit_bytes"`
 	ExpiresAt         *time.Time    `bson:"expires_at,omitempty"`
-	SquadUUID         string        `bson:"squad_uuid,omitempty"`
-	Dirty             bool          `bson:"dirty"`
-	DirtyAt           *time.Time    `bson:"dirty_at,omitempty"`
-	SyncError         string        `bson:"sync_error,omitempty"`
-	SyncErrorAt       *time.Time    `bson:"sync_error_at,omitempty"`
 	CreatedAt         time.Time     `bson:"created_at"`
 	UpdatedAt         time.Time     `bson:"updated_at"`
 }
 
 func (d doc) toModel() *Organization {
-	locations := d.Locations
-	if locations == nil {
-		locations = []string{}
-	}
-
 	return &Organization{
 		ID:                d.ID.Hex(),
 		Name:              d.Name,
@@ -46,16 +35,10 @@ func (d doc) toModel() *Organization {
 		OwnerID:           d.OwnerID.Hex(),
 		TeamSize:          d.TeamSize,
 		Status:            Status(d.Status),
-		Locations:         locations,
 		SeatsLimit:        d.SeatsLimit,
 		SeatsUsed:         d.SeatsUsed,
 		TrafficLimitBytes: d.TrafficLimitBytes,
 		ExpiresAt:         d.ExpiresAt,
-		SquadUUID:         d.SquadUUID,
-		Dirty:             d.Dirty,
-		DirtyAt:           d.DirtyAt,
-		SyncError:         d.SyncError,
-		SyncErrorAt:       d.SyncErrorAt,
 		CreatedAt:         d.CreatedAt,
 		UpdatedAt:         d.UpdatedAt,
 	}
@@ -88,11 +71,6 @@ func (s *Store) Create(ctx context.Context, org *Organization) error {
 		return err
 	}
 
-	locations := org.Locations
-	if locations == nil {
-		locations = []string{}
-	}
-
 	if _, err := s.col.InsertOne(ctx, doc{
 		ID:                id,
 		Name:              org.Name,
@@ -100,13 +78,10 @@ func (s *Store) Create(ctx context.Context, org *Organization) error {
 		OwnerID:           ownerID,
 		TeamSize:          org.TeamSize,
 		Status:            string(org.Status),
-		Locations:         locations,
 		SeatsLimit:        org.SeatsLimit,
 		SeatsUsed:         org.SeatsUsed,
 		TrafficLimitBytes: org.TrafficLimitBytes,
 		ExpiresAt:         org.ExpiresAt,
-		Dirty:             org.Dirty,
-		DirtyAt:           org.DirtyAt,
 		CreatedAt:         org.CreatedAt,
 		UpdatedAt:         org.UpdatedAt,
 	}); err != nil {
@@ -125,91 +100,11 @@ func (s *Store) UpdateName(ctx context.Context, id, name string, now time.Time) 
 	}})
 }
 
-func (s *Store) SetLocations(ctx context.Context, id string, codes []string, now time.Time) error {
-	if codes == nil {
-		codes = []string{}
-	}
-	return s.update(ctx, id, bson.M{"$set": bson.M{
-		"locations":  codes,
-		"dirty":      true,
-		"dirty_at":   now,
-		"updated_at": now,
-	}})
-}
-
 func (s *Store) SetStatus(ctx context.Context, id string, status Status, now time.Time) error {
 	return s.update(ctx, id, bson.M{"$set": bson.M{
 		"status":     string(status),
-		"dirty":      true,
-		"dirty_at":   now,
 		"updated_at": now,
 	}})
-}
-
-func (s *Store) SetSquadUUID(ctx context.Context, id, squadUUID string, now time.Time) error {
-	return s.update(ctx, id, bson.M{"$set": bson.M{
-		"squad_uuid": squadUUID,
-		"updated_at": now,
-	}})
-}
-
-func (s *Store) SetSyncError(ctx context.Context, id, reason string, now time.Time) error {
-	const maxReasonLength = 500
-	if len(reason) > maxReasonLength {
-		reason = reason[:maxReasonLength]
-	}
-
-	return s.update(ctx, id, bson.M{"$set": bson.M{
-		"sync_error":    reason,
-		"sync_error_at": now,
-	}})
-}
-
-func (s *Store) ClearSyncError(ctx context.Context, id string) error {
-	return s.update(ctx, id, bson.M{"$unset": bson.M{"sync_error": "", "sync_error_at": ""}})
-}
-
-func (s *Store) MarkDirty(ctx context.Context, id string, now time.Time) error {
-	return s.update(ctx, id, bson.M{"$set": bson.M{"dirty": true, "dirty_at": now}})
-}
-
-func (s *Store) ClaimDirty(ctx context.Context, now time.Time) (*Organization, error) {
-	var d doc
-	err := s.col.FindOneAndUpdate(ctx,
-		bson.M{"dirty": true, "status": bson.M{"$ne": string(StatusClosed)}},
-		bson.M{"$set": bson.M{"dirty": false, "claimed_at": now}},
-		options.FindOneAndUpdate().
-			SetSort(bson.D{{Key: "dirty_at", Value: 1}}).
-			SetReturnDocument(options.After),
-	).Decode(&d)
-	if err != nil {
-		return nil, storage.Decoded(err, "claim dirty organization")
-	}
-	return d.toModel(), nil
-}
-
-func (s *Store) ListNeedingSquad(ctx context.Context, limit int) ([]Organization, error) {
-	cur, err := s.col.Find(ctx, bson.M{
-		"status": string(StatusActive),
-		"$or": []bson.M{
-			{"squad_uuid": bson.M{"$exists": false}},
-			{"squad_uuid": ""},
-		},
-	}, options.Find().SetLimit(int64(limit)))
-	if err != nil {
-		return nil, fmt.Errorf("organization: list needing squad: %w", err)
-	}
-
-	var docs []doc
-	if err := cur.All(ctx, &docs); err != nil {
-		return nil, fmt.Errorf("organization: list needing squad: %w", err)
-	}
-
-	orgs := make([]Organization, 0, len(docs))
-	for _, d := range docs {
-		orgs = append(orgs, *d.toModel())
-	}
-	return orgs, nil
 }
 
 func (s *Store) GetByID(ctx context.Context, id string) (*Organization, error) {

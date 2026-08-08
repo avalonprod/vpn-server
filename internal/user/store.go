@@ -522,6 +522,14 @@ func (s *Store) findOne(ctx context.Context, filter bson.M) (*User, error) {
 	return d.toModel(), nil
 }
 
+func skipFor(page, perPage int) int64 {
+	skip := (int64(page) - 1) * int64(perPage)
+	if skip < 0 {
+		return 0
+	}
+	return skip
+}
+
 func (s *Store) List(ctx context.Context, params ListParams) ([]User, int64, error) {
 	orgID, err := storage.ObjectID(params.OrganizationID)
 	if err != nil {
@@ -538,8 +546,11 @@ func (s *Store) List(ctx context.Context, params ListParams) ([]User, int64, err
 		filter["role"] = string(params.Role)
 	}
 	if params.Query != "" {
-		pattern := bson.Regex{Pattern: regexp.QuoteMeta(strings.ToLower(params.Query))}
-		filter["$or"] = []bson.M{{"email_lc": pattern}, {"name": pattern}}
+		needle := regexp.QuoteMeta(strings.ToLower(params.Query))
+		filter["$or"] = []bson.M{
+			{"email_lc": bson.Regex{Pattern: needle}},
+			{"name": bson.Regex{Pattern: needle, Options: "i"}},
+		}
 	}
 
 	total, err := s.users.CountDocuments(ctx, filter)
@@ -550,7 +561,7 @@ func (s *Store) List(ctx context.Context, params ListParams) ([]User, int64, err
 	cur, err := s.users.Find(ctx, filter,
 		options.Find().
 			SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}).
-			SetSkip(int64((params.Page-1)*params.PerPage)).
+			SetSkip(skipFor(params.Page, params.PerPage)).
 			SetLimit(int64(params.PerPage)))
 	if err != nil {
 		return nil, 0, fmt.Errorf("user: list: %w", err)
@@ -620,6 +631,34 @@ func (s *Store) SetProvisioned(ctx context.Context, id, rwUUID, rwShortUUID, rwU
 	}})
 }
 
+func (s *Store) MarkRemoved(ctx context.Context, id string, now time.Time) (bool, error) {
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return false, err
+	}
+
+	res, err := s.users.UpdateOne(ctx,
+		bson.M{"_id": parsed, "status": bson.M{"$ne": string(StatusRemoved)}},
+		bson.M{"$set": bson.M{
+			"status":     string(StatusRemoved),
+			"updated_at": now,
+			"dirty":      true,
+			"dirty_at":   now,
+		}})
+	if err != nil {
+		return false, fmt.Errorf("user: mark removed: %w", err)
+	}
+	return res.ModifiedCount > 0, nil
+}
+
+func (s *Store) TouchSampled(ctx context.Context, id string, now time.Time) error {
+	return s.patch(ctx, id, bson.M{"$set": bson.M{"last_sampled_at": now}})
+}
+
+func (s *Store) TouchSynced(ctx context.Context, id string, now time.Time) error {
+	return s.patch(ctx, id, bson.M{"$set": bson.M{"synced_at": now}})
+}
+
 func (s *Store) ClearProvisioned(ctx context.Context, id string, now time.Time) error {
 	return s.patch(ctx, id, bson.M{
 		"$unset": bson.M{"rw_uuid": "", "rw_short_uuid": "", "rw_username": "",
@@ -647,7 +686,7 @@ func (s *Store) ClaimDirty(ctx context.Context, now time.Time) (*User, error) {
 	var d doc
 	err := s.users.FindOneAndUpdate(ctx,
 		bson.M{"dirty": true},
-		bson.M{"$set": bson.M{"dirty": false, "claimed_at": now}},
+		bson.M{"$set": bson.M{"dirty": false}},
 		options.FindOneAndUpdate().
 			SetSort(bson.D{{Key: "dirty_at", Value: 1}}).
 			SetReturnDocument(options.After),

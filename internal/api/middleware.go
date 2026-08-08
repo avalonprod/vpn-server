@@ -26,13 +26,32 @@ func requestLogger(next http.Handler) http.Handler {
 
 		slog.Info("request",
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", redactSecrets(r.URL.Path),
 			"status", wrapped.Status(),
 			"bytes", wrapped.BytesWritten(),
 			"duration_ms", time.Since(started).Milliseconds(),
 			"request_id", middleware.GetReqID(r.Context()),
 		)
 	})
+}
+
+var secretPathPrefixes = []string{
+	"/s/",
+	"/api/v1/connection/",
+	"/api/v1/auth/invites/",
+}
+
+func redactSecrets(path string) string {
+	for _, prefix := range secretPathPrefixes {
+		if !strings.HasPrefix(path, prefix) || len(path) == len(prefix) {
+			continue
+		}
+		if strings.Contains(path[len(prefix):], "/") {
+			continue
+		}
+		return prefix + "***"
+	}
+	return path
 }
 
 func (a *API) authenticate(next http.Handler) http.Handler {

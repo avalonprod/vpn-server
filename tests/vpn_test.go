@@ -149,7 +149,7 @@ func TestVPNSurfacesPanelMessage(t *testing.T) {
 		writeJSON(w, 400, `{"message":"inbounds must not be empty","error":"Bad Request"}`)
 	})
 
-	_, err := newProvider(t, stub).EnsureSquad(context.Background(), "org-acme", nil)
+	_, err := newProvider(t, stub).ResolveSquad(context.Background(), "main")
 	if err == nil {
 		t.Fatal("ошибка панели должна возвращаться наружу")
 	}
@@ -166,7 +166,7 @@ func TestVPNDoesNotRetryClientErrors(t *testing.T) {
 		writeJSON(w, 400, `{"message":"bad"}`)
 	})
 
-	_, _ = newProvider(t, stub).EnsureSquad(context.Background(), "org-acme", nil)
+	_, _ = newProvider(t, stub).ResolveSquad(context.Background(), "main")
 	if got := stub.requests.Load(); got != 1 {
 		t.Fatalf("4xx не должна повторяться, запросов: %d", got)
 	}
@@ -310,46 +310,61 @@ func TestVPNSubscriptionUsesShortUUIDAndClientFormat(t *testing.T) {
 	}
 }
 
-func TestVPNTreatsConflictAsExisting(t *testing.T) {
-	var squadCreated atomic.Bool
-
-	stub := newPanelStub(t, func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodPost:
-			squadCreated.Store(true)
-			writeJSON(w, 409, `{"message":"Squad already exists"}`)
-		case strings.HasSuffix(r.URL.Path, "/config-profiles/inbounds"):
-			writeJSON(w, 200, `{"response":{"inbounds":[{"uuid":"i-1","tag":"VLESS_PL"}]}}`)
-		case squadCreated.Load():
-			writeJSON(w, 200, `{"response":{"internalSquads":[
-				{"uuid":"sq-1","name":"org-acme","inbounds":[{"uuid":"i-1"}]}]}}`)
-		default:
-			writeJSON(w, 200, `{"response":{"internalSquads":[]}}`)
-		}
+func TestVPNResolvesSquadByNameAndUUID(t *testing.T) {
+	stub := newPanelStub(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, `{"response":{"internalSquads":[
+			{"uuid":"sq-1","name":"main","inbounds":[{"uuid":"i-1"}]},
+			{"uuid":"sq-2","name":"premium","inbounds":[]}]}}`)
 	})
 
-	uuid, err := newProvider(t, stub).EnsureSquad(
-		context.Background(), "org-acme", []string{"VLESS_PL"})
-	if err != nil {
-		t.Fatalf("ensure squad: %v", err)
-	}
-	if uuid != "sq-1" {
-		t.Fatalf("после конфликта должен вернуться существующий сквад, получили %q", uuid)
+	provider := newProvider(t, stub)
+
+	for _, ref := range []string{"main", "MAIN", "sq-1"} {
+		t.Run(ref, func(t *testing.T) {
+			uuid, err := provider.ResolveSquad(context.Background(), ref)
+			if err != nil {
+				t.Fatalf("resolve %q: %v", ref, err)
+			}
+			if uuid != "sq-1" {
+				t.Fatalf("по %q получили %q, ждали sq-1", ref, uuid)
+			}
+		})
 	}
 }
 
-func TestVPNRejectsUnknownInboundTag(t *testing.T) {
+func TestVPNReportsUnknownSquadWithAvailableNames(t *testing.T) {
 	stub := newPanelStub(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, `{"response":{"inbounds":[{"uuid":"i-1","tag":"VLESS_PL"}]}}`)
+		writeJSON(w, 200, `{"response":{"internalSquads":[
+			{"uuid":"sq-1","name":"main","inbounds":[]},
+			{"uuid":"sq-2","name":"premium","inbounds":[]}]}}`)
 	})
 
-	_, err := newProvider(t, stub).EnsureSquad(
-		context.Background(), "org-acme", []string{"VLESS_PL", "VLESS_NOWHERE"})
+	_, err := newProvider(t, stub).ResolveSquad(context.Background(), "opechatka")
 	if err == nil {
-		t.Fatal("неизвестный тег должен приводить к ошибке")
+		t.Fatal("неизвестный сквад должен приводить к ошибке")
 	}
-	if !strings.Contains(err.Error(), "VLESS_NOWHERE") {
-		t.Fatalf("ошибка должна называть проблемный тег: %v", err)
+	for _, want := range []string{"opechatka", "main", "premium"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("ошибка должна называть %q: %v", want, err)
+		}
+	}
+}
+
+func TestVPNDoesNotCreateOrChangeSquads(t *testing.T) {
+	var wrote atomic.Bool
+
+	stub := newPanelStub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			wrote.Store(true)
+		}
+		writeJSON(w, 200, `{"response":{"internalSquads":[{"uuid":"sq-1","name":"main","inbounds":[]}]}}`)
+	})
+
+	if _, err := newProvider(t, stub).ResolveSquad(context.Background(), "main"); err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if wrote.Load() {
+		t.Fatal("бэкенд не должен создавать или менять сквады в панели")
 	}
 }
 

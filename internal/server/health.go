@@ -73,6 +73,9 @@ func (c *Checker) RunOnce(ctx context.Context) error {
 	nodes, err := c.provider.ListNodes(ctx)
 	if err != nil {
 		for i := range servers {
+			if servers[i].AdminStatus == AdminRetired {
+				continue
+			}
 			c.save(ctx, &servers[i], HealthUnknown, "панель недоступна: "+err.Error(), now)
 		}
 		return err
@@ -95,7 +98,7 @@ func (c *Checker) RunOnce(ctx context.Context) error {
 
 		node, matched := match(srv, byUUID, byName)
 		if !matched {
-			c.save(ctx, srv, HealthDown, "в панели нет ноды с именем "+srv.Code, now)
+			c.save(ctx, srv, HealthDown, missingNodeReason(srv), now)
 			continue
 		}
 
@@ -109,6 +112,13 @@ func (c *Checker) RunOnce(ctx context.Context) error {
 		c.save(ctx, srv, health, reason, now)
 	}
 	return nil
+}
+
+func missingNodeReason(srv *Server) string {
+	if srv.NodeUUID != "" {
+		return "в панели нет ноды с uuid " + srv.NodeUUID
+	}
+	return "в панели нет ноды с именем " + srv.Code
 }
 
 func match(srv *Server, byUUID, byName map[string]vpn.Node) (vpn.Node, bool) {

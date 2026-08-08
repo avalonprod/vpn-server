@@ -48,3 +48,10 @@ func (s *StateStore) SaveResumeToken(ctx context.Context, token bson.Raw) error 
 	}
 	return nil
 }
+
+func (s *StateStore) ClearResumeToken(ctx context.Context) error {
+	if _, err := s.col.DeleteOne(ctx, bson.M{"_id": resumeTokenID}); err != nil {
+		return fmt.Errorf("reconcile: clear resume token: %w", err)
+	}
+	return nil
+}

@@ -60,8 +60,6 @@ func (a *User) HasPassword() bool {
 
 func (a *User) Provisioned() bool { return a.RemnawaveShortUUID != "" }
 
-func (a *User) UsesVPN() bool { return a.Status != StatusRemoved }
-
 type UserResponse struct {
 	ID             string     `json:"id"`
 	OrganizationID string     `json:"organization_id"`

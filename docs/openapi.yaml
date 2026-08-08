@@ -42,7 +42,7 @@ tags:
   - name: auth
     description: Регистрация, подтверждение почты, вход, приглашения
   - name: meta
-    description: Каталог локаций, справочники и health-check
+    description: Справочники и health-check
 
 paths:
   /health:
@@ -112,26 +112,6 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
-  /api/v1/locations:
-    get:
-      tags: [meta]
-      summary: Каталог локаций
-      description: |
-        Локации хранятся в базе (коллекция `locations`) и заполняются вручную —
-        приложение их не создаёт. Возвращаются отсортированными по цене,
-        кроме тех, у которых явно проставлено `active: false`.
-      security: []
-      responses:
-        "200":
-          description: Список локаций
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  locations:
-                    items: { $ref: "#/components/schemas/ServerLocation" }
-
   /api/v1/auth/register:
     post:
       tags: [auth]
@@ -160,6 +140,8 @@ paths:
               schema: { $ref: "#/components/schemas/VerificationStatus" }
         "400": { $ref: "#/components/responses/ValidationError" }
         "409": { $ref: "#/components/responses/EmailExists" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/InternalError" }
 
   /api/v1/auth/verify:
     post:
@@ -654,14 +636,15 @@ paths:
                   type: string
                   enum: [admin, user]
                   default: user
-                  description: |
-                    Только для `admin`. Нельзя выдать право, которого нет
-                    у самого приглашающего.
                 device_limit:
                   type: integer
                   minimum: 1
                   maximum: 100
                   default: 3
+                  description: |
+                    Если поля нет в запросе, ставится 3. Явный `0` отвергается
+                    с 400: молча заменить запрошенное значение на другое хуже,
+                    чем сказать об ошибке.
       responses:
         "201":
           description: Человек создан
@@ -720,7 +703,11 @@ paths:
               type: object
               properties:
                 name: { type: string, maxLength: 200 }
-                device_limit: { type: integer, minimum: 1, maximum: 100 }
+                device_limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                  description: Явный `0` отвергается с 400.
                 status: { type: string, enum: [active, suspended] }
       responses:
         "200":
@@ -845,103 +832,6 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/IntegrationDisabled" }
 
-  /api/v1/vpn/locations:
-    get:
-      tags: [vpn]
-      summary: Каталог локаций целиком
-      description: |
-        В отличие от публичного `/api/v1/locations`, показывает теги инбаундов
-        и выключенные локации. Доступен всем, кто входит в панель.
-      responses:
-        "200":
-          description: Каталог
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  locations:
-                    items: { $ref: "#/components/schemas/LocationAdmin" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-
-    put:
-      tags: [vpn]
-      summary: Завести или изменить локацию
-      description: |
-        Каталог общий для всех организаций. Код — естественный ключ: повторный вызов с тем же кодом обновляет
-        локацию, а не создаёт вторую.
-
-        `inbound_tags` обязателен: локация без тегов не даёт доступа. Если
-        панель доступна, теги сверяются с её списком — неизвестный тег вернёт
-        400 вместо тихо неработающего доступа.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/LocationUpsert" }
-      responses:
-        "200":
-          description: Локация сохранена
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/LocationAdmin" }
-        "400": { $ref: "#/components/responses/ValidationError" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "503": { $ref: "#/components/responses/IntegrationDisabled" }
-
-  /api/v1/vpn/locations/{code}:
-    delete:
-      tags: [vpn]
-      summary: Удалить локацию из каталога
-      description: |
-        Организации, которые её выбрали, теряют эту локацию и ставятся в очередь
-        на сверку: их сквады пересобираются без её тегов.
-      parameters:
-        - name: code
-          in: path
-          required: true
-          schema: { type: string, example: pl }
-      responses:
-        "204": { description: Локация удалена }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-
-  /api/v1/organization/locations:
-    put:
-      tags: [vpn]
-      summary: Выбрать локации организации
-      description: |
-        Какие регионы доступны сотрудникам компании. Сверка пересоберёт сквад
-        под новый набор и переприсвоит пользователей — конфиг нод при этом
-        не затрагивается.
-
-        Доступно владельцу и админу с правом `manage_servers`. Неизвестный или
-        выключенный код вернёт 400 со списком проблемных.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [locations]
-              properties:
-                locations:
-                  items: { type: string }
-                  example: [pl, kz]
-      responses:
-        "200":
-          description: Организация обновлена
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Organization" }
-        "400": { $ref: "#/components/responses/ValidationError" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "503": { $ref: "#/components/responses/IntegrationDisabled" }
-
   /api/v1/organization:
     patch:
       tags: [auth]
@@ -1036,8 +926,7 @@ paths:
         Значения по умолчанию тут нет намеренно: и «сразу отдавать клиентам»,
         и «положить в резерв» — решения, которые должен принять человек.
 
-        `location_code` сверяется с каталогом локаций: неизвестный код вернёт
-        400. Поля, которых нет в запросе, остаются как были.
+        Поля, которых нет в запросе, остаются как были.
       requestBody:
         required: true
         content:
@@ -1212,6 +1101,14 @@ components:
           example:
             error: confirmation code is invalid, expired or already used
 
+    InternalError:
+      description: Внутренняя ошибка сервера
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            error: internal server error
+
     TooManyRequests:
       description: Слишком частые запросы
       headers:
@@ -1267,7 +1164,7 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-          example: { error: email already in use }
+          example: { error: a user with this email already exists }
 
   schemas:
     Error:
@@ -1299,14 +1196,20 @@ components:
           description: Настроен ли адрес панели. Если нет, доступ не выдаётся никому.
         reachable: { type: boolean, description: Отвечает ли панель прямо сейчас }
         error: { type: string, description: Текст ошибки, если панель недоступна }
+        squad:
+          type: string
+          description: Значение `REMNAWAVE_SQUAD` — имя или uuid общего сквада.
+          example: main
         squad_ready:
           type: boolean
-          description: Создан ли сквад организации. Без него сотрудники не заводятся.
-        locations:
-          items: { type: string }
+          description: |
+            Найден ли этот сквад в панели. Бэкенд сквады не создаёт: сквад
+            заводит оператор, а `false` значит опечатку в `REMNAWAVE_SQUAD`
+            или удалённый сквад.
         inbound_tags:
+          type: array
           items: { type: string }
-          description: Теги, которые попадут в сквад. Пустой список — доступ в никуда.
+          description: Точки входа, заведённые в панели. Пустой список — доступа нет ни у кого.
         members: { type: integer }
         members_provisioned: { type: integer }
         members_pending: { type: integer, description: Сколько ещё в очереди на сверку }
@@ -1325,35 +1228,6 @@ components:
         used_by:
           items: { type: string }
           description: Коды локаций каталога, где тег уже используется.
-
-    LocationUpsert:
-      type: object
-      required: [code, name, inbound_tags]
-      properties:
-        code:
-          type: string
-          maxLength: 20
-          description: Латиница, цифры и дефис. Естественный ключ, менять нельзя.
-          example: pl
-        name: { type: string, example: Польша }
-        description: { type: string }
-        city: { type: string }
-        country: { type: string }
-        price_per_month: { type: number, example: 5 }
-        currency: { type: string, example: USD }
-        inbound_tags:
-          items: { type: string }
-          example: [VLESS_PL, XHTTP_PL]
-        active: { type: boolean, default: true }
-
-    LocationAdmin:
-      allOf:
-        - $ref: "#/components/schemas/ServerLocation"
-        - type: object
-          properties:
-            active: { type: boolean }
-            inbound_tags:
-              items: { type: string }
 
     Connection:
       type: object
@@ -1527,30 +1401,6 @@ components:
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
-    ServerLocation:
-      type: object
-      description: |
-        Локация из каталога (коллекция `locations`). Каталог целиком ведётся
-        в базе вручную. Поле `active` необязательное: документы без него
-        считаются активными, скрыть локацию можно через `active: false`.
-      properties:
-        id: { type: string, example: 6a6e485f826620294c3d52ca }
-        code: { type: string, example: frankfurt }
-        name: { type: string, example: Франкфурт }
-        description:
-          type: string
-          description: Описание локации для карточки на фронтенде.
-          example: Крупнейший узел Европы, стабильный канал до всего ЕС
-        city: { type: string, example: Frankfurt }
-        country: { type: string, example: Germany }
-        price_per_month: { type: number, format: double, example: 7 }
-        currency:
-          type: string
-          description: |
-            Код валюты цены (ISO 4217). Если в документе не задан, подставляется
-            `DEFAULT_CURRENCY` из конфига (по умолчанию `USD`).
-          example: USD
-
     VerificationStatus:
       type: object
       description: |
@@ -1654,10 +1504,6 @@ components:
           description: Ключ записи и имя ноды в панели.
           example: kz1
         name: { type: string, example: Казахстан 1 }
-        location_code:
-          type: string
-          description: Код локации из каталога.
-          example: kz
         provider: { type: string, example: hetzner }
         domain: { type: string, example: kz1.example.ru }
         public_ip: { type: string, example: 1.2.3.4 }
@@ -1722,10 +1568,6 @@ components:
           description: "2–32 символа: строчные буквы, цифры и дефис."
           example: kz1
         name: { type: string, example: Казахстан 1 }
-        location_code:
-          type: string
-          description: Код из каталога локаций, сверяется при сохранении.
-          example: kz
         provider: { type: string, example: hetzner }
         domain: { type: string, example: kz1.example.ru }
         public_ip: { type: string, example: 1.2.3.4 }

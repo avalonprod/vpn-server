@@ -85,16 +85,6 @@ type updateUserReq struct {
 	Squads       []string `json:"activeInternalSquads"`
 }
 
-type createSquadReq struct {
-	Name     string   `json:"name"`
-	Inbounds []string `json:"inbounds"`
-}
-
-type updateSquadReq struct {
-	UUID     string   `json:"uuid"`
-	Inbounds []string `json:"inbounds"`
-}
-
 const (
 	statusActive   = "ACTIVE"
 	statusDisabled = "DISABLED"

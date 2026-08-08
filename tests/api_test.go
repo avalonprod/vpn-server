@@ -13,7 +13,6 @@ import (
 	"github.com/spaceszone/vpn-server/docs"
 	"github.com/spaceszone/vpn-server/internal/activity"
 	"github.com/spaceszone/vpn-server/internal/api"
-	"github.com/spaceszone/vpn-server/internal/location"
 	"github.com/spaceszone/vpn-server/internal/server"
 	"github.com/spaceszone/vpn-server/internal/user"
 	"github.com/spaceszone/vpn-server/pkg/jwt"
@@ -31,11 +30,10 @@ func testRouter() http.Handler {
 	}
 
 	activityLog := activity.NewService(nil)
-	users := user.NewService(nil, nil, nil, nil, activityLog, nil, nil, tokens, user.Config{})
-	return api.New(users, location.NewService(nil, "USD"), server.NewService(nil, nil),
-		activityLog, api.Config{
-			ExposeDocs: true,
-		}).Router()
+	users := user.NewService(nil, nil, nil, activityLog, nil, nil, tokens, user.Config{})
+	return api.New(users, server.NewService(nil), activityLog, api.Config{
+		ExposeDocs: true,
+	}).Router()
 }
 
 func request(t *testing.T, method, path, authorization, body string) *httptest.ResponseRecorder {
@@ -84,7 +82,6 @@ func TestOnlyExpectedRoutesExist(t *testing.T) {
 		"GET /docs":                                   true,
 		"GET /openapi.yaml":                           true,
 		"GET /s/{token}":                              true,
-		"GET /api/v1/locations":                       true,
 		"GET /api/v1/connection/{token}":              true,
 		"GET /api/v1/probes/targets":                  true,
 		"POST /api/v1/probes/report":                  true,
@@ -103,14 +100,10 @@ func TestOnlyExpectedRoutesExist(t *testing.T) {
 		"GET /api/v1/me/sessions":                     true,
 		"DELETE /api/v1/me/sessions":                  true,
 		"PATCH /api/v1/organization":                  true,
-		"PUT /api/v1/organization/locations":          true,
 		"GET /api/v1/activity":                        true,
 		"GET /api/v1/servers":                         true,
 		"GET /api/v1/vpn/status":                      true,
 		"GET /api/v1/vpn/inbounds":                    true,
-		"GET /api/v1/vpn/locations":                   true,
-		"PUT /api/v1/vpn/locations":                   true,
-		"DELETE /api/v1/vpn/locations/{code}":         true,
 		"GET /api/v1/vpn/servers":                     true,
 		"PUT /api/v1/vpn/servers":                     true,
 		"PATCH /api/v1/vpn/servers/{code}":            true,
@@ -158,13 +151,9 @@ func TestProtectedRoutesRequireToken(t *testing.T) {
 		{http.MethodGet, "/api/v1/me/sessions"},
 		{http.MethodDelete, "/api/v1/me/sessions"},
 		{http.MethodPatch, "/api/v1/organization"},
-		{http.MethodPut, "/api/v1/organization/locations"},
 		{http.MethodGet, "/api/v1/activity"},
 		{http.MethodGet, "/api/v1/vpn/status"},
 		{http.MethodGet, "/api/v1/vpn/inbounds"},
-		{http.MethodGet, "/api/v1/vpn/locations"},
-		{http.MethodPut, "/api/v1/vpn/locations"},
-		{http.MethodDelete, "/api/v1/vpn/locations/pl"},
 		{http.MethodGet, "/api/v1/users"},
 		{http.MethodPost, "/api/v1/users"},
 		{http.MethodGet, "/api/v1/users/000000000000000000000000"},

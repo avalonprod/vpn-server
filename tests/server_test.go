@@ -31,7 +31,7 @@ func newFleet(t *testing.T) *fleet {
 	provider := vpn.NewFake()
 	return &fleet{
 		store:    store,
-		service:  server.NewService(store, nil),
+		service:  server.NewService(store),
 		provider: provider,
 		checker: server.NewChecker(store, provider, server.Config{
 			Interval: time.Minute,

@@ -9,7 +9,6 @@ import (
 	"github.com/go-chi/cors"
 
 	"github.com/spaceszone/vpn-server/internal/activity"
-	"github.com/spaceszone/vpn-server/internal/location"
 	"github.com/spaceszone/vpn-server/internal/server"
 	"github.com/spaceszone/vpn-server/internal/user"
 )
@@ -37,14 +36,13 @@ var (
 
 type API struct {
 	users        *user.Service
-	locations    *location.Service
 	servers      *server.Service
 	activity     *activity.Service
 	cfg          Config
 	loginByEmail *limiter
 }
 
-func New(users *user.Service, locations *location.Service, servers *server.Service,
+func New(users *user.Service, servers *server.Service,
 	activityLog *activity.Service, cfg Config) *API {
 	if len(cfg.AllowedOrigins) == 0 {
 		cfg.AllowedOrigins = []string{"*"}
@@ -58,7 +56,6 @@ func New(users *user.Service, locations *location.Service, servers *server.Servi
 
 	return &API{
 		users:        users,
-		locations:    locations,
 		servers:      servers,
 		activity:     activityLog,
 		cfg:          cfg,
@@ -98,8 +95,6 @@ func (a *API) Router() http.Handler {
 	r.Get("/s/{token}", a.limit("subscription", limitSubscription, a.subscription))
 
 	r.Route("/api/v1", func(r chi.Router) {
-		r.Get("/locations", a.listLocations)
-
 		r.Get("/connection/{token}", a.limit("connection", limitSubscription, a.connection))
 
 		r.Route("/probes", func(r chi.Router) {
@@ -133,15 +128,11 @@ func (a *API) Router() http.Handler {
 			r.Route("/vpn", func(r chi.Router) {
 				r.Get("/status", a.vpnStatus)
 				r.Get("/inbounds", a.listInbounds)
-				r.Get("/locations", a.listAllLocations)
-				r.Put("/locations", a.upsertLocation)
-				r.Delete("/locations/{code}", a.deleteLocation)
 				r.Get("/servers", a.listAllServers)
 				r.Put("/servers", a.upsertServer)
 				r.Patch("/servers/{code}", a.setServerStatus)
 				r.Delete("/servers/{code}", a.deleteServer)
 			})
-			r.Put("/organization/locations", a.setOrganizationLocations)
 
 			r.Route("/users", func(r chi.Router) {
 				r.Get("/", a.listUsers)

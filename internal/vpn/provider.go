@@ -56,7 +56,7 @@ type Inbound struct {
 }
 
 type Provider interface {
-	EnsureSquad(ctx context.Context, name string, inboundTags []string) (uuid string, err error)
+	ResolveSquad(ctx context.Context, ref string) (uuid string, err error)
 
 	EnsureUser(ctx context.Context, spec UserSpec) (User, error)
 

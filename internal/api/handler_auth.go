@@ -4,8 +4,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/url"
-	"strings"
 
 	"github.com/spaceszone/vpn-server/internal/apperr"
 	"github.com/spaceszone/vpn-server/internal/user"
@@ -78,7 +76,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if ok, retryAfter := a.limitKey(a.loginByEmail, strings.ToLower(strings.TrimSpace(in.Email))); !ok {
+	if ok, retryAfter := a.limitKey(a.loginByEmail, limiterKey(in.Email)); !ok {
 		writeTooManyRequests(w, retryAfter)
 		return
 	}
@@ -191,29 +189,4 @@ func (a *API) updatePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusNoContent, nil)
-}
-
-func (a *API) listLocations(w http.ResponseWriter, r *http.Request) {
-	locations, err := a.locations.List(r.Context())
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"locations": locations})
-}
-
-func redirect(w http.ResponseWriter, r *http.Request, rawURL string, params map[string]string) {
-	target, err := url.Parse(rawURL)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-
-	query := target.Query()
-	for key, value := range params {
-		query.Set(key, value)
-	}
-	target.RawQuery = query.Encode()
-
-	http.Redirect(w, r, target.String(), http.StatusFound)
 }

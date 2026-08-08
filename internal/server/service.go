@@ -12,7 +12,6 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/spaceszone/vpn-server/internal/apperr"
-	"github.com/spaceszone/vpn-server/internal/location"
 	"github.com/spaceszone/vpn-server/internal/storage"
 )
 
@@ -27,17 +26,20 @@ var codePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$`)
 
 var hostPattern = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$`)
 
+func normalizeCode(code string) string {
+	return strings.ToLower(strings.TrimSpace(code))
+}
+
 func sortProbes(probes []Probe) {
 	sort.Slice(probes, func(i, j int) bool { return probes[i].Region < probes[j].Region })
 }
 
 type Service struct {
-	store     *Store
-	locations *location.Store
+	store *Store
 }
 
-func NewService(store *Store, locations *location.Store) *Service {
-	return &Service{store: store, locations: locations}
+func NewService(store *Store) *Service {
+	return &Service{store: store}
 }
 
 func (s *Service) ListForClients(ctx context.Context) ([]Public, error) {
@@ -67,7 +69,7 @@ func (s *Service) List(ctx context.Context) ([]Response, error) {
 }
 
 func (s *Service) Get(ctx context.Context, code string) (*Response, error) {
-	srv, err := s.store.GetByCode(ctx, strings.TrimSpace(code))
+	srv, err := s.store.GetByCode(ctx, normalizeCode(code))
 	if err != nil {
 		return nil, notFoundOr(err)
 	}
@@ -76,7 +78,7 @@ func (s *Service) Get(ctx context.Context, code string) (*Response, error) {
 }
 
 func (s *Service) Upsert(ctx context.Context, inp UpsertReq) (*Response, error) {
-	code := strings.ToLower(strings.TrimSpace(inp.Code))
+	code := normalizeCode(inp.Code)
 	if !codePattern.MatchString(code) {
 		return nil, apperr.Invalid("code must be 2-32 characters of lowercase letters, digits and dashes")
 	}
@@ -86,7 +88,7 @@ func (s *Service) Upsert(ctx context.Context, inp UpsertReq) (*Response, error) 
 		return nil, err
 	}
 
-	fields, err := s.changes(ctx, inp, existing == nil)
+	fields, clear, err := s.changes(inp, existing == nil)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +103,7 @@ func (s *Service) Upsert(ctx context.Context, inp UpsertReq) (*Response, error) 
 		fields["admin_changed_at"] = now
 	}
 
-	updated, err := s.store.Update(ctx, code, fields, now)
+	updated, err := s.store.Update(ctx, code, fields, clear, now)
 	if err != nil {
 		return nil, conflictOr(err)
 	}
@@ -137,9 +139,6 @@ func applyToModel(srv *Server, fields bson.M) {
 	if value, ok := fields["name"].(string); ok {
 		srv.Name = value
 	}
-	if value, ok := fields["location_code"].(string); ok {
-		srv.LocationCode = value
-	}
 	if value, ok := fields["provider"].(string); ok {
 		srv.Provider = value
 	}
@@ -163,26 +162,14 @@ func applyToModel(srv *Server, fields bson.M) {
 	}
 }
 
-func (s *Service) changes(ctx context.Context, inp UpsertReq, creating bool) (bson.M, error) {
+func (s *Service) changes(inp UpsertReq, creating bool) (bson.M, []string, error) {
 	fields := bson.M{}
 
 	if name := strings.TrimSpace(inp.Name); name != "" {
 		if len([]rune(name)) > maxNameLength {
-			return nil, apperr.Invalid("name must be at most %d characters", maxNameLength)
+			return nil, nil, apperr.Invalid("name must be at most %d characters", maxNameLength)
 		}
 		fields["name"] = name
-	}
-
-	if inp.LocationCode != "" {
-		code := strings.ToLower(strings.TrimSpace(inp.LocationCode))
-		known, err := s.locations.ListByCodes(ctx, []string{code})
-		if err != nil {
-			return nil, err
-		}
-		if len(known) == 0 {
-			return nil, apperr.Invalid("location %q is not in the catalog", code)
-		}
-		fields["location_code"] = code
 	}
 
 	if provider := strings.TrimSpace(inp.Provider); provider != "" {
@@ -191,21 +178,21 @@ func (s *Service) changes(ctx context.Context, inp UpsertReq, creating bool) (bs
 
 	if domain := strings.TrimSpace(inp.Domain); domain != "" {
 		if !hostPattern.MatchString(domain) {
-			return nil, apperr.Invalid("domain %q is not a hostname", domain)
+			return nil, nil, apperr.Invalid("domain %q is not a hostname", domain)
 		}
 		fields["domain"] = domain
 	}
 
 	if ip := strings.TrimSpace(inp.PublicIP); ip != "" {
 		if net.ParseIP(ip) == nil {
-			return nil, apperr.Invalid("public_ip %q is not an ip address", ip)
+			return nil, nil, apperr.Invalid("public_ip %q is not an ip address", ip)
 		}
 		fields["public_ip"] = ip
 	}
 
 	if inp.NodePort != nil {
 		if *inp.NodePort < 1 || *inp.NodePort > 65535 {
-			return nil, apperr.Invalid("node_port must be between 1 and 65535")
+			return nil, nil, apperr.Invalid("node_port must be between 1 and 65535")
 		}
 		fields["node_port"] = *inp.NodePort
 	}
@@ -213,32 +200,38 @@ func (s *Service) changes(ctx context.Context, inp UpsertReq, creating bool) (bs
 	switch {
 	case inp.AdminStatus != nil:
 		if !inp.AdminStatus.Valid() {
-			return nil, apperr.Invalid("admin_status must be one of active, maintenance, standby, retired")
+			return nil, nil, apperr.Invalid("admin_status must be one of active, maintenance, standby, retired")
 		}
 		fields["admin_status"] = string(*inp.AdminStatus)
 	case creating:
-		return nil, apperr.Invalid("admin_status is required: choose active, maintenance, standby or retired")
+		return nil, nil, apperr.Invalid("admin_status is required: choose active, maintenance, standby or retired")
 	}
 
 	if inp.AdminNote != nil {
 		note := strings.TrimSpace(*inp.AdminNote)
 		if len([]rune(note)) > maxNoteLength {
-			return nil, apperr.Invalid("admin_note must be at most %d characters", maxNoteLength)
+			return nil, nil, apperr.Invalid("admin_note must be at most %d characters", maxNoteLength)
 		}
 		fields["admin_note"] = note
 	}
 
+	var clear []string
 	if inp.NodeUUID != nil {
-		fields["rw_node_uuid"] = strings.TrimSpace(*inp.NodeUUID)
+		if uuid := strings.TrimSpace(*inp.NodeUUID); uuid != "" {
+			fields["rw_node_uuid"] = uuid
+		} else {
+			clear = append(clear, "rw_node_uuid")
+		}
 	}
 	if inp.ConfigProfile != nil {
 		fields["config_profile"] = strings.TrimSpace(*inp.ConfigProfile)
 	}
 
-	return fields, nil
+	return fields, clear, nil
 }
 
 func (s *Service) SetAdminStatus(ctx context.Context, code string, inp AdminStatusReq) (*Response, error) {
+	code = normalizeCode(code)
 	if !inp.AdminStatus.Valid() {
 		return nil, apperr.Invalid("admin_status must be one of active, maintenance, standby, retired")
 	}
@@ -257,7 +250,7 @@ func (s *Service) SetAdminStatus(ctx context.Context, code string, inp AdminStat
 		fields["admin_note"] = note
 	}
 
-	updated, err := s.store.Update(ctx, strings.TrimSpace(code), fields, now)
+	updated, err := s.store.Update(ctx, code, fields, nil, now)
 	if err != nil {
 		return nil, notFoundOr(err)
 	}
@@ -266,7 +259,7 @@ func (s *Service) SetAdminStatus(ctx context.Context, code string, inp AdminStat
 }
 
 func (s *Service) Delete(ctx context.Context, code string) error {
-	return notFoundOr(s.store.Delete(ctx, strings.TrimSpace(code)))
+	return notFoundOr(s.store.Delete(ctx, normalizeCode(code)))
 }
 
 func (s *Service) Targets(ctx context.Context) ([]Target, error) {
@@ -291,7 +284,7 @@ func (s *Service) Targets(ctx context.Context) ([]Target, error) {
 }
 
 func (s *Service) SaveReport(ctx context.Context, inp ReportReq) (ReportRes, error) {
-	region := strings.ToLower(strings.TrimSpace(inp.Region))
+	region := normalizeCode(inp.Region)
 	if !codePattern.MatchString(region) {
 		return ReportRes{}, apperr.Invalid("region must be 2-32 characters of lowercase letters, digits and dashes")
 	}
@@ -306,7 +299,7 @@ func (s *Service) SaveReport(ctx context.Context, inp ReportReq) (ReportRes, err
 	res := ReportRes{Unknown: []string{}}
 
 	for _, result := range inp.Results {
-		code := strings.ToLower(strings.TrimSpace(result.Code))
+		code := normalizeCode(result.Code)
 		if code == "" {
 			continue
 		}

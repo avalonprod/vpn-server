@@ -131,11 +131,17 @@ func (c *Collector) RunOnce(ctx context.Context) error {
 
 	now := time.Now().UTC()
 	for i := range members {
-		if err := c.collect(ctx, &members[i], now); err != nil {
-			if errors.Is(err, vpn.ErrUnavailable) {
-				return err
-			}
-			slog.Error("collect usage failed", "member_id", members[i].ID, "error", err)
+		err := c.collect(ctx, &members[i], now)
+		if err == nil {
+			continue
+		}
+		if errors.Is(err, vpn.ErrUnavailable) {
+			return err
+		}
+
+		slog.Error("collect usage failed", "member_id", members[i].ID, "error", err)
+		if err := c.members.TouchSampled(ctx, members[i].ID, now); err != nil {
+			slog.Error("touch sampled failed", "member_id", members[i].ID, "error", err)
 		}
 	}
 	return nil
@@ -152,10 +158,10 @@ func (c *Collector) collect(ctx context.Context, m *user.User, now time.Time) er
 
 	delta := Delta(usage.CounterBytes, m.LastCounterBytes)
 
-	if err := c.store.InsertSample(ctx, m.ID, usage.CounterBytes, delta, now); err != nil {
+	if err := c.members.SetUsageCursor(ctx, m.ID, usage.CounterBytes, now); err != nil {
 		return err
 	}
-	return c.members.SetUsageCursor(ctx, m.ID, usage.CounterBytes, now)
+	return c.store.InsertSample(ctx, m.ID, usage.CounterBytes, delta, now)
 }
 
 func Delta(current, previous int64) int64 {

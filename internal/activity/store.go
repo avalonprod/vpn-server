@@ -43,6 +43,14 @@ func (d doc) toModel() Entry {
 	}
 }
 
+func skipFor(page, perPage int) int64 {
+	skip := (int64(page) - 1) * int64(perPage)
+	if skip < 0 {
+		return 0
+	}
+	return skip
+}
+
 type Store struct {
 	col       *mongo.Collection
 	retention time.Duration
@@ -113,7 +121,7 @@ func (s *Store) List(ctx context.Context, params ListParams) ([]Entry, int64, er
 	cur, err := s.col.Find(ctx, filter,
 		options.Find().
 			SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}).
-			SetSkip(int64((params.Page-1)*params.PerPage)).
+			SetSkip(skipFor(params.Page, params.PerPage)).
 			SetLimit(int64(params.PerPage)))
 	if err != nil {
 		return nil, 0, fmt.Errorf("activity: list: %w", err)

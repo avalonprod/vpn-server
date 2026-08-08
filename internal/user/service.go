@@ -11,7 +11,6 @@ import (
 
 	"github.com/spaceszone/vpn-server/internal/activity"
 	"github.com/spaceszone/vpn-server/internal/apperr"
-	"github.com/spaceszone/vpn-server/internal/location"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/storage"
 	"github.com/spaceszone/vpn-server/internal/vpn"
@@ -26,6 +25,7 @@ const (
 	codeDigits       = 6
 	codeAttempts     = 8
 	maxCodeAttempts  = 5
+	answerFloor      = 150 * time.Millisecond
 )
 
 type Mailer interface {
@@ -34,12 +34,12 @@ type Mailer interface {
 
 type Config struct {
 	SubscriptionURL string
+	Squad           string
 	AccessTokenTTL  time.Duration
 	RefreshTokenTTL time.Duration
 	VerificationTTL time.Duration
 	InviteTTL       time.Duration
 	ResendCooldown  time.Duration
-	PublicURL       string
 	FrontendURL     string
 	SupportEmail    string
 }
@@ -48,7 +48,6 @@ type Service struct {
 	store         *Store
 	sessions      *SessionStore
 	organizations *organization.Store
-	locations     *location.Store
 	provider      vpn.Provider
 	activity      *activity.Service
 	mailer        Mailer
@@ -58,7 +57,7 @@ type Service struct {
 }
 
 func NewService(store *Store, sessions *SessionStore, organizations *organization.Store,
-	locations *location.Store, activityLog *activity.Service, provider vpn.Provider,
+	activityLog *activity.Service, provider vpn.Provider,
 	mailer Mailer, jwtManager jwt.TokenManager, cfg Config) *Service {
 	if cfg.AccessTokenTTL <= 0 {
 		cfg.AccessTokenTTL = 15 * time.Minute
@@ -80,7 +79,6 @@ func NewService(store *Store, sessions *SessionStore, organizations *organizatio
 		store:         store,
 		sessions:      sessions,
 		organizations: organizations,
-		locations:     locations,
 		provider:      provider,
 		activity:      activityLog,
 		mailer:        mailer,
@@ -135,7 +133,7 @@ func (s *Service) SignUp(ctx context.Context, inp SignUpUserReq) (VerificationSt
 		ID:                storage.NewID(),
 		OrganizationID:    orgID,
 		Name:              ownerName,
-		Email:             strings.TrimSpace(inp.Email),
+		Email:             canonicalEmail(inp.Email),
 		EmailLC:           email,
 		Role:              RoleOwner,
 		Status:            StatusActive,
@@ -159,6 +157,7 @@ func (s *Service) SignUp(ctx context.Context, inp SignUpUserReq) (VerificationSt
 
 	slug, err := s.organizations.UniqueSlug(ctx, companyName)
 	if err != nil {
+		s.rollbackOwner(ctx, owner.ID)
 		return VerificationStatus{}, err
 	}
 
@@ -171,16 +170,11 @@ func (s *Service) SignUp(ctx context.Context, inp SignUpUserReq) (VerificationSt
 		Status:     organization.StatusActive,
 		SeatsLimit: max(inp.TeamSize, 1),
 		SeatsUsed:  1,
-		Locations:  []string{},
-		Dirty:      true,
-		DirtyAt:    &now,
 		CreatedAt:  now,
 		UpdatedAt:  now,
 	}
 	if err := s.organizations.Create(ctx, org); err != nil {
-		if delErr := s.store.Delete(ctx, owner.ID); delErr != nil {
-			slog.Error("rollback owner failed", "user_id", owner.ID, "error", delErr)
-		}
+		s.rollbackOwner(ctx, owner.ID)
 		return VerificationStatus{}, err
 	}
 
@@ -191,6 +185,12 @@ func (s *Service) SignUp(ctx context.Context, inp SignUpUserReq) (VerificationSt
 
 	s.record(ctx, owner, activity.ActionOrganizationCreated, activity.TypeCreate, org.Name)
 	return s.status(verification), nil
+}
+
+func (s *Service) rollbackOwner(ctx context.Context, id string) {
+	if err := s.store.Delete(ctx, id); err != nil {
+		slog.Error("rollback owner failed", "user_id", id, "error", err)
+	}
 }
 
 func (s *Service) SignIn(ctx context.Context, inp SignInUserReq, client SessionContext) (SignInUserRes, error) {
@@ -204,6 +204,9 @@ func (s *Service) SignIn(ctx context.Context, inp SignInUserReq, client SessionC
 	}
 
 	if !account.HasPassword() || !hasher.Verify(account.PasswordHash, inp.Password) {
+		return SignInUserRes{}, apperr.ErrInvalidCredentials
+	}
+	if account.Status != StatusActive {
 		return SignInUserRes{}, apperr.ErrInvalidCredentials
 	}
 
@@ -237,6 +240,14 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (Tokens, err
 	}
 	if err != nil {
 		return Tokens{}, err
+	}
+
+	account, err := s.store.GetByID(ctx, session.UserID)
+	if err != nil {
+		return Tokens{}, apperr.ErrRefreshInvalid
+	}
+	if !account.HasPassword() || account.Status != StatusActive {
+		return Tokens{}, apperr.ErrRefreshInvalid
 	}
 
 	accessToken, err := s.jwtManager.NewJWT(session.UserID, s.cfg.AccessTokenTTL)
@@ -363,7 +374,7 @@ func (s *Service) Authenticate(ctx context.Context, accessToken string) (*User, 
 	if err != nil {
 		return nil, err
 	}
-	if !account.HasPassword() {
+	if !account.HasPassword() || account.Status != StatusActive {
 		return nil, apperr.ErrUnauthorized
 	}
 
@@ -374,6 +385,13 @@ func (s *Service) Authenticate(ctx context.Context, accessToken string) (*User, 
 }
 
 func (s *Service) VerifyEmail(ctx context.Context, email, code string) error {
+	deadline := time.Now().Add(answerFloor)
+	err := s.verifyEmail(ctx, email, code)
+	holdUntil(ctx, deadline)
+	return err
+}
+
+func (s *Service) verifyEmail(ctx context.Context, email, code string) error {
 	normalized := normalizeEmail(email)
 	code = strings.TrimSpace(code)
 
@@ -420,6 +438,21 @@ func humanMinutes(d time.Duration) string {
 	}
 }
 
+func holdUntil(ctx context.Context, deadline time.Time) {
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return
+	}
+
+	timer := time.NewTimer(remaining)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+}
+
 func validCode(code string) bool {
 	if len(code) != codeDigits {
 		return false
@@ -433,6 +466,13 @@ func validCode(code string) bool {
 }
 
 func (s *Service) ResendVerification(ctx context.Context, email string) (VerificationStatus, error) {
+	deadline := time.Now().Add(answerFloor)
+	status, err := s.resendVerification(ctx, email)
+	holdUntil(ctx, deadline)
+	return status, err
+}
+
+func (s *Service) resendVerification(ctx context.Context, email string) (VerificationStatus, error) {
 	normalized := normalizeEmail(email)
 	if err := validateEmail(normalized); err != nil {
 		return VerificationStatus{}, err

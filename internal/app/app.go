@@ -8,13 +8,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/spaceszone/vpn-server/internal/activity"
 	"github.com/spaceszone/vpn-server/internal/api"
 	"github.com/spaceszone/vpn-server/internal/config"
-	"github.com/spaceszone/vpn-server/internal/location"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/reconcile"
 	"github.com/spaceszone/vpn-server/internal/server"
@@ -80,7 +80,6 @@ func Run() error {
 	users := user.NewStore(db)
 	sessions := user.NewSessionStore(db)
 	organizations := organization.NewStore(db)
-	locations := location.NewStore(db)
 	servers := server.NewStore(db)
 	activityLogs := activity.NewStore(db, cfg.ActivityTTL)
 	usageStore := usage.NewStore(db, cfg.Workers.UsageTTL)
@@ -88,7 +87,7 @@ func Run() error {
 	indexCtx, cancelIndex := context.WithTimeout(ctx, cfg.Mongo.Timeout)
 	defer cancelIndex()
 	for _, store := range []indexer{
-		users, sessions, organizations, locations, servers, activityLogs, usageStore,
+		users, sessions, organizations, servers, activityLogs, usageStore,
 	} {
 		if err := store.EnsureIndexes(indexCtx); err != nil {
 			return err
@@ -115,8 +114,7 @@ func Run() error {
 	}
 
 	activityService := activity.NewService(activityLogs)
-	locationService := location.NewService(locations, cfg.DefaultCurrency)
-	serverService := server.NewService(servers, locations)
+	serverService := server.NewService(servers)
 
 	var provider vpn.Provider
 	if cfg.Remnawave.Enabled() {
@@ -135,44 +133,55 @@ func Run() error {
 		log.Warn("remnawave is not configured, vpn provisioning is disabled")
 	}
 
-	userService := user.NewService(users, sessions, organizations, locations,
+	userService := user.NewService(users, sessions, organizations,
 		activityService, provider, mail, tokens, user.Config{
 			AccessTokenTTL:  cfg.JWT.AccessTokenTTL,
 			RefreshTokenTTL: cfg.JWT.RefreshTTL,
 			VerificationTTL: cfg.VerificationTTL,
 			InviteTTL:       cfg.InviteTTL,
 			ResendCooldown:  cfg.ResendCooldown,
-			PublicURL:       cfg.PublicURL,
 			FrontendURL:     cfg.FrontendURL,
 			SupportEmail:    cfg.SupportEmail,
 			SubscriptionURL: cfg.SubscriptionURL,
+			Squad:           cfg.Remnawave.Squad,
 		})
 
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()
 
-	go userService.RunSeatsRecount(workerCtx)
+	var workers sync.WaitGroup
+	start := func(name string, run func(context.Context)) {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			run(workerCtx)
+		}()
+		log.Info("worker started", "worker", name)
+	}
+
+	start("seats-recount", userService.RunSeatsRecount)
 
 	if provider != nil {
-		reconciler := reconcile.New(organizations, users, locations,
+		reconciler := reconcile.New(organizations, users,
 			reconcile.NewStateStore(db), provider, userService, reconcile.Config{
 				Interval: cfg.Workers.SyncInterval,
+				Squad:    cfg.Remnawave.Squad,
 			})
-		go reconciler.Run(workerCtx)
+		start("reconciler", reconciler.Run)
 
 		collector := usage.NewCollector(users, usageStore, provider, usage.Config{
 			Interval: cfg.Workers.UsageInterval,
 		})
-		go collector.Run(workerCtx)
+		start("usage-collector", collector.Run)
 
 		checker := server.NewChecker(servers, provider, server.Config{
 			Interval: cfg.Workers.HealthInterval,
 			ProbeTTL: cfg.Workers.ProbeTTL,
 		})
-		go checker.Run(workerCtx)
+		start("health-checker", checker.Run)
 	}
 
-	handler := api.New(userService, locationService, serverService, activityService, api.Config{
+	handler := api.New(userService, serverService, activityService, api.Config{
 		AllowedOrigins:   cfg.HTTP.AllowedOrigins,
 		RequestTimeout:   cfg.HTTP.RequestTimeout,
 		MaxBodyBytes:     cfg.HTTP.MaxBodyBytes,
@@ -212,6 +221,7 @@ func Run() error {
 	}
 
 	stopWorkers()
+	workers.Wait()
 	userService.WaitBackground()
 	return nil
 }

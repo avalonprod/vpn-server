@@ -26,21 +26,11 @@ type Organization struct {
 	TeamSize int    `json:"team_size"`
 	Status   Status `json:"status"`
 
-	Locations []string `json:"locations"`
-
 	SeatsLimit int `json:"seats_limit"`
 	SeatsUsed  int `json:"seats_used"`
 
 	TrafficLimitBytes int64      `json:"traffic_limit_bytes"`
 	ExpiresAt         *time.Time `json:"expires_at,omitempty"`
-
-	SquadUUID string `json:"-"`
-
-	Dirty   bool       `json:"-"`
-	DirtyAt *time.Time `json:"-"`
-
-	SyncError   string     `json:"-"`
-	SyncErrorAt *time.Time `json:"-"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

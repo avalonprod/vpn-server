@@ -55,14 +55,13 @@ type Probe struct {
 }
 
 type Server struct {
-	ID           string
-	Code         string
-	Name         string
-	LocationCode string
-	Provider     string
-	Domain       string
-	PublicIP     string
-	NodePort     int
+	ID       string
+	Code     string
+	Name     string
+	Provider string
+	Domain   string
+	PublicIP string
+	NodePort int
 
 	AdminStatus    AdminStatus
 	AdminNote      string
@@ -126,14 +125,13 @@ type ProbeResponse struct {
 }
 
 type Response struct {
-	ID           string `json:"id"`
-	Code         string `json:"code"`
-	Name         string `json:"name"`
-	LocationCode string `json:"location_code,omitempty"`
-	Provider     string `json:"provider,omitempty"`
-	Domain       string `json:"domain,omitempty"`
-	PublicIP     string `json:"public_ip,omitempty"`
-	NodePort     int    `json:"node_port,omitempty"`
+	ID       string `json:"id"`
+	Code     string `json:"code"`
+	Name     string `json:"name"`
+	Provider string `json:"provider,omitempty"`
+	Domain   string `json:"domain,omitempty"`
+	PublicIP string `json:"public_ip,omitempty"`
+	NodePort int    `json:"node_port,omitempty"`
 
 	AdminStatus    AdminStatus `json:"admin_status"`
 	AdminNote      string      `json:"admin_note,omitempty"`
@@ -170,7 +168,6 @@ func (s *Server) Response() Response {
 		ID:              s.ID,
 		Code:            s.Code,
 		Name:            s.Name,
-		LocationCode:    s.LocationCode,
 		Provider:        s.Provider,
 		Domain:          s.Domain,
 		PublicIP:        s.PublicIP,
@@ -199,7 +196,6 @@ type Target struct {
 type UpsertReq struct {
 	Code          string       `json:"code"`
 	Name          string       `json:"name"`
-	LocationCode  string       `json:"location_code"`
 	Provider      string       `json:"provider"`
 	Domain        string       `json:"domain"`
 	PublicIP      string       `json:"public_ip"`

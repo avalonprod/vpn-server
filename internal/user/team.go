@@ -44,7 +44,11 @@ func (s *Service) Create(ctx context.Context, actor *User, inp CreateUserReq) (*
 	if err := validateEmail(email); err != nil {
 		return nil, err
 	}
-	deviceLimit, err := validateDeviceLimit(inp.DeviceLimit)
+	deviceLimit := inp.DeviceLimit
+	if deviceLimit == 0 {
+		deviceLimit = defaultDevices
+	}
+	deviceLimit, err := validateDeviceLimit(deviceLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +80,7 @@ func (s *Service) Create(ctx context.Context, actor *User, inp CreateUserReq) (*
 		ID:             storage.NewID(),
 		OrganizationID: actor.OrganizationID,
 		Name:           name,
-		Email:          strings.TrimSpace(inp.Email),
+		Email:          canonicalEmail(inp.Email),
 		EmailLC:        email,
 		Role:           role,
 		Status:         initialStatus(role),
@@ -225,6 +229,12 @@ func (s *Service) Update(ctx context.Context, actor *User, id string, inp Update
 	}
 	target.UpdatedAt = now
 
+	if inp.Status != nil && *inp.Status == StatusSuspended {
+		if err := s.sessions.DeleteByUser(ctx, id); err != nil {
+			slog.Error("delete sessions of suspended user failed", "user_id", id, "error", err)
+		}
+	}
+
 	s.record(ctx, actor, activity.ActionUserUpdated, activity.TypeUpdate, target.Email)
 	return target, nil
 }
@@ -252,9 +262,14 @@ func (s *Service) Remove(ctx context.Context, actor *User, id string) error {
 	}
 
 	now := time.Now().UTC()
-	if err := s.store.Update(ctx, id, map[string]any{"status": string(StatusRemoved)}, now); err != nil {
+	removed, err := s.store.MarkRemoved(ctx, id, now)
+	if err != nil {
 		return notFoundOr(err)
 	}
+	if !removed {
+		return nil
+	}
+
 	if err := s.store.DeleteInvites(ctx, id); err != nil {
 		slog.Error("delete invites failed", "user_id", id, "error", err)
 	}
@@ -581,10 +596,7 @@ func requireVerifiedEmail(actor *User) error {
 }
 
 func validateDeviceLimit(value int) (int, error) {
-	if value == 0 {
-		return defaultDevices, nil
-	}
-	if value < 0 || value > maxDeviceLimit {
+	if value < 1 || value > maxDeviceLimit {
 		return 0, apperr.Invalid("device_limit must be between 1 and %d", maxDeviceLimit)
 	}
 	return value, nil

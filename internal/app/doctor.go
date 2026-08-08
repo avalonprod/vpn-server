@@ -10,7 +10,6 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/spaceszone/vpn-server/internal/config"
-	"github.com/spaceszone/vpn-server/internal/location"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/server"
 	"github.com/spaceszone/vpn-server/internal/user"
@@ -36,6 +35,7 @@ func Doctor(ctx context.Context, out io.Writer) error {
 	p("  MONGO_DB             %s", cfg.Mongo.Database)
 	p("  REMNAWAVE_URL        %s", orNotSet(cfg.Remnawave.URL))
 	p("  REMNAWAVE_TOKEN      %s", secretState(cfg.Remnawave.Token))
+	p("  REMNAWAVE_SQUAD      %s", orNotSet(cfg.Remnawave.Squad))
 	p("  SYNC_INTERVAL        %s", cfg.Workers.SyncInterval)
 	p("  SUBSCRIPTION_URL     %s", cfg.SubscriptionURL)
 
@@ -101,12 +101,17 @@ func Doctor(ctx context.Context, out io.Writer) error {
 		}
 	}
 
-	knownTags := map[string]bool{}
 	if provider == nil {
 		p("  пропущено: интеграция выключена")
 	} else {
 		checkCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
+
+		if uuid, err := provider.ResolveSquad(checkCtx, cfg.Remnawave.Squad); err != nil {
+			p("  СКВАД НЕ НАЙДЕН: %v", err)
+		} else {
+			p("  сквад %q -> %s", cfg.Remnawave.Squad, uuid)
+		}
 
 		inbounds, err := provider.ListInbounds(checkCtx)
 		if err != nil {
@@ -115,7 +120,6 @@ func Doctor(ctx context.Context, out io.Writer) error {
 		} else {
 			p("  доступна, точек входа: %d", len(inbounds))
 			for _, inbound := range inbounds {
-				knownTags[inbound.Tag] = true
 				p("    %-20s %s", inbound.Tag, inbound.Type)
 			}
 			if len(inbounds) == 0 {
@@ -163,36 +167,6 @@ func Doctor(ctx context.Context, out io.Writer) error {
 	}
 
 	p("")
-	p("=== Каталог локаций ===")
-
-	locations := location.NewStore(db)
-	catalog, err := locations.ListAll(ctx)
-	if err != nil {
-		p("  ОШИБКА: %v", err)
-		return err
-	}
-	if len(catalog) == 0 {
-		p("  пусто — заведите локации через PUT /api/v1/vpn/locations")
-	}
-	for _, loc := range catalog {
-		note := ""
-		if len(loc.Tags) == 0 {
-			note = "  <- НЕТ ТЕГОВ: доступа не даёт"
-		} else if len(knownTags) > 0 {
-			var missing []string
-			for _, tag := range loc.Tags {
-				if !knownTags[tag] {
-					missing = append(missing, tag)
-				}
-			}
-			if len(missing) > 0 {
-				note = "  <- В ПАНЕЛИ НЕТ ТЕГОВ: " + strings.Join(missing, ", ")
-			}
-		}
-		p("  %-8s активна=%-5v теги=%v%s", loc.Code, loc.Active, loc.Tags, note)
-	}
-
-	p("")
 	p("=== Организации и сотрудники ===")
 
 	orgs := organization.NewStore(db)
@@ -218,18 +192,8 @@ func Doctor(ctx context.Context, out io.Writer) error {
 
 		p("  %s (%s)", org.Name, org.Slug)
 		p("    статус            %s", org.Status)
-		if len(org.Locations) == 0 {
-			p("    локации           все доступные в панели (явный выбор не сделан)")
-		} else {
-			p("    локации           %v", org.Locations)
-		}
-		p("    сквад             %s", orNotSet(org.SquadUUID))
 		p("    места             %d/%d", org.SeatsUsed, org.SeatsLimit)
 		p("    люди              %d, заведено в панели %d", total, provisioned)
-		p("    ждёт сверки       %v", org.Dirty)
-		if org.SyncError != "" {
-			p("    ОШИБКА СВЕРКИ     %s", org.SyncError)
-		}
 		p("    ВЫВОД: %s", diagnose(org, provider, total, provisioned))
 	}
 
@@ -242,10 +206,6 @@ func diagnose(org *organization.Organization, provider vpn.Provider, total, prov
 		return "интеграция выключена, доступ не выдаётся"
 	case org.Status != organization.StatusActive:
 		return "организация не активна: все её пользователи выключены"
-	case org.SyncError != "":
-		return "сверка падает: " + org.SyncError
-	case org.SquadUUID == "":
-		return "сквад ещё не создан: подождите SYNC_INTERVAL"
 	case total == 0:
 		return "людей нет"
 	case provisioned < total:

@@ -9,7 +9,17 @@ import (
 )
 
 func normalizeEmail(email string) string {
-	return strings.ToLower(strings.TrimSpace(email))
+	return strings.ToLower(canonicalEmail(email))
+}
+
+func canonicalEmail(email string) string {
+	trimmed := strings.TrimSpace(email)
+
+	parsed, err := mail.ParseAddress(trimmed)
+	if err != nil {
+		return trimmed
+	}
+	return parsed.Address
 }
 
 func validateEmail(email string) error {
@@ -19,7 +29,11 @@ func validateEmail(email string) error {
 	if len(email) > 254 {
 		return apperr.Invalid("email is too long")
 	}
-	if _, err := mail.ParseAddress(email); err != nil {
+	parsed, err := mail.ParseAddress(email)
+	if err != nil || !strings.EqualFold(parsed.Address, email) {
+		return apperr.Invalid("email is not valid")
+	}
+	if strings.Count(email, "@") != 1 {
 		return apperr.Invalid("email is not valid")
 	}
 	return nil

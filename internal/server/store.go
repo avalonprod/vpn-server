@@ -20,14 +20,13 @@ type probeDoc struct {
 }
 
 type doc struct {
-	ID           bson.ObjectID `bson:"_id,omitempty"`
-	Code         string        `bson:"code"`
-	Name         string        `bson:"name"`
-	LocationCode string        `bson:"location_code,omitempty"`
-	Provider     string        `bson:"provider,omitempty"`
-	Domain       string        `bson:"domain,omitempty"`
-	PublicIP     string        `bson:"public_ip,omitempty"`
-	NodePort     int           `bson:"node_port,omitempty"`
+	ID       bson.ObjectID `bson:"_id,omitempty"`
+	Code     string        `bson:"code"`
+	Name     string        `bson:"name"`
+	Provider string        `bson:"provider,omitempty"`
+	Domain   string        `bson:"domain,omitempty"`
+	PublicIP string        `bson:"public_ip,omitempty"`
+	NodePort int           `bson:"node_port,omitempty"`
 
 	AdminStatus    string     `bson:"admin_status"`
 	AdminNote      string     `bson:"admin_note,omitempty"`
@@ -63,7 +62,6 @@ func (d doc) toModel() Server {
 		ID:              d.ID.Hex(),
 		Code:            d.Code,
 		Name:            d.Name,
-		LocationCode:    d.LocationCode,
 		Provider:        d.Provider,
 		Domain:          d.Domain,
 		PublicIP:        d.PublicIP,
@@ -104,10 +102,7 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 	})
 }
 
-var listOrder = options.Find().SetSort(bson.D{
-	{Key: "location_code", Value: 1},
-	{Key: "code", Value: 1},
-})
+var listOrder = options.Find().SetSort(bson.D{{Key: "code", Value: 1}})
 
 func (s *Store) List(ctx context.Context) ([]Server, error) {
 	return s.find(ctx, bson.M{}, "list")
@@ -160,7 +155,6 @@ func (s *Store) Create(ctx context.Context, srv *Server) error {
 		ID:             id,
 		Code:           srv.Code,
 		Name:           srv.Name,
-		LocationCode:   srv.LocationCode,
 		Provider:       srv.Provider,
 		Domain:         srv.Domain,
 		PublicIP:       srv.PublicIP,
@@ -184,13 +178,22 @@ func (s *Store) Create(ctx context.Context, srv *Server) error {
 	return nil
 }
 
-func (s *Store) Update(ctx context.Context, code string, fields bson.M, now time.Time) (*Server, error) {
+func (s *Store) Update(ctx context.Context, code string, fields bson.M, clear []string, now time.Time) (*Server, error) {
 	fields["updated_at"] = now
+	change := bson.M{"$set": fields}
+
+	if len(clear) > 0 {
+		unset := bson.M{}
+		for _, field := range clear {
+			unset[field] = ""
+		}
+		change["$unset"] = unset
+	}
 
 	var d doc
 	err := s.col.FindOneAndUpdate(ctx,
 		bson.M{"code": code},
-		bson.M{"$set": fields},
+		change,
 		options.FindOneAndUpdate().SetReturnDocument(options.After),
 	).Decode(&d)
 	if storage.IsDuplicate(err) {

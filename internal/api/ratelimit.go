@@ -3,6 +3,7 @@ package api
 import (
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -60,7 +61,18 @@ func (l *limiter) allow(key string) (bool, time.Duration) {
 	return true, 0
 }
 
-const maxTrackedKeys = 50000
+const (
+	maxTrackedKeys = 50000
+	maxKeyLength   = 254
+)
+
+func limiterKey(raw string) string {
+	key := strings.ToLower(strings.TrimSpace(raw))
+	if len(key) > maxKeyLength {
+		key = key[:maxKeyLength]
+	}
+	return key
+}
 
 func (l *limiter) evict(now time.Time) {
 	full := time.Duration(l.burst * float64(l.rate))
@@ -70,8 +82,18 @@ func (l *limiter) evict(now time.Time) {
 		}
 	}
 
-	if len(l.buckets) >= maxTrackedKeys {
-		clear(l.buckets)
+	if len(l.buckets) < maxTrackedKeys {
+		return
+	}
+
+	oldest, oldestKey := now, ""
+	for key, b := range l.buckets {
+		if oldestKey == "" || b.lastSeen.Before(oldest) {
+			oldest, oldestKey = b.lastSeen, key
+		}
+	}
+	if oldestKey != "" {
+		delete(l.buckets, oldestKey)
 	}
 }
 

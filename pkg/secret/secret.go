@@ -3,7 +3,6 @@ package secret
 import (
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"math/big"
@@ -41,8 +40,4 @@ func Code(digits int) (string, error) {
 		return "", fmt.Errorf("secret: generate code: %w", err)
 	}
 	return fmt.Sprintf("%0*d", digits, value), nil
-}
-
-func Equal(a, b string) bool {
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }

@@ -3,6 +3,7 @@ package vpn
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/google/uuid"
@@ -44,29 +45,30 @@ func NewFake() *Fake {
 	}
 }
 
-func (f *Fake) EnsureSquad(_ context.Context, name string, inboundTags []string) (string, error) {
+func (f *Fake) ResolveSquad(_ context.Context, ref string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
+	f.Calls["ResolveSquad"]++
 	if f.FailWith != nil {
 		return "", f.FailWith
 	}
-	f.Calls["EnsureSquad"]++
 
-	squad, ok := f.squads[name]
-	if !ok {
-		squad = fakeSquad{UUID: uuid.NewString(), Tags: append([]string(nil), inboundTags...)}
-		f.squads[name] = squad
-		f.Calls["CreateSquad"]++
-		return squad.UUID, nil
+	for name, squad := range f.squads {
+		if squad.UUID == ref || strings.EqualFold(name, ref) {
+			return squad.UUID, nil
+		}
 	}
+	return "", fmt.Errorf("vpn: panel has no squad %q", ref)
+}
 
-	if !sameStrings(squad.Tags, inboundTags) {
-		squad.Tags = append([]string(nil), inboundTags...)
-		f.squads[name] = squad
-		f.Calls["UpdateSquad"]++
-	}
-	return squad.UUID, nil
+func (f *Fake) AddSquad(name string, tags []string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	squad := fakeSquad{UUID: uuid.NewString(), Tags: tags}
+	f.squads[name] = squad
+	return squad.UUID
 }
 
 func (f *Fake) EnsureUser(_ context.Context, spec UserSpec) (User, error) {
@@ -97,7 +99,7 @@ func (f *Fake) EnsureUser(_ context.Context, spec UserSpec) (User, error) {
 	changed := user.Enabled != spec.Enabled ||
 		user.TrafficLimit != spec.TrafficLimit ||
 		user.DeviceLimit != spec.DeviceLimit ||
-		!sameStrings(user.Squads, spec.SquadUUIDs)
+		!sameSet(user.Squads, spec.SquadUUIDs)
 
 	if changed {
 		user.Enabled = spec.Enabled
@@ -244,22 +246,4 @@ func (f *Fake) ResetCalls() {
 	defer f.mu.Unlock()
 
 	f.Calls = map[string]int{}
-}
-
-func sameStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-
-	seen := make(map[string]int, len(a))
-	for _, v := range a {
-		seen[v]++
-	}
-	for _, v := range b {
-		seen[v]--
-		if seen[v] < 0 {
-			return false
-		}
-	}
-	return true
 }

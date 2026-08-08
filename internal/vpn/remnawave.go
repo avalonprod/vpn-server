@@ -98,100 +98,30 @@ func (r *Remnawave) ListNodes(ctx context.Context) ([]Node, error) {
 	return nodes, nil
 }
 
-func (r *Remnawave) EnsureSquad(ctx context.Context, name string, inboundTags []string) (string, error) {
-	inbounds, err := r.resolveInbounds(ctx, inboundTags)
-	if err != nil {
-		return "", err
+func (r *Remnawave) ResolveSquad(ctx context.Context, ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", errors.New("vpn: squad is not configured")
 	}
 
-	existing, err := r.findSquad(ctx, name)
-	if errors.Is(err, ErrNotFound) {
-		return r.createSquad(ctx, name, inbounds)
-	}
-	if err != nil {
-		return "", err
-	}
-
-	if sameSet(squadInbounds(existing), inbounds) {
-		return existing.UUID, nil
-	}
-
-	var updated squadDTO
-	err = r.api.patch(ctx, "/api/internal-squads", updateSquadReq{
-		UUID:     existing.UUID,
-		Inbounds: inbounds,
-	}, &updated)
-	if err != nil {
-		return "", err
-	}
-	return updated.UUID, nil
-}
-
-func (r *Remnawave) createSquad(ctx context.Context, name string, inbounds []string) (string, error) {
-	var created squadDTO
-
-	err := r.api.post(ctx, "/api/internal-squads", createSquadReq{
-		Name:     name,
-		Inbounds: inbounds,
-	}, &created)
-
-	if isConflict(err) {
-		existing, findErr := r.findSquad(ctx, name)
-		if findErr != nil {
-			return "", findErr
-		}
-		return existing.UUID, nil
-	}
-	if err != nil {
-		return "", err
-	}
-	return created.UUID, nil
-}
-
-func (r *Remnawave) findSquad(ctx context.Context, name string) (*squadDTO, error) {
 	var payload squadListDTO
 	if err := r.api.get(ctx, "/api/internal-squads", &payload); err != nil {
-		return nil, err
+		return "", err
 	}
 
+	names := make([]string, 0, len(payload.InternalSquads))
 	for i := range payload.InternalSquads {
-		if payload.InternalSquads[i].Name == name {
-			return &payload.InternalSquads[i], nil
+		squad := &payload.InternalSquads[i]
+		if squad.UUID == ref || strings.EqualFold(squad.Name, ref) {
+			return squad.UUID, nil
 		}
-	}
-	return nil, ErrNotFound
-}
-
-func (r *Remnawave) resolveInbounds(ctx context.Context, tags []string) ([]string, error) {
-	if len(tags) == 0 {
-		return []string{}, nil
+		names = append(names, squad.Name)
 	}
 
-	var payload inboundListDTO
-	if err := r.api.get(ctx, "/api/config-profiles/inbounds", &payload); err != nil {
-		return nil, err
+	if len(names) == 0 {
+		return "", fmt.Errorf("vpn: panel has no internal squads, create one and put its name into REMNAWAVE_SQUAD")
 	}
-
-	ids := make(map[string]string, len(payload.Inbounds))
-	for _, inbound := range payload.Inbounds {
-		ids[inbound.Tag] = inbound.UUID
-	}
-
-	out := make([]string, 0, len(tags))
-	var unknown []string
-	for _, tag := range tags {
-		id, ok := ids[tag]
-		if !ok || id == "" {
-			unknown = append(unknown, tag)
-			continue
-		}
-		out = append(out, id)
-	}
-
-	if len(unknown) > 0 {
-		return nil, fmt.Errorf("vpn: panel has no inbounds with tags: %s", strings.Join(unknown, ", "))
-	}
-	return out, nil
+	return "", fmt.Errorf("vpn: panel has no squad %q, available: %s", ref, strings.Join(names, ", "))
 }
 
 func (r *Remnawave) EnsureUser(ctx context.Context, spec UserSpec) (User, error) {
@@ -326,14 +256,6 @@ func statusMatches(current string, enabled bool) bool {
 		return current == statusActive || current == statusLimited || current == statusExpired
 	}
 	return current == statusDisabled
-}
-
-func squadInbounds(squad *squadDTO) []string {
-	out := make([]string, 0, len(squad.Inbounds))
-	for _, inbound := range squad.Inbounds {
-		out = append(out, inbound.UUID)
-	}
-	return out
 }
 
 func deviceLimit(value int) *int {

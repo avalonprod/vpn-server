@@ -8,7 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spaceszone/vpn-server/internal/location"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/storage"
 	"github.com/spaceszone/vpn-server/internal/user"
@@ -16,14 +17,20 @@ import (
 )
 
 const (
-	defaultInterval = 30 * time.Second
-	batchSize       = 200
-	staleEvery      = 20
-	blockedLimit    = 3
+	codeCappedPositionLost      = 136
+	codeChangeStreamFatal       = 280
+	codeChangeStreamHistoryLost = 286
+	codeInvalidResumeToken      = 260
+
+	defaultInterval     = 30 * time.Second
+	batchSize           = 200
+	staleEvery          = 20
+	maxReportedFailures = 5
 )
 
 type Config struct {
 	Interval time.Duration
+	Squad    string
 }
 
 type Notifier interface {
@@ -31,36 +38,35 @@ type Notifier interface {
 }
 
 type Reconciler struct {
-	orgs      *organization.Store
-	users     *user.Store
-	notify    Notifier
-	locations *location.Store
-	state     *StateStore
-	provider  vpn.Provider
-	cfg       Config
+	orgs     *organization.Store
+	users    *user.Store
+	notify   Notifier
+	state    *StateStore
+	provider vpn.Provider
+	cfg      Config
 
-	wake  chan struct{}
-	round int
+	wake      chan struct{}
+	round     int
+	squadUUID string
 
 	allTags      []string
 	allTagsKnown bool
 }
 
-func New(orgs *organization.Store, users *user.Store, locations *location.Store,
+func New(orgs *organization.Store, users *user.Store,
 	state *StateStore, provider vpn.Provider, notify Notifier, cfg Config) *Reconciler {
 	if cfg.Interval <= 0 {
 		cfg.Interval = defaultInterval
 	}
 
 	return &Reconciler{
-		orgs:      orgs,
-		users:     users,
-		notify:    notify,
-		locations: locations,
-		state:     state,
-		provider:  provider,
-		cfg:       cfg,
-		wake:      make(chan struct{}, 1),
+		orgs:     orgs,
+		users:    users,
+		notify:   notify,
+		state:    state,
+		provider: provider,
+		cfg:      cfg,
+		wake:     make(chan struct{}, 1),
 	}
 }
 
@@ -73,8 +79,13 @@ func (r *Reconciler) Run(ctx context.Context) {
 	slog.Info("reconciler started", "interval", r.cfg.Interval)
 
 	for {
-		if err := r.RunOnce(ctx); err != nil && ctx.Err() == nil {
+		err := r.RunOnce(ctx)
+		if err != nil && ctx.Err() == nil {
 			slog.Error("reconcile pass failed", "error", err)
+		}
+
+		if err != nil {
+			r.drainWake()
 		}
 
 		select {
@@ -87,236 +98,144 @@ func (r *Reconciler) Run(ctx context.Context) {
 	}
 }
 
+func (r *Reconciler) squad(ctx context.Context) (string, error) {
+	if r.squadUUID != "" {
+		return r.squadUUID, nil
+	}
+
+	uuid, err := r.provider.ResolveSquad(ctx, r.cfg.Squad)
+	if err != nil {
+		return "", fmt.Errorf("reconcile: squad %q: %w", r.cfg.Squad, err)
+	}
+
+	slog.Info("squad resolved", "squad", r.cfg.Squad, "uuid", uuid)
+	r.squadUUID = uuid
+	return uuid, nil
+}
+
+func (r *Reconciler) drainWake() {
+	select {
+	case <-r.wake:
+	default:
+	}
+}
+
 func (r *Reconciler) RunOnce(ctx context.Context) error {
 	r.round++
-	r.allTags, r.allTagsKnown = nil, false
 
-	if err := r.reconcileOrganizations(ctx); err != nil {
-		return err
-	}
+	var failures []error
 	if err := r.reconcileMembers(ctx); err != nil {
-		return err
+		failures = append(failures, err)
 	}
 
 	if r.round%staleEvery == 0 {
-		return r.reconcileStale(ctx)
-	}
-	return nil
-}
-
-func (r *Reconciler) reconcileOrganizations(ctx context.Context) error {
-	if err := r.reconcileDirtyOrganizations(ctx); err != nil {
-		return err
-	}
-	return r.reconcileOrganizationsWithoutSquad(ctx)
-}
-
-func (r *Reconciler) reconcileOrganizationsWithoutSquad(ctx context.Context) error {
-	orgs, err := r.orgs.ListNeedingSquad(ctx, batchSize)
-	if err != nil {
-		return err
-	}
-
-	for i := range orgs {
-		org := &orgs[i]
-
-		slog.Warn("organization has no squad, reconciling out of queue",
-			"organization", org.Slug, "dirty", org.Dirty)
-
-		if err := r.applyOrganization(ctx, org); err != nil {
-			if err := r.orgs.SetSyncError(ctx, org.ID, err.Error(), time.Now().UTC()); err != nil {
-				slog.Error("save sync error failed", "organization", org.Slug, "error", err)
-			}
-			return err
-		}
-		if org.SyncError != "" {
-			if err := r.orgs.ClearSyncError(ctx, org.ID); err != nil {
-				slog.Error("clear sync error failed", "organization", org.Slug, "error", err)
-			}
+		if err := r.reconcileStale(ctx); err != nil {
+			failures = append(failures, err)
 		}
 	}
-	return nil
-}
-
-func (r *Reconciler) reconcileDirtyOrganizations(ctx context.Context) error {
-	for range batchSize {
-		org, err := r.orgs.ClaimDirty(ctx, time.Now().UTC())
-		if errors.Is(err, storage.ErrNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-
-		if err := r.applyOrganization(ctx, org); err != nil {
-			r.requeueOrganization(ctx, org.ID)
-
-			if err := r.orgs.SetSyncError(ctx, org.ID, err.Error(), time.Now().UTC()); err != nil {
-				slog.Error("save sync error failed", "organization", org.Slug, "error", err)
-			}
-			return err
-		}
-
-		if org.SyncError != "" {
-			if err := r.orgs.ClearSyncError(ctx, org.ID); err != nil {
-				slog.Error("clear sync error failed", "organization", org.Slug, "error", err)
-			}
-		}
-	}
-	return nil
-}
-
-func (r *Reconciler) applyOrganization(ctx context.Context, org *organization.Organization) error {
-	tags, err := r.inboundTags(ctx, org.Locations)
-	if err != nil {
-		return err
-	}
-
-	if len(tags) == 0 {
-		slog.Warn("panel has no inbounds, access will not work",
-			"organization", org.Slug, "locations", org.Locations,
-			"hint", "create inbounds in Remnawave config profiles")
-	}
-
-	squadUUID, err := r.provider.EnsureSquad(ctx, squadName(org.Slug), tags)
-	if err != nil {
-		return fmt.Errorf("reconcile: squad for %s: %w", org.Slug, err)
-	}
-
-	slog.Info("organization squad ensured",
-		"organization", org.Slug, "squad", squadUUID, "inbound_tags", len(tags))
-
-	if squadUUID != org.SquadUUID {
-		if err := r.orgs.SetSquadUUID(ctx, org.ID, squadUUID, time.Now().UTC()); err != nil {
-			return err
-		}
-		if err := r.users.MarkOrganizationDirty(ctx, org.ID, time.Now().UTC()); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (r *Reconciler) inboundTags(ctx context.Context, codes []string) ([]string, error) {
-	if len(codes) == 0 {
-		return r.allInboundTags(ctx)
-	}
-
-	locations, err := r.locations.ListByCodes(ctx, codes)
-	if err != nil {
-		return nil, err
-	}
-
-	seen := map[string]bool{}
-	tags := make([]string, 0, len(locations))
-	for _, loc := range locations {
-		for _, tag := range loc.InboundTags {
-			if tag == "" || seen[tag] {
-				continue
-			}
-			seen[tag] = true
-			tags = append(tags, tag)
-		}
-	}
-	return tags, nil
-}
-
-func (r *Reconciler) allInboundTags(ctx context.Context) ([]string, error) {
-	if r.allTagsKnown {
-		return r.allTags, nil
-	}
-
-	inbounds, err := r.provider.ListInbounds(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	tags := make([]string, 0, len(inbounds))
-	for _, inbound := range inbounds {
-		if inbound.Tag != "" {
-			tags = append(tags, inbound.Tag)
-		}
-	}
-
-	r.allTags, r.allTagsKnown = tags, true
-	return tags, nil
+	return errors.Join(failures...)
 }
 
 func (r *Reconciler) reconcileMembers(ctx context.Context) error {
-	blocked := 0
+	if _, err := r.squad(ctx); err != nil {
+		return err
+	}
+
+	var (
+		failures []error
+		retry    []string
+	)
 
 	for range batchSize {
 		m, err := r.users.ClaimDirty(ctx, time.Now().UTC())
 		if errors.Is(err, storage.ErrNotFound) {
-			return nil
+			break
 		}
 		if err != nil {
-			return err
+			failures = append(failures, err)
+			break
 		}
 
-		done, err := r.applyMember(ctx, m)
-		if err != nil {
-			r.requeueMember(ctx, m.ID)
-			return err
-		}
-		if !done {
-			blocked++
-			if blocked >= blockedLimit {
-				return nil
+		if err := r.applyMember(ctx, m); err != nil {
+			failures = append(failures, fmt.Errorf("user %s: %w", m.ID, err))
+			retry = append(retry, m.ID)
+			if ctx.Err() != nil {
+				break
 			}
 		}
 	}
-	return nil
+
+	for _, id := range retry {
+		r.requeueMember(ctx, id)
+	}
+	return firstErrors(failures)
 }
 
-func (r *Reconciler) applyMember(ctx context.Context, m *user.User) (bool, error) {
+func firstErrors(failures []error) error {
+	if len(failures) <= maxReportedFailures {
+		return errors.Join(failures...)
+	}
+
+	reported := append([]error(nil), failures[:maxReportedFailures]...)
+	reported = append(reported, fmt.Errorf("и ещё %d похожих", len(failures)-maxReportedFailures))
+	return errors.Join(reported...)
+}
+
+func (r *Reconciler) applyMember(ctx context.Context, m *user.User) error {
 	org, err := r.orgs.GetByID(ctx, m.OrganizationID)
 	if err != nil {
-		return false, err
+		return err
 	}
 
 	if m.Status == user.StatusRemoved {
-		return true, r.removeMember(ctx, m)
+		return r.removeMember(ctx, m)
 	}
 
-	if org.SquadUUID == "" {
-		r.requeueMember(ctx, m.ID)
-		slog.Warn("member is waiting for organization squad",
-			"member_id", m.ID, "organization", org.Slug,
-			"reason", "squad is not created yet, see previous errors or wait for the next pass")
-		return false, nil
+	squadUUID, err := r.squad(ctx)
+	if err != nil {
+		return err
 	}
 
 	username := userName(org.Slug, m.ID)
 	account, err := r.provider.EnsureUser(ctx, vpn.UserSpec{
 		Username:     username,
-		SquadUUIDs:   []string{org.SquadUUID},
+		SquadUUIDs:   []string{squadUUID},
 		TrafficLimit: org.TrafficLimitBytes,
 		ExpiresAt:    expiry(org),
 		DeviceLimit:  m.DeviceLimit,
 		Enabled:      memberEnabled(org, m),
 	})
 	if err != nil {
-		return false, fmt.Errorf("reconcile: user %s: %w", username, err)
+		return fmt.Errorf("reconcile: user %s: %w", username, err)
 	}
 
 	if account.UUID == m.RemnawaveUUID &&
 		account.ShortUUID == m.RemnawaveShortUUID &&
 		username == m.RemnawaveUsername {
-		return true, nil
+		if err := r.users.TouchSynced(ctx, m.ID, time.Now().UTC()); err != nil {
+			return err
+		}
+		r.notifyProvisioned(ctx, m)
+		return nil
 	}
 
 	slog.Info("user provisioned", "user_id", m.ID, "username", username)
 	if err := r.users.SetProvisioned(ctx, m.ID, account.UUID, account.ShortUUID, username, time.Now().UTC()); err != nil {
-		return false, err
+		return err
 	}
 
-	if r.notify != nil {
-		if err := r.notify.UserProvisioned(ctx, m.ID); err != nil {
-			slog.Error("notify provisioned failed", "user_id", m.ID, "error", err)
-		}
+	r.notifyProvisioned(ctx, m)
+	return nil
+}
+
+func (r *Reconciler) notifyProvisioned(ctx context.Context, m *user.User) {
+	if r.notify == nil || m.WelcomeSentAt != nil {
+		return
 	}
-	return true, nil
+
+	if err := r.notify.UserProvisioned(ctx, m.ID); err != nil {
+		slog.Error("notify provisioned failed", "user_id", m.ID, "error", err)
+	}
 }
 
 func (r *Reconciler) removeMember(ctx context.Context, m *user.User) error {
@@ -336,18 +255,16 @@ func (r *Reconciler) reconcileStale(ctx context.Context) error {
 		return err
 	}
 
+	var failures []error
 	for i := range members {
-		if _, err := r.applyMember(ctx, &members[i]); err != nil {
-			return err
+		if err := r.applyMember(ctx, &members[i]); err != nil {
+			failures = append(failures, fmt.Errorf("user %s: %w", members[i].ID, err))
+			if ctx.Err() != nil {
+				break
+			}
 		}
 	}
-	return nil
-}
-
-func (r *Reconciler) requeueOrganization(ctx context.Context, id string) {
-	if err := r.orgs.MarkDirty(ctx, id, time.Now().UTC()); err != nil {
-		slog.Error("requeue organization failed", "organization_id", id, "error", err)
-	}
+	return firstErrors(failures)
 }
 
 func (r *Reconciler) requeueMember(ctx context.Context, id string) {
@@ -358,16 +275,39 @@ func (r *Reconciler) requeueMember(ctx context.Context, id string) {
 
 func (r *Reconciler) watch(ctx context.Context) {
 	for ctx.Err() == nil {
-		if err := r.watchOnce(ctx); err != nil && ctx.Err() == nil {
-			slog.Error("change stream failed, will retry", "error", err)
+		err := r.watchOnce(ctx)
+		if err == nil || ctx.Err() != nil {
+			continue
+		}
 
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(5 * time.Second):
+		slog.Error("change stream failed, will retry", "error", err)
+
+		if resumeTokenRejected(err) {
+			slog.Warn("resume token is no longer usable, starting from the current moment")
+			if err := r.state.ClearResumeToken(ctx); err != nil {
+				slog.Error("clear resume token failed", "error", err)
 			}
 		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Second):
+		}
 	}
+}
+
+func resumeTokenRejected(err error) bool {
+	var cmdErr mongo.CommandError
+	if !errors.As(err, &cmdErr) {
+		return false
+	}
+
+	switch cmdErr.Code {
+	case codeChangeStreamFatal, codeChangeStreamHistoryLost, codeInvalidResumeToken, codeCappedPositionLost:
+		return true
+	}
+	return false
 }
 
 func (r *Reconciler) watchOnce(ctx context.Context) error {
@@ -404,14 +344,14 @@ func memberEnabled(org *organization.Organization, m *user.User) bool {
 	return m.Status == user.StatusActive || m.Status == user.StatusInvited
 }
 
+var noExpiry = time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
+
 func expiry(org *organization.Organization) time.Time {
 	if org.ExpiresAt != nil {
 		return *org.ExpiresAt
 	}
-	return time.Now().UTC().AddDate(10, 0, 0)
+	return noExpiry
 }
-
-func squadName(slug string) string { return "org-" + slug }
 
 func userName(slug, memberID string) string {
 	suffix := memberID

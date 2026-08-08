@@ -101,7 +101,7 @@ func (c *client) call(ctx context.Context, method, path string, body, out any) e
 		}
 		last = err
 
-		if !retryable(err) || ctx.Err() != nil {
+		if !retryable(err) || ctx.Err() != nil || attempt == c.retries-1 {
 			return err
 		}
 		slog.Warn("remnawave call failed, retrying",
@@ -129,7 +129,7 @@ func (c *client) attempt(ctx context.Context, method, path string, payload []byt
 
 	res, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("vpn: %s %s: %w: %v", method, path, ErrUnavailable, err)
+		return fmt.Errorf("vpn: %s %s: %w: %v", method, path, ErrUnavailable, networkReason(err))
 	}
 	defer drainAndClose(res.Body)
 
@@ -204,6 +204,14 @@ func (c *client) raw(ctx context.Context, path string) ([]byte, string, error) {
 	return nil, "", last
 }
 
+func networkReason(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Err != nil {
+		return urlErr.Err
+	}
+	return err
+}
+
 func (c *client) errorFrom(method, path string, res *http.Response) error {
 	body, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody*4))
 
@@ -214,9 +222,11 @@ func (c *client) errorFrom(method, path string, res *http.Response) error {
 		Message: messageFrom(body),
 	}
 
-	slog.Warn("remnawave returned an error",
-		"method", method, "path", path, "status", res.StatusCode,
-		"body", truncate(string(body)))
+	if res.StatusCode != http.StatusNotFound {
+		slog.Warn("remnawave returned an error",
+			"method", method, "path", path, "status", res.StatusCode,
+			"body", truncate(string(body)))
+	}
 	return err
 }
 
