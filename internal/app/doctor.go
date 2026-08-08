@@ -11,16 +11,12 @@ import (
 
 	"github.com/spaceszone/vpn-server/internal/config"
 	"github.com/spaceszone/vpn-server/internal/location"
-	"github.com/spaceszone/vpn-server/internal/member"
 	"github.com/spaceszone/vpn-server/internal/organization"
+	"github.com/spaceszone/vpn-server/internal/user"
 	"github.com/spaceszone/vpn-server/internal/vpn"
 	"github.com/spaceszone/vpn-server/pkg/mongodb"
 )
 
-// Doctor печатает состояние интеграции целиком: что видит процесс в конфиге,
-// в каком режиме база, отвечает ли панель и почему каждый сотрудник ещё не
-// заведён. Существует ровно затем, чтобы «в логах ничего нет» перестало быть
-// тупиком: запускается на том же сервере, с тем же окружением.
 func Doctor(ctx context.Context, out io.Writer) error {
 	p := func(format string, args ...any) {
 		fmt.Fprintf(out, format+"\n", args...)
@@ -161,7 +157,7 @@ func Doctor(ctx context.Context, out io.Writer) error {
 	p("=== Организации и сотрудники ===")
 
 	orgs := organization.NewStore(db)
-	members := member.NewStore(db)
+	users := user.NewStore(db)
 
 	list, err := orgs.ListActive(ctx)
 	if err != nil {
@@ -175,7 +171,7 @@ func Doctor(ctx context.Context, out io.Writer) error {
 	for i := range list {
 		org := &list[i]
 
-		total, provisioned, err := members.CountProvisioned(ctx, org.ID)
+		total, provisioned, err := users.CountProvisioned(ctx, org.ID)
 		if err != nil {
 			p("  ОШИБКА: %v", err)
 			return err
@@ -190,7 +186,7 @@ func Doctor(ctx context.Context, out io.Writer) error {
 		}
 		p("    сквад             %s", orNotSet(org.SquadUUID))
 		p("    места             %d/%d", org.SeatsUsed, org.SeatsLimit)
-		p("    сотрудники        %d, заведено в панели %d", total, provisioned)
+		p("    люди              %d, заведено в панели %d", total, provisioned)
 		p("    ждёт сверки       %v", org.Dirty)
 		if org.SyncError != "" {
 			p("    ОШИБКА СВЕРКИ     %s", org.SyncError)
@@ -201,7 +197,6 @@ func Doctor(ctx context.Context, out io.Writer) error {
 	return nil
 }
 
-// diagnose называет первую по порядку причину, по которой доступ не работает.
 func diagnose(org *organization.Organization, provider vpn.Provider, total, provisioned int64) string {
 	switch {
 	case provider == nil:
@@ -213,7 +208,7 @@ func diagnose(org *organization.Organization, provider vpn.Provider, total, prov
 	case org.SquadUUID == "":
 		return "сквад ещё не создан: подождите SYNC_INTERVAL"
 	case total == 0:
-		return "сотрудников нет"
+		return "людей нет"
 	case provisioned < total:
 		return fmt.Sprintf("%d из %d ещё не заведены, сверка их подхватит", total-provisioned, total)
 	default:
@@ -235,8 +230,6 @@ func secretState(value string) string {
 	return fmt.Sprintf("задан, %d символов", len(value))
 }
 
-// maskURI прячет пароль из строки подключения: вывод команды попадает
-// в переписку и тикеты.
 func maskURI(uri string) string {
 	at := strings.LastIndex(uri, "@")
 	scheme := strings.Index(uri, "://")

@@ -4,11 +4,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spaceszone/vpn-server/internal/admin"
+	"github.com/spaceszone/vpn-server/internal/user"
 )
 
 func TestRenderActivationEmail(t *testing.T) {
-	body, err := admin.RenderActivationEmail(admin.ActivationEmailData{
+	body, err := user.RenderActivationEmail(user.ActivationEmailData{
 		Name:             "Roman",
 		OrganizationName: "Acme",
 		ActivationURL:    "https://api.acme.com/api/v1/auth/verify?token=abc123",
@@ -41,7 +41,7 @@ func TestRenderActivationEmail(t *testing.T) {
 }
 
 func TestRenderActivationEmailEscapesInput(t *testing.T) {
-	body, err := admin.RenderActivationEmail(admin.ActivationEmailData{
+	body, err := user.RenderActivationEmail(user.ActivationEmailData{
 		Name:             `<script>alert(1)</script>`,
 		OrganizationName: `Acme" onmouseover="evil()`,
 		ActivationURL:    "https://api.acme.com/api/v1/auth/verify?token=abc",

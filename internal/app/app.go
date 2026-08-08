@@ -12,14 +12,13 @@ import (
 	"time"
 
 	"github.com/spaceszone/vpn-server/internal/activity"
-	"github.com/spaceszone/vpn-server/internal/admin"
 	"github.com/spaceszone/vpn-server/internal/api"
 	"github.com/spaceszone/vpn-server/internal/config"
 	"github.com/spaceszone/vpn-server/internal/location"
-	"github.com/spaceszone/vpn-server/internal/member"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/reconcile"
 	"github.com/spaceszone/vpn-server/internal/usage"
+	"github.com/spaceszone/vpn-server/internal/user"
 	"github.com/spaceszone/vpn-server/internal/vpn"
 	"github.com/spaceszone/vpn-server/pkg/jwt"
 	"github.com/spaceszone/vpn-server/pkg/mailer"
@@ -77,28 +76,21 @@ func Run() error {
 	}()
 
 	db := mongoClient.DB()
-	admins := admin.NewStore(db)
-	sessions := admin.NewSessionStore(db)
+	users := user.NewStore(db)
+	sessions := user.NewSessionStore(db)
 	organizations := organization.NewStore(db)
 	locations := location.NewStore(db)
 	activityLogs := activity.NewStore(db, cfg.ActivityTTL)
-	members := member.NewStore(db)
 	usageStore := usage.NewStore(db, cfg.Workers.UsageTTL)
 
 	indexCtx, cancelIndex := context.WithTimeout(ctx, cfg.Mongo.Timeout)
 	defer cancelIndex()
 	for _, store := range []indexer{
-		admins, sessions, organizations, locations, activityLogs, members, usageStore,
+		users, sessions, organizations, locations, activityLogs, usageStore,
 	} {
 		if err := store.EnsureIndexes(indexCtx); err != nil {
 			return err
 		}
-	}
-
-	// Организации, созданные до интеграции, дозаполняются один раз при старте:
-	// без нужных полей они не попали бы ни в сверку, ни в проверку мест.
-	if _, err := organizations.Backfill(indexCtx, time.Now().UTC()); err != nil {
-		return err
 	}
 
 	mail := mailer.New(mailer.Config{
@@ -121,21 +113,8 @@ func Run() error {
 	}
 
 	activityService := activity.NewService(activityLogs)
-	adminService := admin.NewService(admins, sessions, organizations, activityService, mail, tokens, admin.Config{
-		AccessTokenTTL:  cfg.JWT.AccessTokenTTL,
-		RefreshTokenTTL: cfg.JWT.RefreshTTL,
-		VerificationTTL: cfg.VerificationTTL,
-		InviteTTL:       cfg.InviteTTL,
-		ResendCooldown:  cfg.ResendCooldown,
-		PublicURL:       cfg.PublicURL,
-		FrontendURL:     cfg.FrontendURL,
-		SupportEmail:    cfg.SupportEmail,
-	})
 	locationService := location.NewService(locations, cfg.DefaultCurrency)
 
-	// Интеграция с панелью включается наличием адреса. Пока его нет,
-	// приложение работает как раньше: сотрудников можно заводить, но доступ
-	// не выдаётся, и воркеры не запускаются.
 	var provider vpn.Provider
 	if cfg.Remnawave.Enabled() {
 		remnawave, err := vpn.New(vpn.Config{
@@ -153,34 +132,38 @@ func Run() error {
 		log.Warn("remnawave is not configured, vpn provisioning is disabled")
 	}
 
-	memberService := member.NewService(members, organizations, locations, provider, mail, member.Config{
-		InviteTTL:       cfg.MemberInviteTTL,
-		FrontendURL:     cfg.FrontendURL,
-		SubscriptionURL: cfg.SubscriptionURL,
-		SupportEmail:    cfg.SupportEmail,
-	})
+	userService := user.NewService(users, sessions, organizations, locations,
+		activityService, provider, mail, tokens, user.Config{
+			AccessTokenTTL:  cfg.JWT.AccessTokenTTL,
+			RefreshTokenTTL: cfg.JWT.RefreshTTL,
+			VerificationTTL: cfg.VerificationTTL,
+			InviteTTL:       cfg.InviteTTL,
+			ResendCooldown:  cfg.ResendCooldown,
+			PublicURL:       cfg.PublicURL,
+			FrontendURL:     cfg.FrontendURL,
+			SupportEmail:    cfg.SupportEmail,
+			SubscriptionURL: cfg.SubscriptionURL,
+		})
 
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()
 
-	// Пересчёт мест не зависит от панели: счётчик расходится из-за сбоев
-	// на нашей стороне, а не из-за Remnawave.
-	go memberService.RunSeatsRecount(workerCtx)
+	go userService.RunSeatsRecount(workerCtx)
 
 	if provider != nil {
-		reconciler := reconcile.New(organizations, members, locations,
-			reconcile.NewStateStore(db), provider, reconcile.Config{
+		reconciler := reconcile.New(organizations, users, locations,
+			reconcile.NewStateStore(db), provider, userService, reconcile.Config{
 				Interval: cfg.Workers.SyncInterval,
 			})
 		go reconciler.Run(workerCtx)
 
-		collector := usage.NewCollector(members, usageStore, provider, usage.Config{
+		collector := usage.NewCollector(users, usageStore, provider, usage.Config{
 			Interval: cfg.Workers.UsageInterval,
 		})
 		go collector.Run(workerCtx)
 	}
 
-	handler := api.New(adminService, locationService, activityService, memberService, api.Config{
+	handler := api.New(userService, locationService, activityService, api.Config{
 		AllowedOrigins:   cfg.HTTP.AllowedOrigins,
 		RequestTimeout:   cfg.HTTP.RequestTimeout,
 		MaxBodyBytes:     cfg.HTTP.MaxBodyBytes,
@@ -219,7 +202,6 @@ func Run() error {
 	}
 
 	stopWorkers()
-	adminService.WaitBackground()
-	memberService.WaitBackground()
+	userService.WaitBackground()
 	return nil
 }

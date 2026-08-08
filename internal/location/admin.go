@@ -33,15 +33,12 @@ type UpsertReq struct {
 	Active        *bool    `json:"active"`
 }
 
-// Admin — каталог локаций глазами администратора: здесь, в отличие от
-// публичного списка, видны теги инбаундов и выключенные локации.
 type AdminView struct {
 	Location
 	Active bool     `json:"active"`
 	Tags   []string `json:"inbound_tags"`
 }
 
-// ListAll возвращает весь каталог, включая выключенные локации.
 func (s *Store) ListAll(ctx context.Context) ([]AdminView, error) {
 	cur, err := s.col.Find(ctx, bson.M{},
 		options.Find().SetSort(bson.D{{Key: "code", Value: 1}}))
@@ -65,8 +62,6 @@ func (s *Store) ListAll(ctx context.Context) ([]AdminView, error) {
 	return out, nil
 }
 
-// Upsert создаёт или обновляет локацию по коду. Код — естественный ключ,
-// на него завязаны организации, поэтому он не меняется.
 func (s *Store) Upsert(ctx context.Context, req UpsertReq, now time.Time) (*AdminView, error) {
 	code, err := validateCode(req.Code)
 	if err != nil {
@@ -122,9 +117,6 @@ func (s *Store) Delete(ctx context.Context, code string) error {
 	return nil
 }
 
-// ValidateCodes проверяет, что все коды есть в каталоге и включены. Возвращает
-// понятную ошибку с перечнем неизвестных: молча урезать набор локаций нельзя,
-// иначе сотрудники останутся без доступа и никто не заметит.
 func (s *Store) ValidateCodes(ctx context.Context, codes []string) ([]string, error) {
 	normalized := make([]string, 0, len(codes))
 	seen := map[string]bool{}
@@ -193,8 +185,6 @@ func validateTags(values []string) ([]string, error) {
 		tags = append(tags, tag)
 	}
 
-	// Локация без тегов не даёт доступа: сквад получится пустым, и сотрудники
-	// подключиться не смогут. Лучше сказать сразу, чем выяснять по жалобам.
 	if len(tags) == 0 {
 		return nil, apperr.Invalid("inbound_tags is required: without it the location grants no access")
 	}

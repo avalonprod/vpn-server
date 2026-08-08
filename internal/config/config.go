@@ -17,8 +17,6 @@ const (
 	envProduction          = "production"
 )
 
-// Ошибки конфигурации собираются все сразу: чинить их по одной, перезапуская
-// контейнер, — худший способ узнать о трёх опечатках подряд.
 type loadError struct {
 	problems []string
 }
@@ -175,8 +173,6 @@ func Load() (*Config, error) {
 		DefaultCurrency: strings.ToUpper(env("DEFAULT_CURRENCY", "USD")),
 	}
 
-	// Подписка по умолчанию отдаётся с того же адреса, что и API. Отдельный
-	// поддомен задаётся явно, когда его заводят.
 	if cfg.SubscriptionURL == "" {
 		cfg.SubscriptionURL = cfg.PublicURL
 	}
@@ -227,8 +223,6 @@ func (c *Config) validate(fail *loadError) {
 		fail.add("%s", err)
 	}
 
-	// Токен без адреса или адрес без токена — почти наверняка недонастройка,
-	// и молча выключенная интеграция обнаружится в худший момент.
 	if c.Remnawave.URL != "" && c.Remnawave.Token == "" {
 		fail.add("REMNAWAVE_TOKEN is required when REMNAWAVE_URL is set")
 	}
@@ -241,8 +235,6 @@ func (c *Config) validate(fail *loadError) {
 		}
 	}
 
-	// В проде «любой источник» и открытая документация — это не значения по
-	// умолчанию, а осознанный выбор, который надо сделать явно.
 	if len(c.HTTP.AllowedOrigins) == 0 {
 		if c.IsProduction() {
 			fail.add("CORS_ALLOWED_ORIGINS is required in production (list of origins or * to allow any)")
@@ -293,8 +285,6 @@ func envList(key string, def []string) []string {
 	return out
 }
 
-// Непонятное значение — это ошибка, а не повод молча взять значение по
-// умолчанию: опечатку в ACCESS_TOKEN_TTL иначе замечают через недели.
 func envInt(key string, def int, fail *loadError) int {
 	raw := strings.TrimSpace(os.Getenv(key))
 	if raw == "" {

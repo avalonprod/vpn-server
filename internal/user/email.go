@@ -1,4 +1,4 @@
-package admin
+package user
 
 import (
 	"bytes"
@@ -79,6 +79,31 @@ func RenderPasswordChangedEmail(data PasswordChangedEmailData) (string, error) {
 	var buf bytes.Buffer
 	if err := passwordChangedTemplate.Execute(&buf, escaped); err != nil {
 		return "", fmt.Errorf("admin: render password changed email: %w", err)
+	}
+	return buf.String(), nil
+}
+
+type SubscriptionEmailData struct {
+	Name             string
+	OrganizationName string
+	ConnectURL       string
+	SupportEmail     string
+}
+
+var subscriptionTemplate = template.Must(
+	template.New("subscription").Parse(templates.Subscription))
+
+func RenderSubscriptionEmail(data SubscriptionEmailData) (string, error) {
+	escaped := SubscriptionEmailData{
+		Name:             html.EscapeString(data.Name),
+		OrganizationName: html.EscapeString(data.OrganizationName),
+		ConnectURL:       html.EscapeString(data.ConnectURL),
+		SupportEmail:     html.EscapeString(data.SupportEmail),
+	}
+
+	var buf bytes.Buffer
+	if err := subscriptionTemplate.Execute(&buf, escaped); err != nil {
+		return "", fmt.Errorf("user: render subscription email: %w", err)
 	}
 	return buf.String(), nil
 }

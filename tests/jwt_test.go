@@ -61,8 +61,6 @@ func TestJWTRejectsForeignSignature(t *testing.T) {
 }
 
 func TestJWTRejectsTokenWithoutExpiration(t *testing.T) {
-	// Токен подписан нашим ключом, но без exp: срок жизни обязателен, иначе
-	// украденный токен работал бы вечно.
 	claims := gojwt.MapClaims{"sub": "admin-id", "iat": time.Now().Unix()}
 	signed, err := gojwt.NewWithClaims(gojwt.SigningMethodHS256, claims).SignedString([]byte(testSecret))
 	if err != nil {
@@ -75,7 +73,6 @@ func TestJWTRejectsTokenWithoutExpiration(t *testing.T) {
 }
 
 func TestJWTRejectsTokenWithoutIssuedAt(t *testing.T) {
-	// Без iat нельзя понять, выдан ли токен до смены пароля.
 	claims := gojwt.MapClaims{"sub": "admin-id", "exp": time.Now().Add(time.Hour).Unix()}
 	signed, err := gojwt.NewWithClaims(gojwt.SigningMethodHS256, claims).SignedString([]byte(testSecret))
 	if err != nil {

@@ -55,8 +55,6 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 	})
 }
 
-// ListByCodes возвращает включённые локации по кодам. Используется сверкой,
-// чтобы собрать теги инбаундов для сквада организации.
 func (s *Store) ListByCodes(ctx context.Context, codes []string) ([]Location, error) {
 	if len(codes) == 0 {
 		return []Location{}, nil

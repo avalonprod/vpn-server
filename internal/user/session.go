@@ -1,4 +1,4 @@
-package admin
+package user
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 
 type sessionDoc struct {
 	ID         bson.ObjectID `bson:"_id,omitempty"`
-	AdminID    bson.ObjectID `bson:"admin_id"`
+	UserID     bson.ObjectID `bson:"user_id"`
 	TokenHash  string        `bson:"token_hash"`
 	UserAgent  string        `bson:"user_agent,omitempty"`
 	IP         string        `bson:"ip,omitempty"`
@@ -26,7 +26,7 @@ type sessionDoc struct {
 func (d sessionDoc) toModel() *Session {
 	return &Session{
 		ID:         d.ID.Hex(),
-		AdminID:    d.AdminID.Hex(),
+		UserID:     d.UserID.Hex(),
 		UserAgent:  d.UserAgent,
 		IP:         d.IP,
 		ExpiresAt:  d.ExpiresAt,
@@ -49,7 +49,6 @@ func (s *SessionStore) EnsureIndexes(ctx context.Context) error {
 			Keys:    bson.D{{Key: "token_hash", Value: 1}},
 			Options: options.Index().SetUnique(true),
 		},
-		{Keys: bson.D{{Key: "admin_id", Value: 1}}},
 		{
 			Keys:    bson.D{{Key: "expires_at", Value: 1}},
 			Options: options.Index().SetExpireAfterSeconds(0),
@@ -58,13 +57,13 @@ func (s *SessionStore) EnsureIndexes(ctx context.Context) error {
 }
 
 func (s *SessionStore) Create(ctx context.Context, session *Session, tokenHash string) error {
-	adminID, err := storage.ObjectID(session.AdminID)
+	userID, err := storage.ObjectID(session.UserID)
 	if err != nil {
 		return err
 	}
 
 	res, err := s.col.InsertOne(ctx, sessionDoc{
-		AdminID:    adminID,
+		UserID:     userID,
 		TokenHash:  tokenHash,
 		UserAgent:  session.UserAgent,
 		IP:         session.IP,
@@ -82,9 +81,6 @@ func (s *SessionStore) Create(ctx context.Context, session *Session, tokenHash s
 	return nil
 }
 
-// Rotate обменивает refresh-токен на новый одной атомарной операцией: тот, кто
-// пришёл со старым токеном, либо получает обновлённую сессию, либо не получает
-// ничего. Два параллельных запроса с одним токеном не создадут две сессии.
 func (s *SessionStore) Rotate(ctx context.Context, oldHash, newHash string, expiresAt, now time.Time) (*Session, error) {
 	if oldHash == "" {
 		return nil, storage.ErrNotFound
@@ -121,26 +117,26 @@ func (s *SessionStore) DeleteByToken(ctx context.Context, tokenHash string) erro
 	return nil
 }
 
-func (s *SessionStore) DeleteByAdmin(ctx context.Context, adminID string) error {
-	parsed, err := storage.ObjectID(adminID)
+func (s *SessionStore) DeleteByUser(ctx context.Context, userID string) error {
+	parsed, err := storage.ObjectID(userID)
 	if err != nil {
 		return err
 	}
 
-	if _, err := s.col.DeleteMany(ctx, bson.M{"admin_id": parsed}); err != nil {
-		return fmt.Errorf("session: delete by admin: %w", err)
+	if _, err := s.col.DeleteMany(ctx, bson.M{"user_id": parsed}); err != nil {
+		return fmt.Errorf("session: delete by user: %w", err)
 	}
 	return nil
 }
 
-func (s *SessionStore) ListByAdmin(ctx context.Context, adminID string, now time.Time) ([]Session, error) {
-	parsed, err := storage.ObjectID(adminID)
+func (s *SessionStore) ListByAdmin(ctx context.Context, userID string, now time.Time) ([]Session, error) {
+	parsed, err := storage.ObjectID(userID)
 	if err != nil {
 		return nil, err
 	}
 
 	cur, err := s.col.Find(ctx,
-		bson.M{"admin_id": parsed, "expires_at": bson.M{"$gt": now}},
+		bson.M{"user_id": parsed, "expires_at": bson.M{"$gt": now}},
 		options.Find().SetSort(bson.D{{Key: "last_used_at", Value: -1}}))
 	if err != nil {
 		return nil, fmt.Errorf("session: list: %w", err)

@@ -74,11 +74,8 @@ func writeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, apperr.ErrNoSeats):
 		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrNoSeats.Error()})
 	case errors.Is(err, apperr.ErrSubscriptionNotReady):
-		// 503: состояние временное, клиенту имеет смысл повторить.
 		w.Header().Set("Retry-After", "60")
 		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: apperr.ErrSubscriptionNotReady.Error()})
-	case errors.Is(err, apperr.ErrEmailTaken):
-		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrEmailTaken.Error()})
 	case errors.Is(err, apperr.ErrVerificationInvalid):
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: apperr.ErrVerificationInvalid.Error()})
 	default:

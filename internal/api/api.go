@@ -9,9 +9,8 @@ import (
 	"github.com/go-chi/cors"
 
 	"github.com/spaceszone/vpn-server/internal/activity"
-	"github.com/spaceszone/vpn-server/internal/admin"
 	"github.com/spaceszone/vpn-server/internal/location"
-	"github.com/spaceszone/vpn-server/internal/member"
+	"github.com/spaceszone/vpn-server/internal/user"
 )
 
 type Config struct {
@@ -23,31 +22,25 @@ type Config struct {
 	ExposeDocs       bool
 }
 
-// Частота запросов к чувствительным ручкам: burst — сколько можно подряд,
-// per — как быстро восстанавливается право на следующую попытку.
 var (
-	limitLogin    = rateLimit{burst: 10, per: 20 * time.Second}
-	limitRegister = rateLimit{burst: 5, per: 2 * time.Minute}
-	limitResend   = rateLimit{burst: 5, per: time.Minute}
-	limitInvite   = rateLimit{burst: 20, per: 30 * time.Second}
-	limitAccept   = rateLimit{burst: 10, per: time.Minute}
-	limitJoin     = rateLimit{burst: 10, per: time.Minute}
-	// Подписку клиент дёргает сам при каждом обновлении, поэтому лимит выше:
-	// он защищает от перебора токенов, а не от нормальной работы.
+	limitLogin        = rateLimit{burst: 10, per: 20 * time.Second}
+	limitRegister     = rateLimit{burst: 5, per: 2 * time.Minute}
+	limitResend       = rateLimit{burst: 5, per: time.Minute}
+	limitInvite       = rateLimit{burst: 20, per: 30 * time.Second}
+	limitAccept       = rateLimit{burst: 10, per: time.Minute}
 	limitSubscription = rateLimit{burst: 60, per: 10 * time.Second}
 )
 
 type API struct {
-	admins       *admin.Service
+	users        *user.Service
 	locations    *location.Service
 	activity     *activity.Service
-	members      *member.Service
 	cfg          Config
 	loginByEmail *limiter
 }
 
-func New(admins *admin.Service, locations *location.Service, activityLog *activity.Service,
-	members *member.Service, cfg Config) *API {
+func New(users *user.Service, locations *location.Service,
+	activityLog *activity.Service, cfg Config) *API {
 	if len(cfg.AllowedOrigins) == 0 {
 		cfg.AllowedOrigins = []string{"*"}
 	}
@@ -59,10 +52,9 @@ func New(admins *admin.Service, locations *location.Service, activityLog *activi
 	}
 
 	return &API{
-		admins:       admins,
+		users:        users,
 		locations:    locations,
 		activity:     activityLog,
-		members:      members,
 		cfg:          cfg,
 		loginByEmail: newLimiter(10, 30*time.Second),
 	}
@@ -72,8 +64,6 @@ func (a *API) Router() http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
-	// Заголовкам X-Forwarded-For можно верить только за своим обратным прокси:
-	// иначе клиент подделает адрес и обойдёт ограничение частоты.
 	if a.cfg.TrustProxy {
 		r.Use(middleware.RealIP)
 	}
@@ -99,15 +89,12 @@ func (a *API) Router() http.Handler {
 		r.Get("/docs", a.swaggerUI)
 	}
 
-	// Публичные маршруты сотрудника. Вне /api/v1: по ним ходят не клиенты
-	// нашего API, а человек из письма и приложение VPN.
-	if a.members != nil {
-		r.Get("/join/{token}", a.limit("join", limitJoin, a.joinMember))
-		r.Get("/s/{token}", a.limit("subscription", limitSubscription, a.subscription))
-	}
+	r.Get("/s/{token}", a.limit("subscription", limitSubscription, a.subscription))
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Get("/locations", a.listLocations)
+
+		r.Get("/connection/{token}", a.limit("connection", limitSubscription, a.connection))
 
 		r.Route("/auth", func(r chi.Router) {
 			r.Post("/register", a.limit("register", limitRegister, a.register))
@@ -125,43 +112,29 @@ func (a *API) Router() http.Handler {
 			r.Get("/me", a.me)
 			r.Patch("/me", a.updateProfile)
 			r.Post("/me/password", a.updatePassword)
+			r.Get("/me/connection", a.myConnection)
 			r.Get("/me/sessions", a.listSessions)
 			r.Delete("/me/sessions", a.revokeSessions)
 			r.Patch("/organization", a.updateOrganization)
 			r.Get("/activity", a.listActivity)
-			r.Get("/permissions", a.listPermissions)
 
-			if a.members != nil {
-				r.Route("/vpn", func(r chi.Router) {
-					r.Get("/status", a.vpnStatus)
-					r.Get("/inbounds", a.listInbounds)
-					r.Get("/locations", a.listAllLocations)
-					r.Put("/locations", a.upsertLocation)
-					r.Delete("/locations/{code}", a.deleteLocation)
-				})
-				r.Put("/organization/locations", a.setOrganizationLocations)
+			r.Route("/vpn", func(r chi.Router) {
+				r.Get("/status", a.vpnStatus)
+				r.Get("/inbounds", a.listInbounds)
+				r.Get("/locations", a.listAllLocations)
+				r.Put("/locations", a.upsertLocation)
+				r.Delete("/locations/{code}", a.deleteLocation)
+			})
+			r.Put("/organization/locations", a.setOrganizationLocations)
 
-				r.Route("/members", func(r chi.Router) {
-					r.Get("/", a.listMembers)
-					r.Post("/", a.limit("member-create", limitInvite, a.createMember))
-					r.Get("/{id}", a.getMember)
-					r.Patch("/{id}", a.updateMember)
-					r.Delete("/{id}", a.deleteMember)
-					r.Post("/{id}/invite", a.limit("member-invite", limitInvite, a.resendMemberInvite))
-					r.Post("/{id}/subscription/rotate", a.rotateMemberSubscription)
-				})
-			}
-
-			r.Route("/admins", func(r chi.Router) {
-				r.Get("/", a.listAdmins)
-				r.Patch("/{id}", a.updateAdminPermissions)
-				r.Delete("/{id}", a.deleteAdmin)
-
-				r.Route("/invites", func(r chi.Router) {
-					r.Get("/", a.listInvites)
-					r.Post("/", a.limit("invite-create", limitInvite, a.createInvite))
-					r.Delete("/{id}", a.revokeInvite)
-				})
+			r.Route("/users", func(r chi.Router) {
+				r.Get("/", a.listUsers)
+				r.Post("/", a.limit("user-create", limitInvite, a.createUser))
+				r.Get("/{id}", a.getUser)
+				r.Patch("/{id}", a.updateUser)
+				r.Delete("/{id}", a.deleteUser)
+				r.Post("/{id}/invite", a.limit("user-invite", limitInvite, a.resendUserInvite))
+				r.Post("/{id}/subscription/rotate", a.rotateUserSubscription)
 			})
 		})
 	})

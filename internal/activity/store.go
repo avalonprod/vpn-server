@@ -57,24 +57,6 @@ func NewStore(db *mongo.Database, retention time.Duration) *Store {
 
 func (s *Store) EnsureIndexes(ctx context.Context) error {
 	return storage.EnsureIndexes(ctx, s.col, "activity", []mongo.IndexModel{
-		// _id в ключах обязателен: он же участвует в сортировке, и без него
-		// Mongo не может отдать страницу по индексу и сортирует всю выборку
-		// в памяти — на 200 тысячах записей это 400 мс вместо 4 мс.
-		{
-			Keys: bson.D{
-				{Key: "organization_id", Value: 1},
-				{Key: "created_at", Value: -1},
-				{Key: "_id", Value: -1},
-			},
-		},
-		{
-			Keys: bson.D{
-				{Key: "organization_id", Value: 1},
-				{Key: "type", Value: 1},
-				{Key: "created_at", Value: -1},
-				{Key: "_id", Value: -1},
-			},
-		},
 		{
 			Keys:    bson.D{{Key: "created_at", Value: 1}},
 			Options: options.Index().SetExpireAfterSeconds(int32(s.retention.Seconds())),
@@ -120,10 +102,6 @@ func (s *Store) List(ctx context.Context, params ListParams) ([]Entry, int64, er
 		filter["type"] = string(params.Type)
 	}
 	if params.Query != "" {
-		// Поиск идёт по одному заранее собранному полю вместо $or по четырём:
-		// то же самое совпадение по подстроке, но регулярное выражение
-		// прикладывается один раз, а не четыре. Метасимволы экранируются,
-		// поэтому пользовательский ввод ищется буквально.
 		filter["search"] = bson.Regex{Pattern: regexp.QuoteMeta(strings.ToLower(params.Query))}
 	}
 
@@ -153,8 +131,6 @@ func (s *Store) List(ctx context.Context, params ListParams) ([]Entry, int64, er
 	return entries, total, nil
 }
 
-// searchText — то, по чему идёт поиск: все видимые поля записи одной строкой в
-// нижнем регистре. Собирается при записи, чтобы не платить за это при чтении.
 func searchText(entry Entry) string {
 	return strings.ToLower(strings.Join([]string{
 		entry.Action,

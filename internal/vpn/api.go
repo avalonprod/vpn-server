@@ -8,12 +8,6 @@ import (
 	"time"
 )
 
-// Типы ответов панели. Описаны только те поля, которые нам действительно
-// нужны: всё остальное игнорируется. Это главное отличие от генерации по
-// спецификации — панель может добавлять и убирать поля, менять формат ошибок
-// и версию, а интеграция продолжает работать, пока на месте нужные нам поля.
-
-// Ответы панели завёрнуты в общий конверт {"response": ...}.
 type envelope[T any] struct {
 	Response T `json:"response"`
 }
@@ -61,9 +55,6 @@ type userDTO struct {
 	Traffic           userTrafficDTO `json:"userTraffic"`
 }
 
-// createUserReq и updateUserReq различаются одним: при обновлении обязателен
-// uuid, а username менять нельзя. Держим их раздельно, чтобы случайно не
-// отправить панели поле, которого она в этом запросе не ждёт.
 type createUserReq struct {
 	Username     string   `json:"username"`
 	Status       string   `json:"status"`
@@ -92,8 +83,6 @@ type updateSquadReq struct {
 	Inbounds []string `json:"inbounds"`
 }
 
-// Статусы пользователя в панели. LIMITED и EXPIRED панель выставляет сама,
-// когда исчерпан лимит или истёк срок, — возвращать такого в ACTIVE не нужно.
 const (
 	statusActive   = "ACTIVE"
 	statusDisabled = "DISABLED"
@@ -108,9 +97,6 @@ func statusFor(enabled bool) string {
 	return statusDisabled
 }
 
-// flexInt читает число, даже если панель прислала его строкой, дробным или
-// null. Разные версии Remnawave отдают счётчики то числом, то строкой —
-// строгий int64 на этом ломается, а нам важно только значение.
 type flexInt int64
 
 func (f *flexInt) UnmarshalJSON(data []byte) error {
@@ -120,7 +106,6 @@ func (f *flexInt) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 
-	// Строку разворачиваем и разбираем как число.
 	if trimmed[0] == '"' {
 		var text string
 		if err := json.Unmarshal(trimmed, &text); err != nil {
@@ -145,9 +130,6 @@ func (f *flexInt) UnmarshalJSON(data []byte) error {
 func (f flexInt) Int64() int64 { return int64(f) }
 func (f flexInt) Int() int     { return int(f) }
 
-// flexTime принимает время в нескольких раскладках: панель отдаёт RFC 3339,
-// но с миллисекундами и без, с Z и со смещением. Пустое значение и null
-// означают «не задано».
 type flexTime struct{ time.Time }
 
 var timeLayouts = []string{
@@ -183,8 +165,6 @@ func (f *flexTime) UnmarshalJSON(data []byte) error {
 	return fmt.Errorf("vpn: cannot parse time %q", text)
 }
 
-// Панель принимает время в RFC 3339. Отдаём его же, без наносекунд:
-// лишняя точность ничего не меняет, а читаемость логов портит.
 func formatTime(value time.Time) string {
 	return value.UTC().Truncate(time.Second).Format(time.RFC3339)
 }

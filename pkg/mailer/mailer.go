@@ -47,9 +47,6 @@ func (c Config) implicitTLS() bool {
 
 func (c Config) Enabled() bool { return c.Host != "" }
 
-// requireTLS: раз настроены учётные данные, отправлять их открытым текстом
-// нельзя ни при каких обстоятельствах. Явный SMTP_TLS=starttls тоже означает
-// требование шифрования, а не пожелание.
 func (c Config) requireTLS() bool {
 	return c.Password != "" || c.TLS == TLSStartTLS
 }
@@ -79,8 +76,6 @@ func New(cfg Config) *Mailer {
 
 func (m *Mailer) Send(ctx context.Context, to, subject, htmlBody string) error {
 	if !m.cfg.Enabled() {
-		// Тело письма в лог не попадает: там ссылки активации и приглашений,
-		// то есть действующие одноразовые токены.
 		slog.Warn("smtp is not configured, email was not sent", "to", to, "subject", subject)
 		return nil
 	}
@@ -143,9 +138,6 @@ func (m *Mailer) send(ctx context.Context, to string, msg []byte) error {
 			}
 			encrypted = true
 		case m.cfg.requireTLS():
-			// Сервер не предложил STARTTLS. Это либо действительно открытый
-			// сервер, либо посредник вырезал расширение из ответа EHLO — в обоих
-			// случаях учётные данные и письмо ушли бы открытым текстом.
 			return errors.New("server does not support STARTTLS and credentials must not be sent in clear text")
 		}
 	}
@@ -190,8 +182,6 @@ func encodeHeader(value string) string {
 	return mime.QEncoding.Encode("utf-8", value)
 }
 
-// validateAddress отсекает перевод строки в адресе: иначе значение попадает в
-// заголовок письма и позволяет дописать свои — например скрытых получателей.
 func validateAddress(address string) error {
 	if address == "" {
 		return errors.New("empty recipient address")

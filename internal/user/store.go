@@ -1,0 +1,701 @@
+package user
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	"github.com/spaceszone/vpn-server/internal/storage"
+)
+
+type doc struct {
+	ID                bson.ObjectID `bson:"_id,omitempty"`
+	OrganizationID    bson.ObjectID `bson:"organization_id"`
+	Name              string        `bson:"name"`
+	Email             string        `bson:"email"`
+	EmailLC           string        `bson:"email_lc"`
+	Role              string        `bson:"role"`
+	Status            string        `bson:"status"`
+	PasswordHash      string        `bson:"password_hash,omitempty"`
+	AcceptedTerms     bool          `bson:"accepted_terms"`
+	EmailVerified     bool          `bson:"email_verified"`
+	VerifiedAt        *time.Time    `bson:"verified_at"`
+	LastVisitAt       *time.Time    `bson:"last_visit_at,omitempty"`
+	PasswordChangedAt time.Time     `bson:"password_changed_at"`
+
+	DeviceLimit        int        `bson:"device_limit"`
+	RemnawaveUUID      string     `bson:"rw_uuid,omitempty"`
+	RemnawaveShortUUID string     `bson:"rw_short_uuid,omitempty"`
+	RemnawaveUsername  string     `bson:"rw_username,omitempty"`
+	SubToken           string     `bson:"sub_token,omitempty"`
+	SubTokenAt         *time.Time `bson:"sub_token_at,omitempty"`
+	LastCounterBytes   int64      `bson:"last_counter_bytes"`
+	LastSampledAt      *time.Time `bson:"last_sampled_at,omitempty"`
+	WelcomeSentAt      *time.Time `bson:"welcome_sent_at,omitempty"`
+
+	Dirty     bool       `bson:"dirty"`
+	DirtyAt   *time.Time `bson:"dirty_at,omitempty"`
+	CreatedAt time.Time  `bson:"created_at"`
+	UpdatedAt time.Time  `bson:"updated_at"`
+}
+
+func (d doc) toModel() *User {
+	return &User{
+		ID:                 d.ID.Hex(),
+		OrganizationID:     d.OrganizationID.Hex(),
+		Name:               d.Name,
+		Email:              d.Email,
+		EmailLC:            d.EmailLC,
+		Role:               Role(d.Role),
+		Status:             Status(d.Status),
+		PasswordHash:       d.PasswordHash,
+		AcceptedTerms:      d.AcceptedTerms,
+		EmailVerified:      d.EmailVerified,
+		VerifiedAt:         d.VerifiedAt,
+		LastVisitAt:        d.LastVisitAt,
+		PasswordChangedAt:  d.PasswordChangedAt,
+		DeviceLimit:        d.DeviceLimit,
+		RemnawaveUUID:      d.RemnawaveUUID,
+		RemnawaveShortUUID: d.RemnawaveShortUUID,
+		RemnawaveUsername:  d.RemnawaveUsername,
+		SubToken:           d.SubToken,
+		SubTokenAt:         d.SubTokenAt,
+		LastCounterBytes:   d.LastCounterBytes,
+		LastSampledAt:      d.LastSampledAt,
+		WelcomeSentAt:      d.WelcomeSentAt,
+		Dirty:              d.Dirty,
+		DirtyAt:            d.DirtyAt,
+		CreatedAt:          d.CreatedAt,
+		UpdatedAt:          d.UpdatedAt,
+	}
+}
+
+type verificationDoc struct {
+	UserID    bson.ObjectID `bson:"user_id"`
+	TokenHash string        `bson:"token_hash"`
+	ExpiresAt time.Time     `bson:"expires_at"`
+	SentAt    time.Time     `bson:"sent_at"`
+	CreatedAt time.Time     `bson:"created_at"`
+}
+
+func (d verificationDoc) toModel() *Verification {
+	return &Verification{
+		UserID:    d.UserID.Hex(),
+		TokenHash: d.TokenHash,
+		ExpiresAt: d.ExpiresAt,
+		SentAt:    d.SentAt,
+		CreatedAt: d.CreatedAt,
+	}
+}
+
+type inviteDoc struct {
+	ID        bson.ObjectID `bson:"_id,omitempty"`
+	UserID    bson.ObjectID `bson:"user_id"`
+	TokenHash string        `bson:"token_hash"`
+	ExpiresAt time.Time     `bson:"expires_at"`
+	CreatedAt time.Time     `bson:"created_at"`
+}
+
+func (d inviteDoc) toModel() *Invite {
+	return &Invite{
+		ID:        d.ID.Hex(),
+		UserID:    d.UserID.Hex(),
+		TokenHash: d.TokenHash,
+		ExpiresAt: d.ExpiresAt,
+		CreatedAt: d.CreatedAt,
+	}
+}
+
+type Store struct {
+	users         *mongo.Collection
+	verifications *mongo.Collection
+	invites       *mongo.Collection
+}
+
+func NewStore(db *mongo.Database) *Store {
+	return &Store{
+		users:         db.Collection("users"),
+		verifications: db.Collection("verifications"),
+		invites:       db.Collection("invites"),
+	}
+}
+
+func (s *Store) EnsureIndexes(ctx context.Context) error {
+	if err := storage.EnsureIndexes(ctx, s.users, "user", []mongo.IndexModel{
+		{
+			Keys:    bson.D{{Key: "email", Value: 1}},
+			Options: options.Index().SetUnique(true),
+		},
+		{
+			Keys:    bson.D{{Key: "email_lc", Value: 1}},
+			Options: options.Index().SetUnique(true),
+		},
+		{
+			Keys: bson.D{{Key: "sub_token", Value: 1}},
+			Options: options.Index().SetUnique(true).
+				SetPartialFilterExpression(bson.M{"sub_token": bson.M{"$type": "string"}}),
+		},
+		{
+			Keys: bson.D{{Key: "rw_username", Value: 1}},
+			Options: options.Index().SetUnique(true).
+				SetPartialFilterExpression(bson.M{"rw_username": bson.M{"$type": "string"}}),
+		},
+	}); err != nil {
+		return err
+	}
+
+	if err := storage.EnsureIndexes(ctx, s.verifications, "verification", []mongo.IndexModel{
+		{
+			Keys:    bson.D{{Key: "token_hash", Value: 1}},
+			Options: options.Index().SetUnique(true),
+		},
+		{
+			Keys:    bson.D{{Key: "user_id", Value: 1}},
+			Options: options.Index().SetUnique(true),
+		},
+		{
+			Keys:    bson.D{{Key: "expires_at", Value: 1}},
+			Options: options.Index().SetExpireAfterSeconds(0),
+		},
+	}); err != nil {
+		return err
+	}
+
+	return storage.EnsureIndexes(ctx, s.invites, "invite", []mongo.IndexModel{
+		{
+			Keys:    bson.D{{Key: "token_hash", Value: 1}},
+			Options: options.Index().SetUnique(true),
+		},
+		{
+			Keys:    bson.D{{Key: "expires_at", Value: 1}},
+			Options: options.Index().SetExpireAfterSeconds(0),
+		},
+	})
+}
+
+func (s *Store) Create(ctx context.Context, a *User) error {
+	id, err := storage.ObjectID(a.ID)
+	if err != nil {
+		return err
+	}
+	orgID, err := storage.ObjectID(a.OrganizationID)
+	if err != nil {
+		return err
+	}
+
+	if _, err := s.users.InsertOne(ctx, doc{
+		ID:                id,
+		OrganizationID:    orgID,
+		Name:              a.Name,
+		Email:             a.Email,
+		EmailLC:           a.EmailLC,
+		Role:              string(a.Role),
+		Status:            string(a.Status),
+		PasswordHash:      a.PasswordHash,
+		AcceptedTerms:     a.AcceptedTerms,
+		EmailVerified:     a.EmailVerified,
+		VerifiedAt:        a.VerifiedAt,
+		PasswordChangedAt: a.PasswordChangedAt,
+		DeviceLimit:       a.DeviceLimit,
+		SubToken:          a.SubToken,
+		SubTokenAt:        a.SubTokenAt,
+		Dirty:             a.Dirty,
+		DirtyAt:           a.DirtyAt,
+		CreatedAt:         a.CreatedAt,
+		UpdatedAt:         a.UpdatedAt,
+	}); err != nil {
+		if storage.IsDuplicate(err) {
+			return storage.ErrDuplicate
+		}
+		return fmt.Errorf("admin: create: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) GetByID(ctx context.Context, id string) (*User, error) {
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return nil, err
+	}
+	return s.findOne(ctx, bson.M{"_id": parsed})
+}
+
+func (s *Store) GetByEmail(ctx context.Context, email string) (*User, error) {
+	return s.findOne(ctx, bson.M{"email_lc": email})
+}
+
+func (s *Store) GetBySubToken(ctx context.Context, token string) (*User, error) {
+	if token == "" {
+		return nil, storage.ErrNotFound
+	}
+	return s.findOne(ctx, bson.M{"sub_token": token})
+}
+
+func (s *Store) TouchLastVisit(ctx context.Context, id string, now time.Time) error {
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return err
+	}
+
+	if _, err := s.users.UpdateOne(ctx, bson.M{"_id": parsed},
+		bson.M{"$set": bson.M{"last_visit_at": now}}); err != nil {
+		return fmt.Errorf("admin: touch last visit: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) UpdateName(ctx context.Context, id, name string, now time.Time) error {
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return err
+	}
+
+	res, err := s.users.UpdateOne(ctx, bson.M{"_id": parsed}, bson.M{"$set": bson.M{
+		"name":       name,
+		"updated_at": now,
+	}})
+	if err != nil {
+		return fmt.Errorf("admin: update name: %w", err)
+	}
+	if res.MatchedCount == 0 {
+		return storage.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) UpdatePassword(ctx context.Context, id, passwordHash string, now time.Time) error {
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return err
+	}
+
+	res, err := s.users.UpdateOne(ctx, bson.M{"_id": parsed}, bson.M{"$set": bson.M{
+		"password_hash":       passwordHash,
+		"password_changed_at": now,
+		"updated_at":          now,
+	}})
+	if err != nil {
+		return fmt.Errorf("admin: update password: %w", err)
+	}
+	if res.MatchedCount == 0 {
+		return storage.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) MarkVerified(ctx context.Context, id string, now time.Time) error {
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return err
+	}
+
+	res, err := s.users.UpdateOne(ctx, bson.M{"_id": parsed}, bson.M{"$set": bson.M{
+		"email_verified": true,
+		"verified_at":    now,
+		"updated_at":     now,
+	}})
+	if err != nil {
+		return fmt.Errorf("admin: mark verified: %w", err)
+	}
+	if res.MatchedCount == 0 {
+		return storage.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) Delete(ctx context.Context, id string) error {
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return err
+	}
+
+	res, err := s.users.DeleteOne(ctx, bson.M{"_id": parsed})
+	if err != nil {
+		return fmt.Errorf("admin: delete: %w", err)
+	}
+	if res.DeletedCount == 0 {
+		return storage.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) UpsertVerification(ctx context.Context, v *Verification) error {
+	userID, err := storage.ObjectID(v.UserID)
+	if err != nil {
+		return err
+	}
+
+	if _, err := s.verifications.UpdateOne(ctx,
+		bson.M{"user_id": userID},
+		bson.M{
+			"$set": bson.M{
+				"token_hash": v.TokenHash,
+				"expires_at": v.ExpiresAt,
+				"sent_at":    v.SentAt,
+			},
+			"$setOnInsert": bson.M{"created_at": v.CreatedAt},
+		},
+		options.UpdateOne().SetUpsert(true)); err != nil {
+		return fmt.Errorf("verification: upsert: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) GetVerification(ctx context.Context, adminID string) (*Verification, error) {
+	parsed, err := storage.ObjectID(adminID)
+	if err != nil {
+		return nil, err
+	}
+
+	var d verificationDoc
+	if err := s.verifications.FindOne(ctx, bson.M{"user_id": parsed}).Decode(&d); err != nil {
+		return nil, storage.Decoded(err, "get verification")
+	}
+	return d.toModel(), nil
+}
+
+func (s *Store) ConsumeVerification(ctx context.Context, tokenHash string, now time.Time) (*Verification, error) {
+	if tokenHash == "" {
+		return nil, storage.ErrNotFound
+	}
+
+	var d verificationDoc
+	err := s.verifications.FindOneAndDelete(ctx, bson.M{
+		"token_hash": tokenHash,
+		"expires_at": bson.M{"$gt": now},
+	}).Decode(&d)
+	if err != nil {
+		return nil, storage.Decoded(err, "consume verification")
+	}
+	return d.toModel(), nil
+}
+
+func (s *Store) CreateInvite(ctx context.Context, invite *Invite) error {
+	id, err := storage.ObjectID(invite.ID)
+	if err != nil {
+		return err
+	}
+	userID, err := storage.ObjectID(invite.UserID)
+	if err != nil {
+		return err
+	}
+
+	if _, err := s.invites.InsertOne(ctx, inviteDoc{
+		ID:        id,
+		UserID:    userID,
+		TokenHash: invite.TokenHash,
+		ExpiresAt: invite.ExpiresAt,
+		CreatedAt: invite.CreatedAt,
+	}); err != nil {
+		return fmt.Errorf("invite: create: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) DeleteInvites(ctx context.Context, userID string) error {
+	parsed, err := storage.ObjectID(userID)
+	if err != nil {
+		return err
+	}
+
+	if _, err := s.invites.DeleteMany(ctx, bson.M{"user_id": parsed}); err != nil {
+		return fmt.Errorf("invite: delete: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) Activate(ctx context.Context, id, name, passwordHash string, now time.Time) error {
+	return s.patch(ctx, id, bson.M{"$set": bson.M{
+		"name":                name,
+		"password_hash":       passwordHash,
+		"password_changed_at": now,
+		"status":              string(StatusActive),
+		"email_verified":      true,
+		"verified_at":         now,
+		"updated_at":          now,
+		"dirty":               true,
+		"dirty_at":            now,
+	}})
+}
+
+func (s *Store) MarkWelcomeSent(ctx context.Context, id string, now time.Time) error {
+	return s.patch(ctx, id, bson.M{"$set": bson.M{"welcome_sent_at": now}})
+}
+
+func (s *Store) GetInviteByTokenHash(ctx context.Context, tokenHash string, now time.Time) (*Invite, error) {
+	if tokenHash == "" {
+		return nil, storage.ErrNotFound
+	}
+
+	var d inviteDoc
+	err := s.invites.FindOne(ctx, bson.M{
+		"token_hash": tokenHash,
+		"expires_at": bson.M{"$gt": now},
+	}).Decode(&d)
+	if err != nil {
+		return nil, storage.Decoded(err, "get invite")
+	}
+	return d.toModel(), nil
+}
+
+func (s *Store) DeleteInvite(ctx context.Context, id string) (*Invite, error) {
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return nil, err
+	}
+
+	var d inviteDoc
+	if err := s.invites.FindOneAndDelete(ctx, bson.M{"_id": parsed}).Decode(&d); err != nil {
+		return nil, storage.Decoded(err, "delete invite")
+	}
+	return d.toModel(), nil
+}
+
+func (s *Store) patch(ctx context.Context, id string, change bson.M) error {
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return err
+	}
+
+	res, err := s.users.UpdateOne(ctx, bson.M{"_id": parsed}, change)
+	if err != nil {
+		if storage.IsDuplicate(err) {
+			return storage.ErrDuplicate
+		}
+		return fmt.Errorf("user: update: %w", err)
+	}
+	if res.MatchedCount == 0 {
+		return storage.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) findOne(ctx context.Context, filter bson.M) (*User, error) {
+	var d doc
+	if err := s.users.FindOne(ctx, filter).Decode(&d); err != nil {
+		return nil, storage.Decoded(err, "get admin")
+	}
+	return d.toModel(), nil
+}
+
+func (s *Store) List(ctx context.Context, params ListParams) ([]User, int64, error) {
+	orgID, err := storage.ObjectID(params.OrganizationID)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	filter := bson.M{"organization_id": orgID}
+	if params.Status != "" {
+		filter["status"] = string(params.Status)
+	} else {
+		filter["status"] = bson.M{"$ne": string(StatusRemoved)}
+	}
+	if params.Role != "" {
+		filter["role"] = string(params.Role)
+	}
+	if params.Query != "" {
+		pattern := bson.Regex{Pattern: regexp.QuoteMeta(strings.ToLower(params.Query))}
+		filter["$or"] = []bson.M{{"email_lc": pattern}, {"name": pattern}}
+	}
+
+	total, err := s.users.CountDocuments(ctx, filter)
+	if err != nil {
+		return nil, 0, fmt.Errorf("user: count: %w", err)
+	}
+
+	cur, err := s.users.Find(ctx, filter,
+		options.Find().
+			SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}).
+			SetSkip(int64((params.Page-1)*params.PerPage)).
+			SetLimit(int64(params.PerPage)))
+	if err != nil {
+		return nil, 0, fmt.Errorf("user: list: %w", err)
+	}
+
+	var docs []doc
+	if err := cur.All(ctx, &docs); err != nil {
+		return nil, 0, fmt.Errorf("user: list: %w", err)
+	}
+
+	users := make([]User, 0, len(docs))
+	for _, d := range docs {
+		users = append(users, *d.toModel())
+	}
+	return users, total, nil
+}
+
+func (s *Store) CountProvisioned(ctx context.Context, orgID string) (total, provisioned int64, err error) {
+	parsed, err := storage.ObjectID(orgID)
+	if err != nil {
+		return 0, 0, err
+	}
+
+	live := bson.M{"organization_id": parsed, "status": bson.M{"$ne": string(StatusRemoved)}}
+
+	total, err = s.users.CountDocuments(ctx, live)
+	if err != nil {
+		return 0, 0, fmt.Errorf("user: count: %w", err)
+	}
+
+	provisioned, err = s.users.CountDocuments(ctx,
+		bson.M{"organization_id": parsed, "status": bson.M{"$ne": string(StatusRemoved)},
+			"rw_uuid": bson.M{"$exists": true, "$ne": ""}})
+	if err != nil {
+		return 0, 0, fmt.Errorf("user: count provisioned: %w", err)
+	}
+	return total, provisioned, nil
+}
+
+func (s *Store) CountActive(ctx context.Context, orgID string) (int64, error) {
+	parsed, err := storage.ObjectID(orgID)
+	if err != nil {
+		return 0, err
+	}
+
+	count, err := s.users.CountDocuments(ctx,
+		bson.M{"organization_id": parsed, "status": bson.M{"$ne": string(StatusRemoved)}})
+	if err != nil {
+		return 0, fmt.Errorf("user: count active: %w", err)
+	}
+	return count, nil
+}
+
+func (s *Store) Update(ctx context.Context, id string, fields bson.M, now time.Time) error {
+	fields["updated_at"] = now
+	fields["dirty"] = true
+	fields["dirty_at"] = now
+	return s.patch(ctx, id, bson.M{"$set": fields})
+}
+
+func (s *Store) SetProvisioned(ctx context.Context, id, rwUUID, rwShortUUID, rwUsername string, now time.Time) error {
+	return s.patch(ctx, id, bson.M{"$set": bson.M{
+		"rw_uuid":       rwUUID,
+		"rw_short_uuid": rwShortUUID,
+		"rw_username":   rwUsername,
+		"synced_at":     now,
+	}})
+}
+
+func (s *Store) ClearProvisioned(ctx context.Context, id string, now time.Time) error {
+	return s.patch(ctx, id, bson.M{
+		"$unset": bson.M{"rw_uuid": "", "rw_short_uuid": "", "rw_username": "",
+			"sub_token": "", "sub_token_at": ""},
+		"$set": bson.M{"synced_at": now, "updated_at": now},
+	})
+}
+
+func (s *Store) SetSubToken(ctx context.Context, id, token string, now time.Time) error {
+	return s.patch(ctx, id, bson.M{"$set": bson.M{
+		"sub_token":    token,
+		"sub_token_at": now,
+		"updated_at":   now,
+	}})
+}
+
+func (s *Store) SetUsageCursor(ctx context.Context, id string, counter int64, now time.Time) error {
+	return s.patch(ctx, id, bson.M{"$set": bson.M{
+		"last_counter_bytes": counter,
+		"last_sampled_at":    now,
+	}})
+}
+
+func (s *Store) ClaimDirty(ctx context.Context, now time.Time) (*User, error) {
+	var d doc
+	err := s.users.FindOneAndUpdate(ctx,
+		bson.M{"dirty": true},
+		bson.M{"$set": bson.M{"dirty": false, "claimed_at": now}},
+		options.FindOneAndUpdate().
+			SetSort(bson.D{{Key: "dirty_at", Value: 1}}).
+			SetReturnDocument(options.After),
+	).Decode(&d)
+	if err != nil {
+		return nil, storage.Decoded(err, "claim dirty user")
+	}
+	return d.toModel(), nil
+}
+
+func (s *Store) MarkDirty(ctx context.Context, id string, now time.Time) error {
+	return s.patch(ctx, id, bson.M{"$set": bson.M{"dirty": true, "dirty_at": now}})
+}
+
+func (s *Store) MarkOrganizationDirty(ctx context.Context, orgID string, now time.Time) error {
+	parsed, err := storage.ObjectID(orgID)
+	if err != nil {
+		return err
+	}
+
+	if _, err := s.users.UpdateMany(ctx,
+		bson.M{"organization_id": parsed, "status": bson.M{"$ne": string(StatusRemoved)}},
+		bson.M{"$set": bson.M{"dirty": true, "dirty_at": now}}); err != nil {
+		return fmt.Errorf("user: mark organization dirty: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) ListForUsage(ctx context.Context, limit int) ([]User, error) {
+	cur, err := s.users.Find(ctx,
+		bson.M{"rw_uuid": bson.M{"$exists": true, "$ne": ""}},
+		options.Find().SetLimit(int64(limit)).SetSort(bson.D{{Key: "last_sampled_at", Value: 1}}))
+	if err != nil {
+		return nil, fmt.Errorf("user: list for usage: %w", err)
+	}
+
+	var docs []doc
+	if err := cur.All(ctx, &docs); err != nil {
+		return nil, fmt.Errorf("user: list for usage: %w", err)
+	}
+
+	users := make([]User, 0, len(docs))
+	for _, d := range docs {
+		users = append(users, *d.toModel())
+	}
+	return users, nil
+}
+
+func (s *Store) ListStale(ctx context.Context, limit int) ([]User, error) {
+	cur, err := s.users.Find(ctx,
+		bson.M{"$expr": bson.M{"$or": bson.A{
+			bson.M{"$eq": bson.A{bson.M{"$type": "$synced_at"}, "missing"}},
+			bson.M{"$gt": bson.A{"$updated_at", "$synced_at"}},
+		}}},
+		options.Find().SetLimit(int64(limit)))
+	if err != nil {
+		return nil, fmt.Errorf("user: list stale: %w", err)
+	}
+
+	var docs []doc
+	if err := cur.All(ctx, &docs); err != nil {
+		return nil, fmt.Errorf("user: list stale: %w", err)
+	}
+
+	users := make([]User, 0, len(docs))
+	for _, d := range docs {
+		users = append(users, *d.toModel())
+	}
+	return users, nil
+}
+
+func (s *Store) Watch(ctx context.Context, resumeToken bson.Raw) (*mongo.ChangeStream, error) {
+	pipeline := mongo.Pipeline{
+		{{Key: "$match", Value: bson.D{{Key: "operationType", Value: bson.D{
+			{Key: "$in", Value: bson.A{"insert", "update", "replace"}},
+		}}}}},
+	}
+
+	opts := options.ChangeStream()
+	if len(resumeToken) > 0 {
+		opts.SetResumeAfter(resumeToken)
+	}
+
+	stream, err := s.users.Watch(ctx, pipeline, opts)
+	if err != nil {
+		return nil, fmt.Errorf("user: watch: %w", err)
+	}
+	return stream, nil
+}

@@ -10,8 +10,6 @@ import (
 )
 
 func main() {
-	// doctor печатает состояние интеграции и выходит. Нужен там же, где
-	// работает сервис: он видит то же окружение и ту же базу.
 	doctor := flag.Bool("doctor", false, "print integration diagnostics and exit")
 	flag.Parse()
 

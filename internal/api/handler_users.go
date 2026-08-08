@@ -1,0 +1,174 @@
+package api
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/spaceszone/vpn-server/internal/user"
+)
+
+func (a *API) listUsers(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+
+	page, err := intParam(query.Get("page"), "page")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	perPage, err := intParam(query.Get("per_page"), "per_page")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+
+	result, err := a.users.List(r.Context(), userFromContext(r.Context()), user.ListParams{
+		Query:   query.Get("q"),
+		Role:    user.Role(query.Get("role")),
+		Status:  user.Status(query.Get("status")),
+		Page:    page,
+		PerPage: perPage,
+	})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (a *API) createUser(w http.ResponseWriter, r *http.Request) {
+	var in user.CreateUserReq
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+
+	created, err := a.users.Create(r.Context(), userFromContext(r.Context()), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"user": created.Response()})
+}
+
+func (a *API) getUser(w http.ResponseWriter, r *http.Request) {
+	found, err := a.users.Get(r.Context(), userFromContext(r.Context()), idParam(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, found.Response())
+}
+
+func (a *API) updateUser(w http.ResponseWriter, r *http.Request) {
+	var in user.UpdateUserReq
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+
+	updated, err := a.users.Update(r.Context(), userFromContext(r.Context()), idParam(r), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated.Response())
+}
+
+func (a *API) deleteUser(w http.ResponseWriter, r *http.Request) {
+	if err := a.users.Remove(r.Context(), userFromContext(r.Context()), idParam(r)); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusNoContent, nil)
+}
+
+func (a *API) resendUserInvite(w http.ResponseWriter, r *http.Request) {
+	if err := a.users.ResendInvite(r.Context(), userFromContext(r.Context()), idParam(r)); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusNoContent, nil)
+}
+
+func (a *API) rotateUserSubscription(w http.ResponseWriter, r *http.Request) {
+	updated, err := a.users.RotateSubToken(r.Context(), userFromContext(r.Context()), idParam(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated.Response())
+}
+
+func (a *API) inviteInfo(w http.ResponseWriter, r *http.Request) {
+	info, err := a.users.InviteInfo(r.Context(), chi.URLParam(r, "token"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (a *API) acceptInvite(w http.ResponseWriter, r *http.Request) {
+	var in user.AcceptInviteReq
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+
+	if err := a.users.AcceptInvite(r.Context(), in); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusNoContent, nil)
+}
+
+func (a *API) updateOrganization(w http.ResponseWriter, r *http.Request) {
+	var in user.UpdateOrganizationReq
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+
+	org, err := a.users.UpdateOrganization(r.Context(), userFromContext(r.Context()), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, org)
+}
+
+func (a *API) subscription(w http.ResponseWriter, r *http.Request) {
+	sub, err := a.users.Subscription(r.Context(), chi.URLParam(r, "token"), r.UserAgent())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", sub.ContentType)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(sub.Body); err != nil {
+		writeLogError("write subscription failed", err)
+	}
+}
+
+func (a *API) connection(w http.ResponseWriter, r *http.Request) {
+	info, err := a.users.ConnectionByToken(r.Context(), chi.URLParam(r, "token"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (a *API) myConnection(w http.ResponseWriter, r *http.Request) {
+	info, err := a.users.Connection(r.Context(), userFromContext(r.Context()))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+func idParam(r *http.Request) string { return chi.URLParam(r, "id") }

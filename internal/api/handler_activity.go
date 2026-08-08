@@ -9,7 +9,7 @@ import (
 )
 
 func (a *API) listActivity(w http.ResponseWriter, r *http.Request) {
-	account := adminFromContext(r.Context())
+	account := userFromContext(r.Context())
 	query := r.URL.Query()
 
 	page, err := intParam(query.Get("page"), "page")
@@ -37,8 +37,6 @@ func (a *API) listActivity(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-// Пустой параметр означает «по умолчанию», а мусор — ошибку: молча показывать
-// первую страницу вместо запрошенной значит врать пользователю.
 func intParam(raw, name string) (int, error) {
 	if raw == "" {
 		return 0, nil

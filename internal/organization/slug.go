@@ -16,16 +16,12 @@ const (
 	slugSuffixLength = 3
 )
 
-// Зарезервированные имена: попадают в имя сквада в панели и в служебные пути,
-// поэтому организация не должна их занимать.
 var reservedSlugs = map[string]bool{
 	"admin": true, "api": true, "app": true, "auth": true, "docs": true,
 	"health": true, "join": true, "root": true, "s": true, "static": true,
 	"support": true, "system": true, "www": true,
 }
 
-// Кириллица встречается в названиях компаний постоянно, а slug должен быть
-// латиницей: он идёт в имя сквада и в имена пользователей панели.
 var translit = map[rune]string{
 	'а': "a", 'б': "b", 'в': "v", 'г': "g", 'д': "d", 'е': "e", 'ё': "e",
 	'ж': "zh", 'з': "z", 'и': "i", 'й': "y", 'к': "k", 'л': "l", 'м': "m",
@@ -34,7 +30,6 @@ var translit = map[rune]string{
 	'ъ': "", 'ы': "y", 'ь': "", 'э': "e", 'ю': "yu", 'я': "ya",
 }
 
-// Slugify превращает название компании в код: латиница, цифры и дефис.
 func Slugify(name string) string {
 	var b strings.Builder
 
@@ -74,9 +69,6 @@ func collapseDashes(value string) string {
 	return b.String()
 }
 
-// UniqueSlug подбирает свободный код: к занятому или зарезервированному
-// добавляется случайный суффикс. Уникальность всё равно закрыта индексом —
-// это лишь способ не отдавать пользователю ошибку из-за совпадения названий.
 func (s *Store) UniqueSlug(ctx context.Context, name string) (string, error) {
 	base := Slugify(name)
 	if base == "" {

@@ -15,8 +15,6 @@ const (
 
 var ErrInvalidToken = errors.New("invalid token")
 
-// Claims — то, что вытаскивается из access-токена: кому он выдан и когда.
-// Время выпуска нужно, чтобы обесценить токены, выданные до смены пароля.
 type Claims struct {
 	Subject  string
 	IssuedAt time.Time
@@ -49,12 +47,9 @@ func (m *Manager) NewJWT(subject string, ttl time.Duration) (string, error) {
 
 	now := time.Now()
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub": subject,
-		"iat": now.Unix(),
-		"exp": now.Add(ttl).Unix(),
-		// Стандартный iat округлён до секунды, и по нему нельзя понять, выдан
-		// токен до или после смены пароля, случившейся в ту же секунду.
-		// Своё поле с миллисекундами убирает эту неоднозначность.
+		"sub":               subject,
+		"iat":               now.Unix(),
+		"exp":               now.Add(ttl).Unix(),
 		claimIssuedAtMillis: now.UnixMilli(),
 	})
 

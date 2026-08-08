@@ -13,3 +13,6 @@ var PasswordChanged string
 
 //go:embed member_invite.html
 var MemberInvite string
+
+//go:embed subscription.html
+var Subscription string

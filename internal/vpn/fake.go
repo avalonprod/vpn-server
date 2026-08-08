@@ -8,21 +8,14 @@ import (
 	"github.com/google/uuid"
 )
 
-// Fake — провайдер в памяти. Нужен там, где панели нет: в тестах и в режиме
-// разработки без Remnawave. Ведёт себя как настоящий в том, что важно для
-// сверки: идемпотентность, ошибка «не найдено», счётчик вызовов.
 type Fake struct {
 	mu       sync.Mutex
 	squads   map[string]fakeSquad
 	users    map[string]fakeUser
 	inbounds []Inbound
 
-	// Calls считает обращения по видам — по нему видно, что повторный проход
-	// сверки не пишет в панель.
 	Calls map[string]int
 
-	// FailWith, если задано, возвращается вместо результата: так проверяется
-	// поведение при недоступной панели.
 	FailWith error
 }
 
@@ -134,7 +127,6 @@ func (f *Fake) DeleteUser(_ context.Context, id string) error {
 	return nil
 }
 
-// Inbounds — что «есть в панели». Задаётся тестом через SetInbounds.
 func (f *Fake) ListInbounds(_ context.Context) ([]Inbound, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -171,9 +163,6 @@ func (f *Fake) GetUsage(_ context.Context, id string) (Usage, error) {
 	return Usage{}, ErrNotFound
 }
 
-// GetSubscription ищет по короткому идентификатору — как настоящая панель.
-// Раньше заглушка принимала любую строку, и подмена UUID вместо ShortUUID
-// оставалась незамеченной.
 func (f *Fake) GetSubscription(_ context.Context, shortUUID, userAgent string) (Subscription, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -194,8 +183,6 @@ func (f *Fake) GetSubscription(_ context.Context, shortUUID, userAgent string) (
 	return Subscription{}, ErrNotFound
 }
 
-// SetCounter задаёт значение счётчика трафика — так проверяется расчёт дельты,
-// включая сброс счётчика панелью.
 func (f *Fake) SetCounter(id string, value int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -217,8 +204,6 @@ func (f *Fake) UserEnabled(username string) (bool, bool) {
 	return user.Enabled, ok
 }
 
-// SquadTags — какие теги оказались в скваде. Нужно тестам, проверяющим,
-// что организация получила именно те регионы, что должна.
 func (f *Fake) SquadTags(name string) []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()

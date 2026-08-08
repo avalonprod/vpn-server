@@ -23,13 +23,6 @@ type Config struct {
 
 func (c Config) Enabled() bool { return strings.TrimSpace(c.BaseURL) != "" }
 
-// Remnawave — клиент панели поверх её HTTP API.
-//
-// Сгенерированный SDK здесь не используется намеренно: он разбирает только
-// те формы ответа, что описаны в спецификации его версии, и на панели другой
-// версии падает с невнятным «statusCode (field required)» ещё до того, как
-// доберётся до нужных нам полей. Свой разбор берёт из ответа ровно то, что
-// требуется, и терпим к остальному.
 type Remnawave struct {
 	api *client
 }
@@ -87,8 +80,6 @@ func (r *Remnawave) EnsureSquad(ctx context.Context, name string, inboundTags []
 		return "", err
 	}
 
-	// Обновляем, только если набор инбаундов действительно другой: иначе
-	// каждый проход сверки писал бы в панель без всякой причины.
 	if sameSet(squadInbounds(existing), inbounds) {
 		return existing.UUID, nil
 	}
@@ -112,7 +103,6 @@ func (r *Remnawave) createSquad(ctx context.Context, name string, inbounds []str
 		Inbounds: inbounds,
 	}, &created)
 
-	// Сквад успели создать между чтением и записью — не ошибка: перечитываем.
 	if isConflict(err) {
 		existing, findErr := r.findSquad(ctx, name)
 		if findErr != nil {
@@ -140,9 +130,6 @@ func (r *Remnawave) findSquad(ctx context.Context, name string) (*squadDTO, erro
 	return nil, ErrNotFound
 }
 
-// resolveInbounds переводит теги в идентификаторы: сквад принимает UUID, а
-// локации у нас описаны тегами — они читаемы и переживают пересоздание
-// профиля конфигурации.
 func (r *Remnawave) resolveInbounds(ctx context.Context, tags []string) ([]string, error) {
 	if len(tags) == 0 {
 		return []string{}, nil
@@ -169,8 +156,6 @@ func (r *Remnawave) resolveInbounds(ctx context.Context, tags []string) ([]strin
 		out = append(out, id)
 	}
 
-	// Неизвестный тег — ошибка данных, а не повод молча выдать урезанный
-	// доступ: сотрудники остались бы без локации, и никто бы не заметил.
 	if len(unknown) > 0 {
 		return nil, fmt.Errorf("vpn: panel has no inbounds with tags: %s", strings.Join(unknown, ", "))
 	}
@@ -217,7 +202,6 @@ func (r *Remnawave) createUser(ctx context.Context, spec UserSpec) (User, error)
 		Squads:       spec.SquadUUIDs,
 	}, &created)
 
-	// Пользователя успели создать параллельно — перечитываем существующего.
 	if isConflict(err) {
 		existing, findErr := r.findUser(ctx, spec.Username)
 		if findErr != nil {
@@ -245,7 +229,6 @@ func (r *Remnawave) findUser(ctx context.Context, username string) (*userDTO, er
 func (r *Remnawave) DeleteUser(ctx context.Context, uuid string) error {
 	err := r.api.delete(ctx, "/api/users/"+pathEscape(uuid))
 	if errors.Is(err, ErrNotFound) {
-		// Уже удалён — это желаемое состояние, а не ошибка.
 		return nil
 	}
 	return err
@@ -267,8 +250,6 @@ func (r *Remnawave) GetUsage(ctx context.Context, uuid string) (Usage, error) {
 func (r *Remnawave) GetSubscription(ctx context.Context, shortUUID, userAgent string) (Subscription, error) {
 	path := "/api/sub/" + pathEscape(shortUUID)
 
-	// Клиентам, которым нужен особый формат, панель отдаёт его отдельной
-	// ручкой. Остальным подходит базовый список.
 	if format, ok := clientFormatFor(userAgent); ok {
 		path += "/" + format
 	}
@@ -281,16 +262,12 @@ func (r *Remnawave) GetSubscription(ctx context.Context, shortUUID, userAgent st
 		return Subscription{}, fmt.Errorf("vpn: subscription %s: empty body", shortUUID)
 	}
 
-	// Тип содержимого берём у панели, но не пробрасываем ничего сверх него:
-	// служебные заголовки выдали бы источник.
 	if contentType == "" {
 		contentType = "text/plain; charset=utf-8"
 	}
 	return Subscription{Body: body, ContentType: contentType}, nil
 }
 
-// userMatches сравнивает желаемое состояние с текущим. Нужно ради
-// идемпотентности: без него каждый проход сверки писал бы в панель.
 func userMatches(existing *userDTO, spec UserSpec) bool {
 	if !statusMatches(existing.Status, spec.Enabled) {
 		return false
@@ -312,9 +289,6 @@ func userMatches(existing *userDTO, spec UserSpec) bool {
 	return sameSet(current, spec.SquadUUIDs)
 }
 
-// statusMatches: панель сама переводит исчерпавшего лимит в LIMITED, а
-// просроченного — в EXPIRED. Возвращать таких в ACTIVE не нужно, это не наше
-// расхождение, и попытка «починить» его гоняла бы запросы по кругу.
 func statusMatches(current string, enabled bool) bool {
 	if enabled {
 		return current == statusActive || current == statusLimited || current == statusExpired
@@ -342,7 +316,6 @@ func isConflict(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict
 }
 
-// sameSet сравнивает наборы без учёта порядка и повторов.
 func sameSet(a, b []string) bool {
 	if len(a) != len(b) {
 		return false

@@ -9,61 +9,53 @@ import (
 	"time"
 
 	"github.com/spaceszone/vpn-server/internal/location"
-	"github.com/spaceszone/vpn-server/internal/member"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/storage"
+	"github.com/spaceszone/vpn-server/internal/user"
 	"github.com/spaceszone/vpn-server/internal/vpn"
 )
 
 const (
 	defaultInterval = 30 * time.Second
-	// Сколько записей забирается за один проход: ограничение не даёт одному
-	// проходу занять воркер надолго и заморозить реакцию на новые события.
-	batchSize = 200
-	// Полная выверка отставших запускается не каждый проход: это защита от
-	// падения между захватом записи и записью результата, а не основной путь.
-	staleEvery = 20
-	// Сколько подряд застрявших записей терпим, прежде чем отложить проход:
-	// если упёрлись, остальные упрутся в то же самое.
-	blockedLimit = 3
+	batchSize       = 200
+	staleEvery      = 20
+	blockedLimit    = 3
 )
 
 type Config struct {
 	Interval time.Duration
 }
 
-// Reconciler приводит состояние панели в соответствие с базой. Это единственное
-// место, откуда вызывается провайдер для управления: хендлеры только помечают
-// записи, поэтому недоступность панели не ломает работу с API.
+type Notifier interface {
+	UserProvisioned(ctx context.Context, userID string) error
+}
+
 type Reconciler struct {
 	orgs      *organization.Store
-	members   *member.Store
+	users     *user.Store
+	notify    Notifier
 	locations *location.Store
 	state     *StateStore
 	provider  vpn.Provider
 	cfg       Config
 
-	// wake — сигнал «есть работа» от потока изменений. Буфер на единицу:
-	// нескольким событиям подряд соответствует один проход.
 	wake  chan struct{}
 	round int
 
-	// allTags — теги всех инбаундов панели, кэш на один проход. Организации
-	// без явного выбора локаций получают их все, и спрашивать панель заново
-	// на каждую организацию незачем.
 	allTags      []string
 	allTagsKnown bool
 }
 
-func New(orgs *organization.Store, members *member.Store, locations *location.Store,
-	state *StateStore, provider vpn.Provider, cfg Config) *Reconciler {
+func New(orgs *organization.Store, users *user.Store, locations *location.Store,
+	state *StateStore, provider vpn.Provider, notify Notifier, cfg Config) *Reconciler {
 	if cfg.Interval <= 0 {
 		cfg.Interval = defaultInterval
 	}
 
 	return &Reconciler{
 		orgs:      orgs,
-		members:   members,
+		users:     users,
+		notify:    notify,
 		locations: locations,
 		state:     state,
 		provider:  provider,
@@ -72,8 +64,6 @@ func New(orgs *organization.Store, members *member.Store, locations *location.St
 	}
 }
 
-// Run ведёт сверку до отмены контекста: реагирует на изменения в базе и
-// подстраховывается таймером на случай, если поток изменений оборвался.
 func (r *Reconciler) Run(ctx context.Context) {
 	go r.watch(ctx)
 
@@ -97,8 +87,6 @@ func (r *Reconciler) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce делает один проход. Идемпотентен: повторный вызов без изменений
-// в базе не приводит к записи в панель.
 func (r *Reconciler) RunOnce(ctx context.Context) error {
 	r.round++
 	r.allTags, r.allTagsKnown = nil, false
@@ -123,9 +111,6 @@ func (r *Reconciler) reconcileOrganizations(ctx context.Context) error {
 	return r.reconcileOrganizationsWithoutSquad(ctx)
 }
 
-// reconcileOrganizationsWithoutSquad подбирает тех, кто выпал из очереди:
-// флаг снят, а сквада нет. Без этого прохода одна оборванная сверка оставляла
-// организацию без доступа навсегда.
 func (r *Reconciler) reconcileOrganizationsWithoutSquad(ctx context.Context) error {
 	orgs, err := r.orgs.ListNeedingSquad(ctx, batchSize)
 	if err != nil {
@@ -164,12 +149,8 @@ func (r *Reconciler) reconcileDirtyOrganizations(ctx context.Context) error {
 		}
 
 		if err := r.applyOrganization(ctx, org); err != nil {
-			// Флаг возвращается: работа не сделана, и следующий проход должен
-			// её увидеть. Иначе недоступность панели потеряла бы изменение.
 			r.requeueOrganization(ctx, org.ID)
 
-			// Причина сохраняется на организации: без этого «сквад не создался»
-			// видно только в логе, и то если знать, что искать.
 			if err := r.orgs.SetSyncError(ctx, org.ID, err.Error(), time.Now().UTC()); err != nil {
 				slog.Error("save sync error failed", "organization", org.Slug, "error", err)
 			}
@@ -192,8 +173,6 @@ func (r *Reconciler) applyOrganization(ctx context.Context, org *organization.Or
 	}
 
 	if len(tags) == 0 {
-		// Теперь это означает, что в самой панели нет ни одного инбаунда:
-		// подключаться некуда независимо от наших настроек.
 		slog.Warn("panel has no inbounds, access will not work",
 			"organization", org.Slug, "locations", org.Locations,
 			"hint", "create inbounds in Remnawave config profiles")
@@ -211,19 +190,13 @@ func (r *Reconciler) applyOrganization(ctx context.Context, org *organization.Or
 		if err := r.orgs.SetSquadUUID(ctx, org.ID, squadUUID, time.Now().UTC()); err != nil {
 			return err
 		}
-		// Сквад появился или сменился — сотрудников надо переприсвоить.
-		if err := r.members.MarkOrganizationDirty(ctx, org.ID, time.Now().UTC()); err != nil {
+		if err := r.users.MarkOrganizationDirty(ctx, org.ID, time.Now().UTC()); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// inboundTags собирает теги для сквада организации.
-//
-// Пустой список локаций означает «все серверы, которые есть в панели», а не
-// «никаких»: организация по умолчанию пользуется тем, что развёрнуто. Явный
-// выбор локаций нужен, когда компании продаётся конкретный набор регионов.
 func (r *Reconciler) inboundTags(ctx context.Context, codes []string) ([]string, error) {
 	if len(codes) == 0 {
 		return r.allInboundTags(ctx)
@@ -248,7 +221,6 @@ func (r *Reconciler) inboundTags(ctx context.Context, codes []string) ([]string,
 	return tags, nil
 }
 
-// allInboundTags — все теги панели, один запрос на проход.
 func (r *Reconciler) allInboundTags(ctx context.Context) ([]string, error) {
 	if r.allTagsKnown {
 		return r.allTags, nil
@@ -271,13 +243,10 @@ func (r *Reconciler) allInboundTags(ctx context.Context) ([]string, error) {
 }
 
 func (r *Reconciler) reconcileMembers(ctx context.Context) error {
-	// blocked считает записи, которые вернулись в очередь, не сдвинувшись:
-	// без этого счётчика цикл забирал бы одного и того же сотрудника снова и
-	// снова до конца пачки — молча, без единой записи в лог.
 	blocked := 0
 
 	for range batchSize {
-		m, err := r.members.ClaimDirty(ctx, time.Now().UTC())
+		m, err := r.users.ClaimDirty(ctx, time.Now().UTC())
 		if errors.Is(err, storage.ErrNotFound) {
 			return nil
 		}
@@ -292,7 +261,6 @@ func (r *Reconciler) reconcileMembers(ctx context.Context) error {
 		}
 		if !done {
 			blocked++
-			// Все оставшиеся упрутся в то же самое: ждём следующего прохода.
 			if blocked >= blockedLimit {
 				return nil
 			}
@@ -301,20 +269,16 @@ func (r *Reconciler) reconcileMembers(ctx context.Context) error {
 	return nil
 }
 
-// applyMember возвращает done=false, если сотрудника обработать пока нельзя:
-// он возвращается в очередь, и это не ошибка, но и не прогресс.
-func (r *Reconciler) applyMember(ctx context.Context, m *member.Member) (bool, error) {
+func (r *Reconciler) applyMember(ctx context.Context, m *user.User) (bool, error) {
 	org, err := r.orgs.GetByID(ctx, m.OrganizationID)
 	if err != nil {
 		return false, err
 	}
 
-	if m.Status == member.StatusRemoved {
+	if m.Status == user.StatusRemoved {
 		return true, r.removeMember(ctx, m)
 	}
 
-	// Пока сквада нет, заводить пользователя некуда. Причину называем вслух:
-	// иначе «сотрудник создан, а доступа нет» выглядит как полная тишина.
 	if org.SquadUUID == "" {
 		r.requeueMember(ctx, m.ID)
 		slog.Warn("member is waiting for organization squad",
@@ -324,7 +288,7 @@ func (r *Reconciler) applyMember(ctx context.Context, m *member.Member) (bool, e
 	}
 
 	username := userName(org.Slug, m.ID)
-	user, err := r.provider.EnsureUser(ctx, vpn.UserSpec{
+	account, err := r.provider.EnsureUser(ctx, vpn.UserSpec{
 		Username:     username,
 		SquadUUIDs:   []string{org.SquadUUID},
 		TrafficLimit: org.TrafficLimitBytes,
@@ -336,19 +300,26 @@ func (r *Reconciler) applyMember(ctx context.Context, m *member.Member) (bool, e
 		return false, fmt.Errorf("reconcile: user %s: %w", username, err)
 	}
 
-	// Короткий идентификатор входит в сравнение: у сотрудников, заведённых
-	// до его появления, он пуст, и без этого они бы его не получили.
-	if user.UUID == m.RemnawaveUUID &&
-		user.ShortUUID == m.RemnawaveShortUUID &&
+	if account.UUID == m.RemnawaveUUID &&
+		account.ShortUUID == m.RemnawaveShortUUID &&
 		username == m.RemnawaveUsername {
 		return true, nil
 	}
 
-	slog.Info("member provisioned", "member_id", m.ID, "username", username)
-	return true, r.members.SetProvisioned(ctx, m.ID, user.UUID, user.ShortUUID, username, time.Now().UTC())
+	slog.Info("user provisioned", "user_id", m.ID, "username", username)
+	if err := r.users.SetProvisioned(ctx, m.ID, account.UUID, account.ShortUUID, username, time.Now().UTC()); err != nil {
+		return false, err
+	}
+
+	if r.notify != nil {
+		if err := r.notify.UserProvisioned(ctx, m.ID); err != nil {
+			slog.Error("notify provisioned failed", "user_id", m.ID, "error", err)
+		}
+	}
+	return true, nil
 }
 
-func (r *Reconciler) removeMember(ctx context.Context, m *member.Member) error {
+func (r *Reconciler) removeMember(ctx context.Context, m *user.User) error {
 	if m.RemnawaveUUID == "" {
 		return nil
 	}
@@ -356,13 +327,11 @@ func (r *Reconciler) removeMember(ctx context.Context, m *member.Member) error {
 	if err := r.provider.DeleteUser(ctx, m.RemnawaveUUID); err != nil {
 		return fmt.Errorf("reconcile: delete user %s: %w", m.RemnawaveUsername, err)
 	}
-	return r.members.ClearProvisioned(ctx, m.ID, time.Now().UTC())
+	return r.users.ClearProvisioned(ctx, m.ID, time.Now().UTC())
 }
 
-// reconcileStale подбирает записи, обработка которых оборвалась после снятия
-// флага: сам флаг уже снят, и без этого прохода они остались бы забытыми.
 func (r *Reconciler) reconcileStale(ctx context.Context) error {
-	members, err := r.members.ListStale(ctx, batchSize)
+	members, err := r.users.ListStale(ctx, batchSize)
 	if err != nil {
 		return err
 	}
@@ -382,13 +351,11 @@ func (r *Reconciler) requeueOrganization(ctx context.Context, id string) {
 }
 
 func (r *Reconciler) requeueMember(ctx context.Context, id string) {
-	if err := r.members.MarkDirty(ctx, id, time.Now().UTC()); err != nil {
+	if err := r.users.MarkDirty(ctx, id, time.Now().UTC()); err != nil {
 		slog.Error("requeue member failed", "member_id", id, "error", err)
 	}
 }
 
-// watch слушает изменения сотрудников и будит сверку. Поток восстанавливается
-// с сохранённого места, чтобы перезапуск не потерял события.
 func (r *Reconciler) watch(ctx context.Context) {
 	for ctx.Err() == nil {
 		if err := r.watchOnce(ctx); err != nil && ctx.Err() == nil {
@@ -409,7 +376,7 @@ func (r *Reconciler) watchOnce(ctx context.Context) error {
 		return err
 	}
 
-	stream, err := r.members.Watch(ctx, token)
+	stream, err := r.users.Watch(ctx, token)
 	if err != nil {
 		return err
 	}
@@ -430,15 +397,13 @@ func (r *Reconciler) watchOnce(ctx context.Context) error {
 	return stream.Err()
 }
 
-func memberEnabled(org *organization.Organization, m *member.Member) bool {
+func memberEnabled(org *organization.Organization, m *user.User) bool {
 	if !org.Active(time.Now().UTC()) {
 		return false
 	}
-	return m.Status == member.StatusActive || m.Status == member.StatusInvited
+	return m.Status == user.StatusActive || m.Status == user.StatusInvited
 }
 
-// expiry: у организации без срока пользователь всё равно должен иметь дату —
-// панель требует её обязательно. Берём заведомо далёкую.
 func expiry(org *organization.Organization) time.Time {
 	if org.ExpiresAt != nil {
 		return *org.ExpiresAt
@@ -448,9 +413,6 @@ func expiry(org *organization.Organization) time.Time {
 
 func squadName(slug string) string { return "org-" + slug }
 
-// userName строго детерминировано: по нему сверка находит пользователя в
-// панели, даже если UUID потерялся на нашей стороне. Email не годится — он
-// меняется, и в нём есть символы, которых панель может не принять.
 func userName(slug, memberID string) string {
 	suffix := memberID
 	if len(suffix) > 8 {

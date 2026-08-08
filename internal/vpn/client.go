@@ -15,18 +15,11 @@ import (
 )
 
 const (
-	// Сколько тела ответа читать при ошибке: достаточно, чтобы увидеть
-	// сообщение панели, и мало, чтобы не забить лог.
-	maxErrorBody = 512
-	// Потолок на тело подписки: приходит от внешней системы, и незакрытый
-	// поток не должен съесть память процесса.
+	maxErrorBody         = 512
 	maxSubscriptionBytes = 4 << 20
 	retryBaseDelay       = 200 * time.Millisecond
 )
 
-// apiError — ответ панели с кодом ошибки. Сообщение вытаскивается по мере
-// возможности: разные версии кладут его в разные поля, и полагаться на
-// конкретную форму нельзя.
 type apiError struct {
 	Method  string
 	Path    string
@@ -41,7 +34,6 @@ func (e *apiError) Error() string {
 	return fmt.Sprintf("vpn: %s %s: http %d: %s", e.Method, e.Path, e.Status, e.Message)
 }
 
-// Ошибки 5xx и сетевые считаем временными: сверка их переживёт и повторит.
 func (e *apiError) Unwrap() error {
 	switch {
 	case e.Status == http.StatusNotFound:
@@ -53,8 +45,6 @@ func (e *apiError) Unwrap() error {
 	}
 }
 
-// client — тонкий слой поверх net/http: авторизация, таймауты, повторы и
-// разбор ошибок. Ничего про предметную область не знает.
 type client struct {
 	baseURL string
 	token   string
@@ -71,7 +61,6 @@ func newClient(cfg Config) *client {
 	}
 }
 
-// get разбирает ответ в out, разворачивая конверт {"response": ...}.
 func (c *client) get(ctx context.Context, path string, out any) error {
 	return c.call(ctx, http.MethodGet, path, nil, out)
 }
@@ -88,9 +77,6 @@ func (c *client) delete(ctx context.Context, path string) error {
 	return c.call(ctx, http.MethodDelete, path, nil, nil)
 }
 
-// call выполняет запрос с повторами. Повторяются только те отказы, которые
-// могут пройти со второй попытки: сеть и 5xx. Ошибка 4xx сама не исправится,
-// и повторять её значит впустую задерживать сверку.
 func (c *client) call(ctx context.Context, method, path string, body, out any) error {
 	var payload []byte
 	if body != nil {
@@ -154,7 +140,6 @@ func (c *client) attempt(ctx context.Context, method, path string, payload []byt
 		return nil
 	}
 
-	// Конверт разворачивается здесь: наружу уходит только полезная часть.
 	var wrapper json.RawMessage
 	if err := json.NewDecoder(res.Body).Decode(&envelope[*json.RawMessage]{Response: &wrapper}); err != nil {
 		return fmt.Errorf("vpn: %s %s: decode response: %w", method, path, err)
@@ -169,7 +154,6 @@ func (c *client) attempt(ctx context.Context, method, path string, payload []byt
 	return nil
 }
 
-// raw отдаёт тело как есть — для подписки, которая приходит не в JSON.
 func (c *client) raw(ctx context.Context, path string) ([]byte, string, error) {
 	var (
 		body        []byte
@@ -220,9 +204,6 @@ func (c *client) raw(ctx context.Context, path string) ([]byte, string, error) {
 	return nil, "", last
 }
 
-// errorFrom печатает настоящий ответ панели и превращает его в ошибку.
-// Тело в лог попадает целиком (в пределах лимита): по коду и сообщению
-// панели видно, что именно ей не понравилось.
 func (c *client) errorFrom(method, path string, res *http.Response) error {
 	body, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody*4))
 
@@ -239,9 +220,6 @@ func (c *client) errorFrom(method, path string, res *http.Response) error {
 	return err
 }
 
-// messageFrom достаёт человекочитаемое сообщение из тела ошибки. Форма конверта
-// у разных версий панели разная, поэтому пробуем несколько известных полей
-// и откатываемся к сырому тексту.
 func messageFrom(body []byte) string {
 	if len(bytes.TrimSpace(body)) == 0 {
 		return ""
@@ -293,8 +271,6 @@ func sleep(ctx context.Context, delay time.Duration) error {
 	}
 }
 
-// drainAndClose дочитывает остаток тела, чтобы соединение вернулось в пул,
-// а не закрывалось после каждого запроса.
 func drainAndClose(body io.ReadCloser) {
 	_, _ = io.Copy(io.Discard, io.LimitReader(body, maxErrorBody))
 	_ = body.Close()
@@ -308,6 +284,4 @@ func truncate(value string) string {
 	return value[:maxErrorBody] + "…"
 }
 
-// pathEscape экранирует значение, попадающее в путь: имя пользователя и
-// короткий идентификатор приходят из базы, но пришли туда снаружи.
 func pathEscape(value string) string { return url.PathEscape(value) }

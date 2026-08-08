@@ -10,19 +10,14 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/spaceszone/vpn-server/internal/location"
-	"github.com/spaceszone/vpn-server/internal/member"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/reconcile"
 	"github.com/spaceszone/vpn-server/internal/storage"
 	"github.com/spaceszone/vpn-server/internal/usage"
+	"github.com/spaceszone/vpn-server/internal/user"
 	"github.com/spaceszone/vpn-server/internal/vpn"
 )
 
-// Тесты интеграции с панелью требуют MongoDB в режиме реплика-сета: без него
-// нет ни Change Streams, ни транзакций. Адрес задаётся переменной, чтобы
-// обычный `go test` на машине без базы не падал.
-//
-//	MONGO_TEST_URI=mongodb://localhost:27018/?directConnection=true go test ./tests/
 func testDB(t *testing.T) *mongo.Database {
 	t.Helper()
 
@@ -48,7 +43,7 @@ func testDB(t *testing.T) *mongo.Database {
 
 type rig struct {
 	orgs       *organization.Store
-	members    *member.Store
+	users      *user.Store
 	locations  *location.Store
 	provider   *vpn.Fake
 	reconciler *reconcile.Reconciler
@@ -61,10 +56,10 @@ func newRig(t *testing.T, seats int) *rig {
 
 	db := testDB(t)
 	orgs := organization.NewStore(db)
-	members := member.NewStore(db)
+	users := user.NewStore(db)
 	locations := location.NewStore(db)
 
-	for _, store := range []interface{ EnsureIndexes(context.Context) error }{orgs, members, locations} {
+	for _, store := range []interface{ EnsureIndexes(context.Context) error }{orgs, users, locations} {
 		if err := store.EnsureIndexes(ctx); err != nil {
 			t.Fatalf("indexes: %v", err)
 		}
@@ -97,16 +92,16 @@ func newRig(t *testing.T, seats int) *rig {
 	provider := vpn.NewFake()
 	return &rig{
 		orgs:      orgs,
-		members:   members,
+		users:     users,
 		locations: locations,
 		provider:  provider,
-		reconciler: reconcile.New(orgs, members, locations,
-			reconcile.NewStateStore(db), provider, reconcile.Config{}),
+		reconciler: reconcile.New(orgs, users, locations,
+			reconcile.NewStateStore(db), provider, nil, reconcile.Config{}),
 		org: org,
 	}
 }
 
-func (r *rig) addMember(t *testing.T, email string) *member.Member {
+func (r *rig) addUser(t *testing.T, email string) *user.User {
 	t.Helper()
 	ctx := context.Background()
 
@@ -115,30 +110,30 @@ func (r *rig) addMember(t *testing.T, email string) *member.Member {
 	}
 
 	now := time.Now().UTC()
-	m := &member.Member{
+	m := &user.User{
 		ID:             storage.NewID(),
 		OrganizationID: r.org.ID,
 		Email:          email,
 		EmailLC:        email,
-		FullName:       "Сотрудник",
-		Status:         member.StatusActive,
+		Name:           "Сотрудник",
+		Role:           user.RoleUser,
+		Status:         user.StatusActive,
 		DeviceLimit:    3,
 		Dirty:          true,
 		DirtyAt:        &now,
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
-	if err := r.members.Create(ctx, m); err != nil {
+	if err := r.users.Create(ctx, m); err != nil {
 		t.Fatalf("create member: %v", err)
 	}
 	return m
 }
 
-// Чек-лист плана: сверка идемпотентна — три прогона подряд не меняют состояние.
 func TestReconcileIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, 10)
-	r.addMember(t, "ann@acme.com")
+	r.addUser(t, "ann@acme.com")
 
 	if err := r.reconciler.RunOnce(ctx); err != nil {
 		t.Fatalf("first pass: %v", err)
@@ -164,7 +159,6 @@ func TestReconcileIsIdempotent(t *testing.T) {
 	}
 }
 
-// Чек-лист: превышение лимита мест при параллельных запросах не проходит.
 func TestSeatLimitHoldsUnderRace(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, 3)
@@ -202,12 +196,10 @@ func TestSeatLimitHoldsUnderRace(t *testing.T) {
 	}
 }
 
-// Чек-лист: приостановка компании выключает всех её пользователей, но не
-// удаляет их.
 func TestSuspendingOrganizationDisablesMembers(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, 10)
-	m := r.addMember(t, "ann@acme.com")
+	m := r.addUser(t, "ann@acme.com")
 
 	if err := r.reconciler.RunOnce(ctx); err != nil {
 		t.Fatalf("initial pass: %v", err)
@@ -221,7 +213,7 @@ func TestSuspendingOrganizationDisablesMembers(t *testing.T) {
 	if err := r.orgs.SetStatus(ctx, r.org.ID, organization.StatusSuspended, time.Now().UTC()); err != nil {
 		t.Fatalf("suspend: %v", err)
 	}
-	if err := r.members.MarkOrganizationDirty(ctx, r.org.ID, time.Now().UTC()); err != nil {
+	if err := r.users.MarkOrganizationDirty(ctx, r.org.ID, time.Now().UTC()); err != nil {
 		t.Fatalf("mark dirty: %v", err)
 	}
 	if err := r.reconciler.RunOnce(ctx); err != nil {
@@ -237,19 +229,18 @@ func TestSuspendingOrganizationDisablesMembers(t *testing.T) {
 	}
 }
 
-// Чек-лист: увольнение удаляет пользователя из панели и чистит поля.
 func TestRemovedMemberIsDeletedFromPanel(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, 10)
-	m := r.addMember(t, "ann@acme.com")
+	m := r.addUser(t, "ann@acme.com")
 
 	if err := r.reconciler.RunOnce(ctx); err != nil {
 		t.Fatalf("initial pass: %v", err)
 	}
 
 	now := time.Now().UTC()
-	if err := r.members.Update(ctx, m.ID,
-		map[string]any{"status": string(member.StatusRemoved)}, now); err != nil {
+	if err := r.users.Update(ctx, m.ID,
+		map[string]any{"status": string(user.StatusRemoved)}, now); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 	if err := r.reconciler.RunOnce(ctx); err != nil {
@@ -260,7 +251,7 @@ func TestRemovedMemberIsDeletedFromPanel(t *testing.T) {
 		t.Fatalf("ожидался один вызов удаления, получено %d", got)
 	}
 
-	updated, err := r.members.GetByID(ctx, m.ID)
+	updated, err := r.users.GetByID(ctx, m.ID)
 	if err != nil {
 		t.Fatalf("get member: %v", err)
 	}
@@ -270,11 +261,10 @@ func TestRemovedMemberIsDeletedFromPanel(t *testing.T) {
 	}
 }
 
-// Чек-лист: недоступность панели переживается, работа не теряется.
 func TestUnavailablePanelIsRetried(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, 10)
-	r.addMember(t, "ann@acme.com")
+	r.addUser(t, "ann@acme.com")
 
 	r.provider.FailWith = vpn.ErrUnavailable
 	if err := r.reconciler.RunOnce(ctx); err == nil {
@@ -291,53 +281,56 @@ func TestUnavailablePanelIsRetried(t *testing.T) {
 	}
 }
 
-// Чек-лист: повторный переход по инвайту отклоняется.
-func TestMemberInviteIsSingleUse(t *testing.T) {
+func TestInviteIsSingleUse(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, 10)
-	m := r.addMember(t, "ann@acme.com")
+	m := r.addUser(t, "ann@acme.com")
 
 	now := time.Now().UTC()
-	if err := r.members.CreateInvite(ctx, &member.Invite{
+	invite := &user.Invite{
+		ID:        storage.NewID(),
+		UserID:    m.ID,
 		TokenHash: "hash-1",
-		MemberID:  m.ID,
 		ExpiresAt: now.Add(time.Hour),
 		CreatedAt: now,
-	}); err != nil {
+	}
+	if err := r.users.CreateInvite(ctx, invite); err != nil {
 		t.Fatalf("create invite: %v", err)
 	}
 
-	if _, err := r.members.UseInvite(ctx, "hash-1", now); err != nil {
+	found, err := r.users.GetInviteByTokenHash(ctx, "hash-1", now)
+	if err != nil {
 		t.Fatalf("первый переход должен пройти: %v", err)
 	}
-	if _, err := r.members.UseInvite(ctx, "hash-1", now); err == nil {
+	if _, err := r.users.DeleteInvite(ctx, found.ID); err != nil {
+		t.Fatalf("гашение приглашения: %v", err)
+	}
+	if _, err := r.users.GetInviteByTokenHash(ctx, "hash-1", now); err == nil {
 		t.Fatal("повторный переход по той же ссылке должен быть отклонён")
 	}
 }
 
-// Чек-лист: TTL не мгновенный, поэтому просроченный инвайт отсекается кодом.
 func TestExpiredInviteIsRejectedInCode(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, 10)
-	m := r.addMember(t, "ann@acme.com")
+	m := r.addUser(t, "ann@acme.com")
 
 	now := time.Now().UTC()
-	if err := r.members.CreateInvite(ctx, &member.Invite{
+	if err := r.users.CreateInvite(ctx, &user.Invite{
+		ID:        storage.NewID(),
+		UserID:    m.ID,
 		TokenHash: "hash-expired",
-		MemberID:  m.ID,
-		// Срок уже вышел, но фоновая уборка ещё не проснулась.
 		ExpiresAt: now.Add(-time.Minute),
 		CreatedAt: now.Add(-time.Hour),
 	}); err != nil {
 		t.Fatalf("create invite: %v", err)
 	}
 
-	if _, err := r.members.UseInvite(ctx, "hash-expired", now); err == nil {
-		t.Fatal("просроченный инвайт должен отклоняться, не дожидаясь уборки TTL")
+	if _, err := r.users.GetInviteByTokenHash(ctx, "hash-expired", now); err == nil {
+		t.Fatal("просроченное приглашение должно отклоняться, не дожидаясь уборки TTL")
 	}
 }
 
-// Чек-лист: сброс счётчика трафика не даёт отрицательной дельты.
 func TestUsageDeltaSurvivesCounterReset(t *testing.T) {
 	cases := []struct {
 		name              string
@@ -361,11 +354,10 @@ func TestUsageDeltaSurvivesCounterReset(t *testing.T) {
 	}
 }
 
-// Смена набора локаций доходит до сквада.
 func TestLocationChangeUpdatesSquad(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, 10)
-	r.addMember(t, "ann@acme.com")
+	r.addUser(t, "ann@acme.com")
 
 	if err := r.reconciler.RunOnce(ctx); err != nil {
 		t.Fatalf("initial pass: %v", err)
@@ -384,9 +376,6 @@ func TestLocationChangeUpdatesSquad(t *testing.T) {
 	}
 }
 
-// Организация без явного выбора локаций получает все регионы панели: это
-// поведение по умолчанию, иначе регистрация ведёт в тупик — сквад есть,
-// подключиться некуда.
 func TestOrganizationWithoutLocationsGetsAllInbounds(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, 10)
@@ -399,7 +388,7 @@ func TestOrganizationWithoutLocationsGetsAllInbounds(t *testing.T) {
 		t.Fatalf("clear locations: %v", err)
 	}
 
-	m := r.addMember(t, "ann@acme.com")
+	m := r.addUser(t, "ann@acme.com")
 	if err := r.reconciler.RunOnce(ctx); err != nil {
 		t.Fatalf("pass: %v", err)
 	}
@@ -409,7 +398,7 @@ func TestOrganizationWithoutLocationsGetsAllInbounds(t *testing.T) {
 		t.Fatalf("сквад должен получить все инбаунды панели, получил: %v", tags)
 	}
 
-	updated, err := r.members.GetByID(ctx, m.ID)
+	updated, err := r.users.GetByID(ctx, m.ID)
 	if err != nil {
 		t.Fatalf("get member: %v", err)
 	}
@@ -418,7 +407,6 @@ func TestOrganizationWithoutLocationsGetsAllInbounds(t *testing.T) {
 	}
 }
 
-// Явный выбор локаций сужает набор: так продаётся конкретный тариф.
 func TestExplicitLocationsNarrowTheSquad(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, 10)
@@ -428,9 +416,8 @@ func TestExplicitLocationsNarrowTheSquad(t *testing.T) {
 		{Tag: "XHTTP_PL", Type: "vless"},
 		{Tag: "VLESS_KZ", Type: "vless"},
 	})
-	r.addMember(t, "ann@acme.com")
+	r.addUser(t, "ann@acme.com")
 
-	// В каталоге локация pl описана тегами VLESS_PL и XHTTP_PL.
 	if err := r.orgs.SetLocations(ctx, r.org.ID, []string{"pl"}, time.Now().UTC()); err != nil {
 		t.Fatalf("set locations: %v", err)
 	}
@@ -449,12 +436,10 @@ func TestExplicitLocationsNarrowTheSquad(t *testing.T) {
 	}
 }
 
-// Причина сбоя сверки должна оставаться на организации: без этого «сквад
-// не создался» видно только в логе, и то если знать, что искать.
 func TestSyncErrorIsStoredOnOrganization(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, 10)
-	r.addMember(t, "ann@acme.com")
+	r.addUser(t, "ann@acme.com")
 
 	r.provider.FailWith = vpn.ErrUnavailable
 	if err := r.reconciler.RunOnce(ctx); err == nil {
@@ -473,7 +458,6 @@ func TestSyncErrorIsStoredOnOrganization(t *testing.T) {
 	}
 	t.Logf("сохранена причина: %s", org.SyncError)
 
-	// После восстановления панели запись должна очиститься.
 	r.provider.FailWith = nil
 	if err := r.reconciler.RunOnce(ctx); err != nil {
 		t.Fatalf("pass after recovery: %v", err)
@@ -491,16 +475,11 @@ func TestSyncErrorIsStoredOnOrganization(t *testing.T) {
 	}
 }
 
-// Организация, выпавшая из очереди без сквада, должна восстанавливаться:
-// иначе один обрыв между захватом записи и завершением работы оставляет её
-// без доступа навсегда.
 func TestOrganizationWithoutSquadRecoversOutOfQueue(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, 10)
-	m := r.addMember(t, "ann@acme.com")
+	m := r.addUser(t, "ann@acme.com")
 
-	// Имитируем обрыв: флаг снят, сквада нет — ровно то состояние, в котором
-	// организация застревала.
 	if _, err := r.orgs.ClaimDirty(ctx, time.Now().UTC()); err != nil {
 		t.Fatalf("claim: %v", err)
 	}
@@ -526,11 +505,10 @@ func TestOrganizationWithoutSquadRecoversOutOfQueue(t *testing.T) {
 		t.Fatal("сквад должен создаться даже без флага сверки")
 	}
 
-	// И сотрудник должен доехать следом.
 	if err := r.reconciler.RunOnce(ctx); err != nil {
 		t.Fatalf("second pass: %v", err)
 	}
-	updated, err := r.members.GetByID(ctx, m.ID)
+	updated, err := r.users.GetByID(ctx, m.ID)
 	if err != nil {
 		t.Fatalf("get member: %v", err)
 	}
@@ -539,13 +517,11 @@ func TestOrganizationWithoutSquadRecoversOutOfQueue(t *testing.T) {
 	}
 }
 
-// Счётчик мест приводится в соответствие с фактическим числом сотрудников.
 func TestSeatsRecountFixesDrift(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, 10)
-	r.addMember(t, "ann@acme.com")
+	r.addUser(t, "ann@acme.com")
 
-	// Счётчик уехал: место занято, а сотрудник не появился.
 	if _, err := r.orgs.TakeSeat(ctx, r.org.ID, time.Now().UTC()); err != nil {
 		t.Fatalf("take seat: %v", err)
 	}
@@ -558,7 +534,7 @@ func TestSeatsRecountFixesDrift(t *testing.T) {
 		t.Fatalf("подготовка: ожидали расхождение 2 при одном сотруднике, получили %d", org.SeatsUsed)
 	}
 
-	svc := member.NewService(r.members, r.orgs, r.locations, r.provider, nil, member.Config{})
+	svc := user.NewService(r.users, nil, r.orgs, r.locations, nil, r.provider, nil, nil, user.Config{})
 	if err := svc.RecountSeats(ctx); err != nil {
 		t.Fatalf("recount: %v", err)
 	}

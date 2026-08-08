@@ -8,10 +8,8 @@ import (
 	"testing"
 )
 
-// Переменные, которые приложение читает из окружения.
 var envReadByCode = regexp.MustCompile(`env(?:Int|Bool|Duration)?\("([A-Z][A-Z0-9_]+)"`)
 
-// Переменные, которые compose-файл кладёт в контейнер.
 var envInCompose = regexp.MustCompile(`(?m)^      ([A-Z][A-Z0-9_]+):`)
 
 func configVars(t *testing.T) []string {
@@ -53,9 +51,6 @@ func composeVars(t *testing.T, path string) map[string]bool {
 	return seen
 }
 
-// Переменная, которую приложение читает, но которой нет в compose, молча не
-// доедет до контейнера: в `.env` она есть, в процессе — нет. Именно так
-// интеграция с панелью однажды осталась выключенной без единой ошибки.
 func TestComposePassesEveryConfigVar(t *testing.T) {
 	for _, compose := range []string{"../docker-compose.yml", "../docker-compose.prod.yml"} {
 		passed := composeVars(t, compose)
@@ -74,8 +69,6 @@ func TestComposePassesEveryConfigVar(t *testing.T) {
 	}
 }
 
-// .env.example — единственная документация по настройке. Переменная, которой
-// там нет, для читателя не существует.
 func TestEnvExampleDocumentsEveryConfigVar(t *testing.T) {
 	source, err := os.ReadFile("../.env.example")
 	if err != nil {
@@ -83,7 +76,6 @@ func TestEnvExampleDocumentsEveryConfigVar(t *testing.T) {
 	}
 	text := string(source)
 
-	// HTTP_ADDR задаётся самим compose и в .env не выносится.
 	skip := map[string]bool{"HTTP_ADDR": true}
 
 	var missing []string

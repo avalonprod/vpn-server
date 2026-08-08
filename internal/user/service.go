@@ -1,4 +1,4 @@
-package admin
+package user
 
 import (
 	"context"
@@ -11,8 +11,10 @@ import (
 
 	"github.com/spaceszone/vpn-server/internal/activity"
 	"github.com/spaceszone/vpn-server/internal/apperr"
+	"github.com/spaceszone/vpn-server/internal/location"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/storage"
+	"github.com/spaceszone/vpn-server/internal/vpn"
 	"github.com/spaceszone/vpn-server/pkg/hasher"
 	"github.com/spaceszone/vpn-server/pkg/jwt"
 	"github.com/spaceszone/vpn-server/pkg/secret"
@@ -28,6 +30,7 @@ type Mailer interface {
 }
 
 type Config struct {
+	SubscriptionURL string
 	AccessTokenTTL  time.Duration
 	RefreshTokenTTL time.Duration
 	VerificationTTL time.Duration
@@ -42,6 +45,8 @@ type Service struct {
 	store         *Store
 	sessions      *SessionStore
 	organizations *organization.Store
+	locations     *location.Store
+	provider      vpn.Provider
 	activity      *activity.Service
 	mailer        Mailer
 	jwtManager    jwt.TokenManager
@@ -49,7 +54,9 @@ type Service struct {
 	background    *sync.WaitGroup
 }
 
-func NewService(store *Store, sessions *SessionStore, organizations *organization.Store, activityLog *activity.Service, mailer Mailer, jwtManager jwt.TokenManager, cfg Config) *Service {
+func NewService(store *Store, sessions *SessionStore, organizations *organization.Store,
+	locations *location.Store, activityLog *activity.Service, provider vpn.Provider,
+	mailer Mailer, jwtManager jwt.TokenManager, cfg Config) *Service {
 	if cfg.AccessTokenTTL <= 0 {
 		cfg.AccessTokenTTL = 15 * time.Minute
 	}
@@ -70,6 +77,8 @@ func NewService(store *Store, sessions *SessionStore, organizations *organizatio
 		store:         store,
 		sessions:      sessions,
 		organizations: organizations,
+		locations:     locations,
+		provider:      provider,
 		activity:      activityLog,
 		mailer:        mailer,
 		jwtManager:    jwtManager,
@@ -114,15 +123,26 @@ func (s *Service) SignUp(ctx context.Context, inp SignUpUserReq) (VerificationSt
 	now := time.Now().UTC()
 	orgID := storage.NewID()
 
-	owner := &Admin{
+	ownerSubToken, err := secret.Token()
+	if err != nil {
+		return VerificationStatus{}, err
+	}
+
+	owner := &User{
 		ID:                storage.NewID(),
 		OrganizationID:    orgID,
 		Name:              ownerName,
-		Email:             email,
-		PasswordHash:      passwordHash,
+		Email:             strings.TrimSpace(inp.Email),
+		EmailLC:           email,
 		Role:              RoleOwner,
-		Permissions:       []Permission{},
+		Status:            StatusActive,
+		PasswordHash:      passwordHash,
 		AcceptedTerms:     true,
+		DeviceLimit:       defaultDevices,
+		SubToken:          ownerSubToken,
+		SubTokenAt:        &now,
+		Dirty:             true,
+		DirtyAt:           &now,
 		PasswordChangedAt: now,
 		CreatedAt:         now,
 		UpdatedAt:         now,
@@ -140,27 +160,23 @@ func (s *Service) SignUp(ctx context.Context, inp SignUpUserReq) (VerificationSt
 	}
 
 	org := &organization.Organization{
-		ID:       orgID,
-		Name:     companyName,
-		Slug:     slug,
-		OwnerID:  owner.ID,
-		TeamSize: inp.TeamSize,
-		Status:   organization.StatusActive,
-		// Мест столько же, сколько заявленный размер команды: единственное
-		// известное на момент регистрации число. Меняется тарифом.
-		SeatsLimit: inp.TeamSize,
+		ID:         orgID,
+		Name:       companyName,
+		Slug:       slug,
+		OwnerID:    owner.ID,
+		TeamSize:   inp.TeamSize,
+		Status:     organization.StatusActive,
+		SeatsLimit: max(inp.TeamSize, 1),
+		SeatsUsed:  1,
 		Locations:  []string{},
-		// Сверка создаст сквад в панели, когда та будет доступна. Ответ
-		// пользователю не ждёт панель: её недоступность не должна ломать
-		// регистрацию — это худший момент для отказа.
-		Dirty:     true,
-		DirtyAt:   &now,
-		CreatedAt: now,
-		UpdatedAt: now,
+		Dirty:      true,
+		DirtyAt:    &now,
+		CreatedAt:  now,
+		UpdatedAt:  now,
 	}
 	if err := s.organizations.Create(ctx, org); err != nil {
 		if delErr := s.store.Delete(ctx, owner.ID); delErr != nil {
-			slog.Error("rollback owner failed", "admin_id", owner.ID, "error", delErr)
+			slog.Error("rollback owner failed", "user_id", owner.ID, "error", delErr)
 		}
 		return VerificationStatus{}, err
 	}
@@ -177,9 +193,6 @@ func (s *Service) SignUp(ctx context.Context, inp SignUpUserReq) (VerificationSt
 func (s *Service) SignIn(ctx context.Context, inp SignInUserReq, client SessionContext) (SignInUserRes, error) {
 	account, err := s.store.GetByEmail(ctx, normalizeEmail(inp.Email))
 	if errors.Is(err, storage.ErrNotFound) {
-		// Единственное место, где нужен фиктивный хеш: без него ответ по
-		// несуществующему адресу приходил бы заметно быстрее и выдавал,
-		// зарегистрирован ли email. В ветке ниже bcrypt уже отработал.
 		hasher.VerifyDummy()
 		return SignInUserRes{}, apperr.ErrInvalidCredentials
 	}
@@ -197,7 +210,7 @@ func (s *Service) SignIn(ctx context.Context, inp SignInUserReq, client SessionC
 	}
 
 	if err := s.store.TouchLastVisit(ctx, account.ID, time.Now().UTC()); err != nil {
-		slog.Error("touch last visit failed", "admin_id", account.ID, "error", err)
+		slog.Error("touch last visit failed", "user_id", account.ID, "error", err)
 	}
 	return SignInUserRes{tokens}, nil
 }
@@ -223,7 +236,7 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (Tokens, err
 		return Tokens{}, err
 	}
 
-	accessToken, err := s.jwtManager.NewJWT(session.AdminID, s.cfg.AccessTokenTTL)
+	accessToken, err := s.jwtManager.NewJWT(session.UserID, s.cfg.AccessTokenTTL)
 	if err != nil {
 		return Tokens{}, err
 	}
@@ -242,15 +255,15 @@ func (s *Service) Logout(ctx context.Context, refreshToken string) error {
 	return err
 }
 
-func (s *Service) LogoutAll(ctx context.Context, actor *Admin) error {
-	return s.sessions.DeleteByAdmin(ctx, actor.ID)
+func (s *Service) LogoutAll(ctx context.Context, actor *User) error {
+	return s.sessions.DeleteByUser(ctx, actor.ID)
 }
 
-func (s *Service) Sessions(ctx context.Context, actor *Admin) ([]Session, error) {
+func (s *Service) Sessions(ctx context.Context, actor *User) ([]Session, error) {
 	return s.sessions.ListByAdmin(ctx, actor.ID, time.Now().UTC())
 }
 
-func (s *Service) UpdateProfile(ctx context.Context, actor *Admin, inp UpdateProfileReq) (*Admin, error) {
+func (s *Service) UpdateProfile(ctx context.Context, actor *User, inp UpdateProfileReq) (*User, error) {
 	name, err := validateName(inp.Name, "name")
 	if err != nil {
 		return nil, err
@@ -267,7 +280,7 @@ func (s *Service) UpdateProfile(ctx context.Context, actor *Admin, inp UpdatePro
 	return &updated, nil
 }
 
-func (s *Service) UpdatePassword(ctx context.Context, actor *Admin, inp UpdatePasswordReq) error {
+func (s *Service) UpdatePassword(ctx context.Context, actor *User, inp UpdatePasswordReq) error {
 	if !actor.HasPassword() || !hasher.Verify(actor.PasswordHash, inp.CurrentPassword) {
 		return apperr.ErrInvalidCredentials
 	}
@@ -288,10 +301,7 @@ func (s *Service) UpdatePassword(ctx context.Context, actor *Admin, inp UpdatePa
 		return err
 	}
 
-	// Смена пароля обрывает доступ везде: refresh-сессии удаляются, а выданные
-	// access-токены перестают проходить проверку по password_changed_at.
-	// Иначе тот, кто увёл пароль, оставался бы внутри и после его замены.
-	if err := s.sessions.DeleteByAdmin(ctx, actor.ID); err != nil {
+	if err := s.sessions.DeleteByUser(ctx, actor.ID); err != nil {
 		return err
 	}
 
@@ -299,7 +309,21 @@ func (s *Service) UpdatePassword(ctx context.Context, actor *Admin, inp UpdatePa
 	return nil
 }
 
-func (s *Service) sendPasswordChangedEmail(account *Admin) {
+func (s *Service) sendAsync(to, subject, body string) {
+	s.background.Add(1)
+	go func() {
+		defer s.background.Done()
+
+		ctx, cancel := context.WithTimeout(context.Background(), emailSendTimeout)
+		defer cancel()
+
+		if err := s.mailer.Send(ctx, to, subject, body); err != nil {
+			slog.Error("email failed", "to", to, "subject", subject, "error", err)
+		}
+	}()
+}
+
+func (s *Service) sendPasswordChangedEmail(account *User) {
 	body, err := RenderPasswordChangedEmail(PasswordChangedEmailData{
 		Name:         account.Name,
 		Login:        account.Email,
@@ -323,7 +347,7 @@ func (s *Service) sendPasswordChangedEmail(account *Admin) {
 	}()
 }
 
-func (s *Service) Authenticate(ctx context.Context, accessToken string) (*Admin, error) {
+func (s *Service) Authenticate(ctx context.Context, accessToken string) (*User, error) {
 	claims, err := s.jwtManager.Parse(accessToken)
 	if err != nil {
 		return nil, apperr.ErrUnauthorized
@@ -340,8 +364,6 @@ func (s *Service) Authenticate(ctx context.Context, accessToken string) (*Admin,
 		return nil, apperr.ErrUnauthorized
 	}
 
-	// Токен, выданный до смены пароля, больше не действует: иначе тот, кто увёл
-	// пароль, продолжал бы работать до истечения access-токена.
 	if !account.PasswordChangedAt.IsZero() && claims.IssuedAt.Before(account.PasswordChangedAt) {
 		return nil, apperr.ErrUnauthorized
 	}
@@ -362,12 +384,9 @@ func (s *Service) VerifyEmail(ctx context.Context, token string) error {
 	if err != nil {
 		return err
 	}
-	return s.store.MarkVerified(ctx, used.AdminID, now)
+	return s.store.MarkVerified(ctx, used.UserID, now)
 }
 
-// ResendVerification отвечает одинаково независимо от того, есть ли такой
-// аккаунт и подтверждён ли он: ручка публичная, и разные ответы позволяли бы
-// перебором адресов узнать, кто зарегистрирован в сервисе.
 func (s *Service) ResendVerification(ctx context.Context, email string) (VerificationStatus, error) {
 	normalized := normalizeEmail(email)
 	if err := validateEmail(normalized); err != nil {
@@ -376,9 +395,6 @@ func (s *Service) ResendVerification(ctx context.Context, email string) (Verific
 
 	now := time.Now().UTC()
 
-	// Ответ всегда один и тот же: пауза до следующей попытки отсчитывается от
-	// текущего момента. Значение не зависит от того, существует ли аккаунт,
-	// поэтому по нему нельзя отличить занятый адрес от свободного.
 	answer := VerificationStatus{
 		ResendAvailableAt:        now.Add(s.cfg.ResendCooldown),
 		ResendAvailableInSeconds: int(s.cfg.ResendCooldown.Round(time.Second).Seconds()),
@@ -416,7 +432,7 @@ func (s *Service) ResendVerification(ctx context.Context, email string) (Verific
 	return answer, nil
 }
 
-func (s *Service) Organization(ctx context.Context, actor *Admin) (*organization.Organization, error) {
+func (s *Service) Organization(ctx context.Context, actor *User) (*organization.Organization, error) {
 	org, err := s.organizations.GetByID(ctx, actor.OrganizationID)
 	if err != nil {
 		return nil, notFoundOr(err)
@@ -424,11 +440,11 @@ func (s *Service) Organization(ctx context.Context, actor *Admin) (*organization
 	return org, nil
 }
 
-func (s *Service) UpdateOrganization(ctx context.Context, actor *Admin, inp UpdateOrganizationReq) (*organization.Organization, error) {
+func (s *Service) UpdateOrganization(ctx context.Context, actor *User, inp UpdateOrganizationReq) (*organization.Organization, error) {
 	if err := requireVerifiedEmail(actor); err != nil {
 		return nil, err
 	}
-	if actor.Role != RoleOwner {
+	if !actor.Role.Staff() {
 		return nil, apperr.ErrForbidden
 	}
 
@@ -451,7 +467,7 @@ func (s *Service) UpdateOrganization(ctx context.Context, actor *Admin, inp Upda
 	return org, nil
 }
 
-func (s *Service) record(ctx context.Context, actor *Admin, action string, kind activity.Type, target string) {
+func (s *Service) record(ctx context.Context, actor *User, action string, kind activity.Type, target string) {
 	s.activity.Record(ctx, activity.Entry{
 		OrganizationID: actor.OrganizationID,
 		Actor: activity.Actor{
@@ -465,7 +481,7 @@ func (s *Service) record(ctx context.Context, actor *Admin, action string, kind 
 	})
 }
 
-func (s *Service) VerificationStatus(ctx context.Context, account *Admin) VerificationStatus {
+func (s *Service) VerificationStatus(ctx context.Context, account *User) VerificationStatus {
 	if account.EmailVerified {
 		return VerificationStatus{EmailVerified: true}
 	}
@@ -477,9 +493,6 @@ func (s *Service) VerificationStatus(ctx context.Context, account *Admin) Verifi
 	return s.status(current)
 }
 
-// startSession выдаёт пару токенов и заводит запись о сессии. В базе лежит
-// только SHA-256 от refresh-токена: сам токен есть лишь у клиента, поэтому
-// дамп базы не даёт войти под чужим аккаунтом.
 func (s *Service) startSession(ctx context.Context, adminID string, client SessionContext) (Tokens, error) {
 	now := time.Now().UTC()
 
@@ -494,7 +507,7 @@ func (s *Service) startSession(ctx context.Context, adminID string, client Sessi
 	}
 
 	session := &Session{
-		AdminID:   adminID,
+		UserID:    adminID,
 		UserAgent: client.UserAgent,
 		IP:        client.IP,
 		ExpiresAt: now.Add(s.cfg.RefreshTokenTTL),
@@ -507,14 +520,14 @@ func (s *Service) startSession(ctx context.Context, adminID string, client Sessi
 	return Tokens{AccessToken: accessToken, RefreshToken: refreshToken}, nil
 }
 
-func (s *Service) startVerification(ctx context.Context, account *Admin, organizationName string, now time.Time) (*Verification, error) {
+func (s *Service) startVerification(ctx context.Context, account *User, organizationName string, now time.Time) (*Verification, error) {
 	token, err := secret.Token()
 	if err != nil {
 		return nil, err
 	}
 
 	verification := &Verification{
-		AdminID:   account.ID,
+		UserID:    account.ID,
 		TokenHash: secret.Hash(token),
 		ExpiresAt: now.Add(s.cfg.VerificationTTL),
 		SentAt:    now,
@@ -542,7 +555,7 @@ func (s *Service) status(verification *Verification) VerificationStatus {
 	}
 }
 
-func (s *Service) sendVerificationEmail(account *Admin, organizationName, token string) {
+func (s *Service) sendVerificationEmail(account *User, organizationName, token string) {
 	body, err := RenderActivationEmail(ActivationEmailData{
 		Name:             account.Name,
 		OrganizationName: organizationName,

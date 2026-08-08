@@ -1,0 +1,602 @@
+package user
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/spaceszone/vpn-server/internal/activity"
+	"github.com/spaceszone/vpn-server/internal/apperr"
+	"github.com/spaceszone/vpn-server/internal/storage"
+	"github.com/spaceszone/vpn-server/internal/vpn"
+	"github.com/spaceszone/vpn-server/pkg/hasher"
+	"github.com/spaceszone/vpn-server/pkg/secret"
+)
+
+const (
+	defaultPerPage = 20
+	maxPerPage     = 100
+	maxQueryLength = 200
+	maxDeviceLimit = 100
+	defaultDevices = 3
+)
+
+func (s *Service) Create(ctx context.Context, actor *User, inp CreateUserReq) (*User, error) {
+	if err := requireVerifiedEmail(actor); err != nil {
+		return nil, err
+	}
+	if !actor.Role.Staff() {
+		return nil, apperr.ErrForbidden
+	}
+
+	role := inp.Role
+	if role == "" {
+		role = RoleUser
+	}
+	if role != RoleUser && role != RoleAdmin {
+		return nil, apperr.Invalid("role must be admin or user")
+	}
+
+	email := normalizeEmail(inp.Email)
+	if err := validateEmail(email); err != nil {
+		return nil, err
+	}
+	deviceLimit, err := validateDeviceLimit(inp.DeviceLimit)
+	if err != nil {
+		return nil, err
+	}
+
+	name := strings.TrimSpace(inp.Name)
+	if role == RoleUser {
+		if name, err = validateName(inp.Name, "name"); err != nil {
+			return nil, err
+		}
+	}
+
+	now := time.Now().UTC()
+
+	org, err := s.organizations.TakeSeat(ctx, actor.OrganizationID, now)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil, apperr.ErrNoSeats
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	subToken, err := secret.Token()
+	if err != nil {
+		s.releaseSeat(ctx, actor.OrganizationID)
+		return nil, err
+	}
+
+	created := &User{
+		ID:             storage.NewID(),
+		OrganizationID: actor.OrganizationID,
+		Name:           name,
+		Email:          strings.TrimSpace(inp.Email),
+		EmailLC:        email,
+		Role:           role,
+		Status:         initialStatus(role),
+		EmailVerified:  role == RoleUser,
+		DeviceLimit:    deviceLimit,
+		SubToken:       subToken,
+		SubTokenAt:     &now,
+		Dirty:          true,
+		DirtyAt:        &now,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	if role == RoleUser {
+		created.VerifiedAt = &now
+	}
+
+	if err := s.store.Create(ctx, created); err != nil {
+		s.releaseSeat(ctx, actor.OrganizationID)
+		if errors.Is(err, storage.ErrDuplicate) {
+			return nil, apperr.ErrEmailExists
+		}
+		return nil, err
+	}
+
+	if role == RoleAdmin {
+		if err := s.sendInvite(ctx, created, actor, org.Name); err != nil {
+			slog.Error("invite email failed", "user_id", created.ID, "error", err)
+		}
+	}
+
+	s.record(ctx, actor, activity.ActionUserCreated, activity.TypeCreate, created.Email)
+	return created, nil
+}
+
+func initialStatus(role Role) Status {
+	if role == RoleAdmin {
+		return StatusInvited
+	}
+	return StatusActive
+}
+
+func (s *Service) List(ctx context.Context, actor *User, params ListParams) (Page, error) {
+	if !actor.Role.Staff() {
+		return Page{}, apperr.ErrForbidden
+	}
+
+	if params.Page < 1 {
+		params.Page = 1
+	}
+	if params.PerPage < 1 {
+		params.PerPage = defaultPerPage
+	}
+	if params.PerPage > maxPerPage {
+		params.PerPage = maxPerPage
+	}
+
+	params.Query = strings.TrimSpace(params.Query)
+	if len(params.Query) > maxQueryLength {
+		return Page{}, apperr.Invalid("q must be at most %d characters", maxQueryLength)
+	}
+	if params.Status != "" && !params.Status.Valid() {
+		return Page{}, apperr.Invalid("status must be one of: invited, active, suspended, removed")
+	}
+	if params.Role != "" && !params.Role.Valid() {
+		return Page{}, apperr.Invalid("role must be one of: owner, admin, user")
+	}
+	params.OrganizationID = actor.OrganizationID
+
+	users, total, err := s.store.List(ctx, params)
+	if err != nil {
+		return Page{}, err
+	}
+
+	totalPages := int((total + int64(params.PerPage) - 1) / int64(params.PerPage))
+	return Page{
+		Items:      UserResponses(users),
+		Page:       params.Page,
+		PerPage:    params.PerPage,
+		Total:      total,
+		TotalPages: totalPages,
+	}, nil
+}
+
+func (s *Service) Get(ctx context.Context, actor *User, id string) (*User, error) {
+	if !actor.Role.Staff() {
+		return nil, apperr.ErrForbidden
+	}
+	return s.fromSameOrganization(ctx, actor, id)
+}
+
+func (s *Service) Update(ctx context.Context, actor *User, id string, inp UpdateUserReq) (*User, error) {
+	if err := requireVerifiedEmail(actor); err != nil {
+		return nil, err
+	}
+	if !actor.Role.Staff() {
+		return nil, apperr.ErrForbidden
+	}
+
+	target, err := s.fromSameOrganization(ctx, actor, id)
+	if err != nil {
+		return nil, err
+	}
+	if target.Role == RoleOwner {
+		return nil, apperr.ErrForbidden
+	}
+	if target.Status == StatusRemoved {
+		return nil, apperr.Invalid("user is removed")
+	}
+
+	fields := map[string]any{}
+
+	if inp.Name != nil {
+		name, err := validateName(*inp.Name, "name")
+		if err != nil {
+			return nil, err
+		}
+		fields["name"] = name
+		target.Name = name
+	}
+	if inp.DeviceLimit != nil {
+		limit, err := validateDeviceLimit(*inp.DeviceLimit)
+		if err != nil {
+			return nil, err
+		}
+		fields["device_limit"] = limit
+		target.DeviceLimit = limit
+	}
+	if inp.Status != nil {
+		if *inp.Status != StatusActive && *inp.Status != StatusSuspended {
+			return nil, apperr.Invalid("status must be active or suspended")
+		}
+		if target.Status == StatusInvited && *inp.Status == StatusActive {
+			return nil, apperr.Invalid("user has not accepted the invitation yet")
+		}
+		fields["status"] = string(*inp.Status)
+		target.Status = *inp.Status
+	}
+
+	if len(fields) == 0 {
+		return target, nil
+	}
+
+	now := time.Now().UTC()
+	if err := s.store.Update(ctx, id, fields, now); err != nil {
+		return nil, notFoundOr(err)
+	}
+	target.UpdatedAt = now
+
+	s.record(ctx, actor, activity.ActionUserUpdated, activity.TypeUpdate, target.Email)
+	return target, nil
+}
+
+func (s *Service) Remove(ctx context.Context, actor *User, id string) error {
+	if err := requireVerifiedEmail(actor); err != nil {
+		return err
+	}
+	if !actor.Role.Staff() {
+		return apperr.ErrForbidden
+	}
+
+	target, err := s.fromSameOrganization(ctx, actor, id)
+	if err != nil {
+		return err
+	}
+	if target.Role == RoleOwner {
+		return apperr.ErrForbidden
+	}
+	if target.ID == actor.ID {
+		return apperr.Invalid("cannot delete yourself")
+	}
+	if target.Status == StatusRemoved {
+		return nil
+	}
+
+	now := time.Now().UTC()
+	if err := s.store.Update(ctx, id, map[string]any{"status": string(StatusRemoved)}, now); err != nil {
+		return notFoundOr(err)
+	}
+	if err := s.store.DeleteInvites(ctx, id); err != nil {
+		slog.Error("delete invites failed", "user_id", id, "error", err)
+	}
+	if err := s.sessions.DeleteByUser(ctx, id); err != nil {
+		slog.Error("delete sessions of removed user failed", "user_id", id, "error", err)
+	}
+
+	s.releaseSeat(ctx, actor.OrganizationID)
+	s.record(ctx, actor, activity.ActionUserDeleted, activity.TypeDelete, target.Email)
+	return nil
+}
+
+func (s *Service) ResendInvite(ctx context.Context, actor *User, id string) error {
+	if err := requireVerifiedEmail(actor); err != nil {
+		return err
+	}
+	if !actor.Role.Staff() {
+		return apperr.ErrForbidden
+	}
+
+	target, err := s.fromSameOrganization(ctx, actor, id)
+	if err != nil {
+		return err
+	}
+	if target.Status == StatusRemoved {
+		return apperr.Invalid("user is removed")
+	}
+
+	org, err := s.organizations.GetByID(ctx, actor.OrganizationID)
+	if err != nil {
+		return notFoundOr(err)
+	}
+
+	if target.Role.Staff() && target.Status == StatusInvited {
+		return s.sendInvite(ctx, target, actor, org.Name)
+	}
+	if !target.Provisioned() {
+		return apperr.ErrSubscriptionNotReady
+	}
+	return s.sendSubscription(ctx, target, org.Name)
+}
+
+func (s *Service) RotateSubToken(ctx context.Context, actor *User, id string) (*User, error) {
+	if !actor.Role.Staff() {
+		return nil, apperr.ErrForbidden
+	}
+
+	target, err := s.fromSameOrganization(ctx, actor, id)
+	if err != nil {
+		return nil, err
+	}
+
+	token, err := secret.Token()
+	if err != nil {
+		return nil, err
+	}
+
+	now := time.Now().UTC()
+	if err := s.store.SetSubToken(ctx, id, token, now); err != nil {
+		return nil, notFoundOr(err)
+	}
+
+	target.SubToken = token
+	target.SubTokenAt = &now
+	return target, nil
+}
+
+func (s *Service) AcceptInvite(ctx context.Context, inp AcceptInviteReq) error {
+	if strings.TrimSpace(inp.Token) == "" {
+		return apperr.ErrInviteInvalid
+	}
+
+	name, err := validateName(inp.Name, "name")
+	if err != nil {
+		return err
+	}
+	if err := validatePassword(inp.Password, inp.PasswordConfirm); err != nil {
+		return err
+	}
+
+	now := time.Now().UTC()
+
+	invite, err := s.store.GetInviteByTokenHash(ctx, secret.Hash(inp.Token), now)
+	if errors.Is(err, storage.ErrNotFound) {
+		return apperr.ErrInviteInvalid
+	}
+	if err != nil {
+		return err
+	}
+
+	target, err := s.store.GetByID(ctx, invite.UserID)
+	if err != nil {
+		return apperr.ErrInviteInvalid
+	}
+	if target.Status != StatusInvited {
+		return apperr.ErrInviteInvalid
+	}
+
+	passwordHash, err := hasher.Hash(inp.Password)
+	if err != nil {
+		return err
+	}
+
+	if err := s.store.Activate(ctx, target.ID, name, passwordHash, now); err != nil {
+		return notFoundOr(err)
+	}
+	if _, err := s.store.DeleteInvite(ctx, invite.ID); err != nil {
+		slog.Error("consume invite failed", "invite", invite.ID, "error", err)
+	}
+
+	target.Name = name
+	s.record(ctx, target, activity.ActionUserJoined, activity.TypeCreate, target.Email)
+	return nil
+}
+
+func (s *Service) InviteInfo(ctx context.Context, token string) (InviteInfo, error) {
+	if strings.TrimSpace(token) == "" {
+		return InviteInfo{}, apperr.ErrInviteInvalid
+	}
+
+	invite, err := s.store.GetInviteByTokenHash(ctx, secret.Hash(token), time.Now().UTC())
+	if errors.Is(err, storage.ErrNotFound) {
+		return InviteInfo{}, apperr.ErrInviteInvalid
+	}
+	if err != nil {
+		return InviteInfo{}, err
+	}
+
+	target, err := s.store.GetByID(ctx, invite.UserID)
+	if err != nil || target.Status != StatusInvited {
+		return InviteInfo{}, apperr.ErrInviteInvalid
+	}
+
+	info := InviteInfo{Email: target.Email, ExpiresAt: invite.ExpiresAt}
+	if org, err := s.organizations.GetByID(ctx, target.OrganizationID); err == nil {
+		info.OrganizationName = org.Name
+	}
+	return info, nil
+}
+
+func (s *Service) Subscription(ctx context.Context, token, userAgent string) (vpn.Subscription, error) {
+	target, err := s.store.GetBySubToken(ctx, token)
+	if errors.Is(err, storage.ErrNotFound) {
+		return vpn.Subscription{}, apperr.ErrNotFound
+	}
+	if err != nil {
+		return vpn.Subscription{}, err
+	}
+
+	if target.Status != StatusActive && target.Status != StatusInvited {
+		return vpn.Subscription{}, apperr.ErrForbidden
+	}
+
+	org, err := s.organizations.GetByID(ctx, target.OrganizationID)
+	if err != nil {
+		return vpn.Subscription{}, notFoundOr(err)
+	}
+	if !org.Active(time.Now().UTC()) {
+		return vpn.Subscription{}, apperr.ErrForbidden
+	}
+
+	if !target.Provisioned() || s.provider == nil {
+		return vpn.Subscription{}, apperr.ErrSubscriptionNotReady
+	}
+
+	sub, err := s.provider.GetSubscription(ctx, target.RemnawaveShortUUID, userAgent)
+	if errors.Is(err, vpn.ErrNotFound) {
+		return vpn.Subscription{}, apperr.ErrSubscriptionNotReady
+	}
+	if err != nil {
+		return vpn.Subscription{}, err
+	}
+	return sub, nil
+}
+
+func (s *Service) UserProvisioned(ctx context.Context, id string) error {
+	target, err := s.store.GetByID(ctx, id)
+	if err != nil {
+		return err
+	}
+
+	if target.Role != RoleUser || target.WelcomeSentAt != nil {
+		return nil
+	}
+	if target.Status != StatusActive {
+		return nil
+	}
+
+	org, err := s.organizations.GetByID(ctx, target.OrganizationID)
+	if err != nil {
+		return err
+	}
+	return s.sendSubscription(ctx, target, org.Name)
+}
+
+func (s *Service) SubscriptionURL(target *User) string {
+	if target.SubToken == "" {
+		return ""
+	}
+	return strings.TrimRight(s.cfg.SubscriptionURL, "/") + "/s/" + target.SubToken
+}
+
+func (s *Service) RecountSeats(ctx context.Context) error {
+	orgs, err := s.organizations.ListActive(ctx)
+	if err != nil {
+		return err
+	}
+
+	now := time.Now().UTC()
+	for i := range orgs {
+		count, err := s.store.CountActive(ctx, orgs[i].ID)
+		if err != nil {
+			return err
+		}
+		if int(count) == orgs[i].SeatsUsed {
+			continue
+		}
+
+		slog.Warn("seats counter drifted",
+			"organization_id", orgs[i].ID, "was", orgs[i].SeatsUsed, "now", count)
+		if err := s.organizations.SetSeatsUsed(ctx, orgs[i].ID, int(count), now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) RunSeatsRecount(ctx context.Context) {
+	ticker := time.NewTicker(seatsRecountInterval)
+	defer ticker.Stop()
+
+	for {
+		if err := s.RecountSeats(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("seats recount failed", "error", err)
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+const seatsRecountInterval = time.Hour
+
+func (s *Service) fromSameOrganization(ctx context.Context, actor *User, id string) (*User, error) {
+	target, err := s.store.GetByID(ctx, id)
+	if err != nil {
+		return nil, notFoundOr(err)
+	}
+	if target.OrganizationID != actor.OrganizationID {
+		return nil, apperr.ErrNotFound
+	}
+	return target, nil
+}
+
+func (s *Service) releaseSeat(ctx context.Context, orgID string) {
+	if err := s.organizations.ReleaseSeat(ctx, orgID, time.Now().UTC()); err != nil {
+		slog.Error("release seat failed", "organization_id", orgID, "error", err)
+	}
+}
+
+func (s *Service) sendInvite(ctx context.Context, target, inviter *User, organizationName string) error {
+	token, err := secret.Token()
+	if err != nil {
+		return err
+	}
+
+	now := time.Now().UTC()
+
+	if err := s.store.DeleteInvites(ctx, target.ID); err != nil {
+		return err
+	}
+	if err := s.store.CreateInvite(ctx, &Invite{
+		ID:        storage.NewID(),
+		UserID:    target.ID,
+		TokenHash: secret.Hash(token),
+		ExpiresAt: now.Add(s.cfg.InviteTTL),
+		CreatedAt: now,
+	}); err != nil {
+		return err
+	}
+
+	body, err := RenderInviteEmail(InviteEmailData{
+		InviterName:      inviter.Name,
+		OrganizationName: organizationName,
+		InviteURL:        strings.TrimRight(s.cfg.FrontendURL, "/") + "?invite=" + url.QueryEscape(token),
+		ExpiresInHours:   int(s.cfg.InviteTTL.Hours()),
+		SupportEmail:     s.cfg.SupportEmail,
+	})
+	if err != nil {
+		return err
+	}
+
+	s.sendAsync(target.Email, "Приглашение в организацию", body)
+	return nil
+}
+
+func (s *Service) sendSubscription(ctx context.Context, target *User, organizationName string) error {
+	body, err := RenderSubscriptionEmail(SubscriptionEmailData{
+		Name:             target.Name,
+		OrganizationName: organizationName,
+		ConnectURL:       s.ConnectPageURL(target),
+		SupportEmail:     s.cfg.SupportEmail,
+	})
+	if err != nil {
+		return err
+	}
+
+	s.sendAsync(target.Email, "Доступ к VPN компании", body)
+
+	if err := s.store.MarkWelcomeSent(ctx, target.ID, time.Now().UTC()); err != nil {
+		return err
+	}
+	return nil
+}
+
+func requireVerifiedEmail(actor *User) error {
+	if actor.EmailVerified {
+		return nil
+	}
+	return apperr.ErrEmailNotVerified
+}
+
+func validateDeviceLimit(value int) (int, error) {
+	if value == 0 {
+		return defaultDevices, nil
+	}
+	if value < 0 || value > maxDeviceLimit {
+		return 0, apperr.Invalid("device_limit must be between 1 and %d", maxDeviceLimit)
+	}
+	return value, nil
+}
+
+func notFoundOr(err error) error {
+	switch {
+	case errors.Is(err, storage.ErrNotFound), errors.Is(err, storage.ErrInvalidID):
+		return apperr.ErrNotFound
+	case errors.Is(err, storage.ErrDuplicate):
+		return apperr.ErrEmailExists
+	default:
+		return err
+	}
+}

@@ -12,9 +12,6 @@ import (
 
 const resumeTokenID = "members_resume"
 
-// StateStore хранит resume token потока изменений. Без него после перезапуска
-// воркер продолжил бы слушать с текущего момента и пропустил всё, что
-// случилось, пока он лежал.
 type StateStore struct {
 	col *mongo.Collection
 }

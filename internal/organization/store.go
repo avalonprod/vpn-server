@@ -21,7 +21,7 @@ type doc struct {
 	Status            string        `bson:"status"`
 	Locations         []string      `bson:"locations"`
 	SeatsLimit        int           `bson:"seats_limit"`
-	SeatsUsed         *int          `bson:"seats_used"`
+	SeatsUsed         int           `bson:"seats_used"`
 	TrafficLimitBytes int64         `bson:"traffic_limit_bytes"`
 	ExpiresAt         *time.Time    `bson:"expires_at,omitempty"`
 	SquadUUID         string        `bson:"squad_uuid,omitempty"`
@@ -32,17 +32,6 @@ type doc struct {
 	CreatedAt         time.Time     `bson:"created_at"`
 	UpdatedAt         time.Time     `bson:"updated_at"`
 }
-
-// seatsUsed: поле может отсутствовать у организаций, созданных до интеграции.
-// Указатель отличает «нет поля» от «ноль» — это нужно миграции.
-func (d doc) seatsUsed() int {
-	if d.SeatsUsed == nil {
-		return 0
-	}
-	return *d.SeatsUsed
-}
-
-func (d doc) hasSeatsUsedField() bool { return d.SeatsUsed != nil }
 
 func (d doc) toModel() *Organization {
 	locations := d.Locations
@@ -59,7 +48,7 @@ func (d doc) toModel() *Organization {
 		Status:            Status(d.Status),
 		Locations:         locations,
 		SeatsLimit:        d.SeatsLimit,
-		SeatsUsed:         d.seatsUsed(),
+		SeatsUsed:         d.SeatsUsed,
 		TrafficLimitBytes: d.TrafficLimitBytes,
 		ExpiresAt:         d.ExpiresAt,
 		SquadUUID:         d.SquadUUID,
@@ -86,8 +75,6 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 			Keys:    bson.D{{Key: "slug", Value: 1}},
 			Options: options.Index().SetUnique(true),
 		},
-		{Keys: bson.D{{Key: "dirty", Value: 1}, {Key: "dirty_at", Value: 1}}},
-		{Keys: bson.D{{Key: "status", Value: 1}}},
 	})
 }
 
@@ -115,7 +102,7 @@ func (s *Store) Create(ctx context.Context, org *Organization) error {
 		Status:            string(org.Status),
 		Locations:         locations,
 		SeatsLimit:        org.SeatsLimit,
-		SeatsUsed:         &org.SeatsUsed,
+		SeatsUsed:         org.SeatsUsed,
 		TrafficLimitBytes: org.TrafficLimitBytes,
 		ExpiresAt:         org.ExpiresAt,
 		Dirty:             org.Dirty,
@@ -138,8 +125,6 @@ func (s *Store) UpdateName(ctx context.Context, id, name string, now time.Time) 
 	}})
 }
 
-// SetLocations меняет набор локаций и помечает организацию к сверке: состав
-// инбаундов в скваде приводит в соответствие воркер, а не хендлер.
 func (s *Store) SetLocations(ctx context.Context, id string, codes []string, now time.Time) error {
 	if codes == nil {
 		codes = []string{}
@@ -168,8 +153,6 @@ func (s *Store) SetSquadUUID(ctx context.Context, id, squadUUID string, now time
 	}})
 }
 
-// SetSyncError запоминает, почему сверка не смогла привести организацию
-// в порядок. Текст показывается в /vpn/status и в api -doctor.
 func (s *Store) SetSyncError(ctx context.Context, id, reason string, now time.Time) error {
 	const maxReasonLength = 500
 	if len(reason) > maxReasonLength {
@@ -190,8 +173,6 @@ func (s *Store) MarkDirty(ctx context.Context, id string, now time.Time) error {
 	return s.update(ctx, id, bson.M{"$set": bson.M{"dirty": true, "dirty_at": now}})
 }
 
-// ClaimDirty атомарно забирает одну организацию, ожидающую сверки. Флаг
-// снимается тем же запросом, поэтому два воркера не возьмут одну запись.
 func (s *Store) ClaimDirty(ctx context.Context, now time.Time) (*Organization, error) {
 	var d doc
 	err := s.col.FindOneAndUpdate(ctx,
@@ -207,10 +188,6 @@ func (s *Store) ClaimDirty(ctx context.Context, now time.Time) (*Organization, e
 	return d.toModel(), nil
 }
 
-// ListNeedingSquad возвращает организации без сквада независимо от флага
-// сверки. Это страховка от обрыва между захватом записи и завершением работы:
-// ClaimDirty снимает флаг сразу, и если процесс умер следом, организация
-// осталась бы без сквада навсегда — молча, потому что в очереди её больше нет.
 func (s *Store) ListNeedingSquad(ctx context.Context, limit int) ([]Organization, error) {
 	cur, err := s.col.Find(ctx, bson.M{
 		"status": string(StatusActive),
@@ -247,9 +224,6 @@ func (s *Store) GetBySlug(ctx context.Context, slug string) (*Organization, erro
 	return s.findOne(ctx, bson.M{"slug": slug})
 }
 
-// TakeSeat занимает место одним запросом: условие «мест меньше лимита» и
-// инкремент выполняются над одним документом атомарно. Проверка счётчиком
-// с последующей вставкой пропустила бы два параллельных запроса на границе.
 func (s *Store) TakeSeat(ctx context.Context, id string, now time.Time) (*Organization, error) {
 	parsed, err := storage.ObjectID(id)
 	if err != nil {
@@ -272,8 +246,6 @@ func (s *Store) TakeSeat(ctx context.Context, id string, now time.Time) (*Organi
 	return d.toModel(), nil
 }
 
-// ReleaseSeat возвращает место. Счётчик не опускается ниже нуля: повторный
-// откат при ретрае не должен уводить его в минус.
 func (s *Store) ReleaseSeat(ctx context.Context, id string, now time.Time) error {
 	parsed, err := storage.ObjectID(id)
 	if err != nil {
@@ -288,8 +260,6 @@ func (s *Store) ReleaseSeat(ctx context.Context, id string, now time.Time) error
 	return nil
 }
 
-// SetSeatsUsed используется ночным пересчётом: счётчик со временем расходится
-// с реальностью из-за сбоев между занятием места и вставкой сотрудника.
 func (s *Store) SetSeatsUsed(ctx context.Context, id string, used int, now time.Time) error {
 	return s.update(ctx, id, bson.M{"$set": bson.M{"seats_used": used, "updated_at": now}})
 }

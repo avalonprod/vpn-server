@@ -14,8 +14,6 @@ import (
 	"github.com/spaceszone/vpn-server/internal/vpn"
 )
 
-// panelStub — сервер, отвечающий как панель. Позволяет проверить клиент против
-// разных форм ответа, не имея настоящего Remnawave.
 type panelStub struct {
 	*httptest.Server
 	requests atomic.Int64
@@ -77,9 +75,6 @@ func TestVPNSendsBearerToken(t *testing.T) {
 	}
 }
 
-// Главная причина отказа от SDK: панель другой версии присылает поля, которых
-// в спецификации нет, и не присылает те, что там есть. Разбор должен брать
-// нужное и не спотыкаться об остальное.
 func TestVPNToleratesUnknownAndMissingFields(t *testing.T) {
 	stub := newPanelStub(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, `{
@@ -102,13 +97,11 @@ func TestVPNToleratesUnknownAndMissingFields(t *testing.T) {
 	if inbounds[0].Tag != "VLESS_PL" || inbounds[0].Port != 443 {
 		t.Fatalf("неверно разобран инбаунд: %+v", inbounds[0])
 	}
-	// У второго нет ни типа, ни порта — это не повод падать.
 	if inbounds[1].Tag != "VLESS_KZ" {
 		t.Fatalf("неверно разобран инбаунд без необязательных полей: %+v", inbounds[1])
 	}
 }
 
-// Счётчики и лимиты у разных версий приходят то числом, то строкой, то дробью.
 func TestVPNAcceptsNumbersInAnyShape(t *testing.T) {
 	cases := []struct {
 		name string
@@ -142,7 +135,6 @@ func TestVPNAcceptsNumbersInAnyShape(t *testing.T) {
 
 func TestVPNMapsNotFound(t *testing.T) {
 	stub := newPanelStub(t, func(w http.ResponseWriter, _ *http.Request) {
-		// Форма ошибки без statusCode — та самая, на которой ломался SDK.
 		writeJSON(w, 404, `{"message":"User not found","error":"Not Found"}`)
 	})
 
@@ -169,7 +161,6 @@ func TestVPNSurfacesPanelMessage(t *testing.T) {
 	}
 }
 
-// Ошибка 4xx сама не исправится: повторять её значит впустую задерживать сверку.
 func TestVPNDoesNotRetryClientErrors(t *testing.T) {
 	stub := newPanelStub(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 400, `{"message":"bad"}`)
@@ -181,7 +172,6 @@ func TestVPNDoesNotRetryClientErrors(t *testing.T) {
 	}
 }
 
-// Отказ сервера временный: сверка обязана его пережить и повторить.
 func TestVPNRetriesServerErrors(t *testing.T) {
 	stub := newPanelStub(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 503, `{"message":"service unavailable"}`)
@@ -196,7 +186,6 @@ func TestVPNRetriesServerErrors(t *testing.T) {
 	}
 }
 
-// Повторный вызов с тем же состоянием не должен писать в панель.
 func TestVPNEnsureUserIsIdempotent(t *testing.T) {
 	expire := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Second)
 
@@ -230,8 +219,6 @@ func TestVPNEnsureUserIsIdempotent(t *testing.T) {
 	}
 }
 
-// Панель сама переводит исчерпавшего лимит в LIMITED. Возвращать его в ACTIVE
-// не нужно — иначе сверка гоняла бы запросы по кругу.
 func TestVPNLeavesLimitedUsersAlone(t *testing.T) {
 	expire := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Second)
 
@@ -259,7 +246,6 @@ func TestVPNLeavesLimitedUsersAlone(t *testing.T) {
 	}
 }
 
-// Выключенного пользователя, наоборот, надо включить.
 func TestVPNEnablesDisabledUser(t *testing.T) {
 	expire := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Second)
 
@@ -287,8 +273,6 @@ func TestVPNEnablesDisabledUser(t *testing.T) {
 	}
 }
 
-// Подписка запрашивается по короткому идентификатору, а формат выбирается
-// по User-Agent.
 func TestVPNSubscriptionUsesShortUUIDAndClientFormat(t *testing.T) {
 	cases := []struct {
 		userAgent string
@@ -326,14 +310,12 @@ func TestVPNSubscriptionUsesShortUUIDAndClientFormat(t *testing.T) {
 	}
 }
 
-// Конфликт при создании — не ошибка: объект успели создать параллельно.
 func TestVPNTreatsConflictAsExisting(t *testing.T) {
 	var squadCreated atomic.Bool
 
 	stub := newPanelStub(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost:
-			// Кто-то создал сквад между нашим чтением и записью.
 			squadCreated.Store(true)
 			writeJSON(w, 409, `{"message":"Squad already exists"}`)
 		case strings.HasSuffix(r.URL.Path, "/config-profiles/inbounds"):
@@ -356,7 +338,6 @@ func TestVPNTreatsConflictAsExisting(t *testing.T) {
 	}
 }
 
-// Неизвестный тег — ошибка данных, а не повод молча выдать урезанный доступ.
 func TestVPNRejectsUnknownInboundTag(t *testing.T) {
 	stub := newPanelStub(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, `{"response":{"inbounds":[{"uuid":"i-1","tag":"VLESS_PL"}]}}`)
@@ -372,7 +353,6 @@ func TestVPNRejectsUnknownInboundTag(t *testing.T) {
 	}
 }
 
-// Запрос на создание должен уходить в той форме, которую ждёт панель.
 func TestVPNSendsExpectedCreateUserPayload(t *testing.T) {
 	expire := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
 
@@ -419,8 +399,6 @@ func TestVPNSendsExpectedCreateUserPayload(t *testing.T) {
 	}
 }
 
-// Лимит устройств не задан — поле не должно уходить вовсе, иначе панель
-// получит ноль вместо «не ограничивать».
 func TestVPNOmitsUnsetDeviceLimit(t *testing.T) {
 	stub := newPanelStub(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
@@ -442,7 +420,6 @@ func TestVPNOmitsUnsetDeviceLimit(t *testing.T) {
 	}
 }
 
-// Удаление уже удалённого — желаемое состояние, а не ошибка.
 func TestVPNDeleteIsIdempotent(t *testing.T) {
 	stub := newPanelStub(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 404, `{"message":"User not found"}`)
@@ -453,7 +430,6 @@ func TestVPNDeleteIsIdempotent(t *testing.T) {
 	}
 }
 
-// Отмена контекста должна останавливать повторы немедленно.
 func TestVPNStopsOnContextCancel(t *testing.T) {
 	stub := newPanelStub(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 503, `{"message":"unavailable"}`)

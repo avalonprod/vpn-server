@@ -10,7 +10,5 @@ type Location struct {
 	PricePerMonth float64 `json:"price_per_month"`
 	Currency      string  `json:"currency"`
 
-	// InboundTags — теги инбаундов Remnawave, которыми эта локация представлена
-	// на нодах. Наружу не отдаются: клиенту знать внутренние имена незачем.
 	InboundTags []string `json:"-"`
 }

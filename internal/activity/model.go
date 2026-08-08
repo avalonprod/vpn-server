@@ -21,11 +21,11 @@ func (t Type) Valid() bool {
 const (
 	ActionOrganizationCreated = "organization.created"
 	ActionOrganizationRenamed = "organization.renamed"
-	ActionInviteCreated       = "invite.created"
-	ActionInviteRevoked       = "invite.revoked"
-	ActionAdminJoined         = "admin.joined"
-	ActionAdminPermissionsSet = "admin.permissions_updated"
-	ActionAdminDeleted        = "admin.deleted"
+
+	ActionUserCreated = "user.created"
+	ActionUserUpdated = "user.updated"
+	ActionUserJoined  = "user.joined"
+	ActionUserDeleted = "user.deleted"
 )
 
 type Actor struct {

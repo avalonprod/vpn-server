@@ -7,10 +7,6 @@ import (
 	"time"
 )
 
-// limiter — «дырявое ведро» на каждый ключ: сколько запросов можно сделать
-// подряд (burst) и как быстро восстанавливается право на следующий (rate).
-// Держится в памяти процесса: для одного инстанса этого достаточно, а тащить
-// ради счётчиков Redis в проект пока незачем.
 type limiter struct {
 	mu      sync.Mutex
 	buckets map[string]*bucket
@@ -36,7 +32,6 @@ func newLimiter(burst int, per time.Duration) *limiter {
 	}
 }
 
-// allow списывает попытку и возвращает, сколько ждать до следующей.
 func (l *limiter) allow(key string) (bool, time.Duration) {
 	now := l.now()
 
@@ -67,8 +62,6 @@ func (l *limiter) allow(key string) (bool, time.Duration) {
 
 const maxTrackedKeys = 50000
 
-// evict убирает записи, которые уже полностью восстановились: они ничего не
-// ограничивают, но занимают память.
 func (l *limiter) evict(now time.Time) {
 	full := time.Duration(l.burst * float64(l.rate))
 	for key, b := range l.buckets {
@@ -77,8 +70,6 @@ func (l *limiter) evict(now time.Time) {
 		}
 	}
 
-	// Всплеск уникальных ключей (перебор адресов с разных IP) не должен
-	// разрастить карту без предела.
 	if len(l.buckets) >= maxTrackedKeys {
 		clear(l.buckets)
 	}
@@ -89,8 +80,6 @@ type rateLimit struct {
 	per   time.Duration
 }
 
-// limit ограничивает частоту по IP клиента. Ключ дополняется именем правила,
-// чтобы лимиты разных ручек не съедали друг друга.
 func (a *API) limit(name string, cfg rateLimit, next http.HandlerFunc) http.HandlerFunc {
 	if !a.cfg.RateLimitEnabled {
 		return next
@@ -108,8 +97,6 @@ func (a *API) limit(name string, cfg rateLimit, next http.HandlerFunc) http.Hand
 	}
 }
 
-// limitKey ограничивает частоту по произвольному ключу — например по адресу
-// почты, чтобы подбор пароля к конкретному аккаунту не обходился сменой IP.
 func (a *API) limitKey(l *limiter, key string) (bool, time.Duration) {
 	if !a.cfg.RateLimitEnabled {
 		return true, 0

@@ -7,8 +7,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/spaceszone/vpn-server/internal/admin"
 	"github.com/spaceszone/vpn-server/internal/apperr"
+	"github.com/spaceszone/vpn-server/internal/user"
 )
 
 type resendVerificationRequest struct {
@@ -20,13 +20,13 @@ type refreshRequest struct {
 }
 
 func (a *API) register(w http.ResponseWriter, r *http.Request) {
-	var in admin.SignUpUserReq
+	var in user.SignUpUserReq
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, err)
 		return
 	}
 
-	res, err := a.admins.SignUp(r.Context(), in)
+	res, err := a.users.SignUp(r.Context(), in)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -35,18 +35,18 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) verifyEmail(w http.ResponseWriter, r *http.Request) {
-	if err := a.admins.VerifyEmail(r.Context(), r.URL.Query().Get("token")); err != nil {
+	if err := a.users.VerifyEmail(r.Context(), r.URL.Query().Get("token")); err != nil {
 		reason := "verification_failed"
 		if errors.Is(err, apperr.ErrVerificationInvalid) {
 			reason = "link_used_or_expired"
 		} else {
 			slog.Error("email verification failed", "error", err)
 		}
-		redirect(w, r, a.admins.FrontendURL(), map[string]string{"error": reason})
+		redirect(w, r, a.users.FrontendURL(), map[string]string{"error": reason})
 		return
 	}
 
-	redirect(w, r, a.admins.FrontendURL(), map[string]string{"verified": "true"})
+	redirect(w, r, a.users.FrontendURL(), map[string]string{"verified": "true"})
 }
 
 func (a *API) resendVerification(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +56,7 @@ func (a *API) resendVerification(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status, err := a.admins.ResendVerification(r.Context(), in.Email)
+	status, err := a.users.ResendVerification(r.Context(), in.Email)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -65,20 +65,18 @@ func (a *API) resendVerification(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
-	var in admin.SignInUserReq
+	var in user.SignInUserReq
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, err)
 		return
 	}
 
-	// Второй лимит — на конкретный адрес почты: подбор пароля к одному аккаунту
-	// не должен обходиться сменой IP.
 	if ok, retryAfter := a.limitKey(a.loginByEmail, strings.ToLower(strings.TrimSpace(in.Email))); !ok {
 		writeTooManyRequests(w, retryAfter)
 		return
 	}
 
-	res, err := a.admins.SignIn(r.Context(), in, sessionContext(r))
+	res, err := a.users.SignIn(r.Context(), in, sessionContext(r))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -87,7 +85,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) listSessions(w http.ResponseWriter, r *http.Request) {
-	sessions, err := a.admins.Sessions(r.Context(), adminFromContext(r.Context()))
+	sessions, err := a.users.Sessions(r.Context(), userFromContext(r.Context()))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -96,16 +94,14 @@ func (a *API) listSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) revokeSessions(w http.ResponseWriter, r *http.Request) {
-	if err := a.admins.LogoutAll(r.Context(), adminFromContext(r.Context())); err != nil {
+	if err := a.users.LogoutAll(r.Context(), userFromContext(r.Context())); err != nil {
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusNoContent, nil)
 }
 
-// sessionContext запоминает, с какого устройства вошли, чтобы владелец аккаунта
-// узнавал свои сессии в списке. Строка режется: заголовок присылает клиент.
-func sessionContext(r *http.Request) admin.SessionContext {
+func sessionContext(r *http.Request) user.SessionContext {
 	const maxUserAgent = 200
 
 	userAgent := r.UserAgent()
@@ -113,7 +109,7 @@ func sessionContext(r *http.Request) admin.SessionContext {
 		userAgent = userAgent[:maxUserAgent]
 	}
 
-	return admin.SessionContext{UserAgent: userAgent, IP: clientIP(r)}
+	return user.SessionContext{UserAgent: userAgent, IP: clientIP(r)}
 }
 
 func (a *API) refresh(w http.ResponseWriter, r *http.Request) {
@@ -123,7 +119,7 @@ func (a *API) refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pair, err := a.admins.Refresh(r.Context(), in.RefreshToken)
+	pair, err := a.users.Refresh(r.Context(), in.RefreshToken)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -138,7 +134,7 @@ func (a *API) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := a.admins.Logout(r.Context(), in.RefreshToken); err != nil {
+	if err := a.users.Logout(r.Context(), in.RefreshToken); err != nil {
 		writeError(w, err)
 		return
 	}
@@ -146,30 +142,29 @@ func (a *API) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) me(w http.ResponseWriter, r *http.Request) {
-	account := adminFromContext(r.Context())
+	account := userFromContext(r.Context())
 
-	org, err := a.admins.Organization(r.Context(), account)
+	org, err := a.users.Organization(r.Context(), account)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"admin":        account.Response(),
+		"user":         account.Response(),
 		"organization": org,
-		"permissions":  account.EffectivePermissions(),
-		"verification": a.admins.VerificationStatus(r.Context(), account),
+		"verification": a.users.VerificationStatus(r.Context(), account),
 	})
 }
 
 func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {
-	var in admin.UpdateProfileReq
+	var in user.UpdateProfileReq
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, err)
 		return
 	}
 
-	account, err := a.admins.UpdateProfile(r.Context(), adminFromContext(r.Context()), in)
+	account, err := a.users.UpdateProfile(r.Context(), userFromContext(r.Context()), in)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -178,24 +173,17 @@ func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) updatePassword(w http.ResponseWriter, r *http.Request) {
-	var in admin.UpdatePasswordReq
+	var in user.UpdatePasswordReq
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, err)
 		return
 	}
 
-	if err := a.admins.UpdatePassword(r.Context(), adminFromContext(r.Context()), in); err != nil {
+	if err := a.users.UpdatePassword(r.Context(), userFromContext(r.Context()), in); err != nil {
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusNoContent, nil)
-}
-
-func (a *API) listPermissions(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"permissions": admin.AllPermissions(),
-		"roles":       []admin.Role{admin.RoleOwner, admin.RoleAdmin},
-	})
 }
 
 func (a *API) listLocations(w http.ResponseWriter, r *http.Request) {

@@ -16,7 +16,6 @@ var (
 	ErrDuplicate = errors.New("storage: duplicate key")
 )
 
-// Коды MongoDB: индекс с таким же именем уже существует, но с другими опциями.
 const (
 	codeIndexOptionsConflict  = 85
 	codeIndexKeySpecsConflict = 86
@@ -45,10 +44,6 @@ func Decoded(err error, what string) error {
 	return fmt.Errorf("storage: %s: %w", what, err)
 }
 
-// EnsureIndexes создаёт индексы и умеет чинить конфликт опций: индекс, оставшийся
-// от прошлой версии схемы (был sparse — стал обычным), Mongo не пересоздаёт сама,
-// а возвращает ошибку. Такой индекс удаляется и создаётся заново, иначе
-// приложение не поднимется после изменения схемы.
 func EnsureIndexes(ctx context.Context, col *mongo.Collection, what string, models []mongo.IndexModel) error {
 	_, err := col.Indexes().CreateMany(ctx, models)
 	if err == nil {
@@ -82,8 +77,6 @@ func recreateIndexes(ctx context.Context, col *mongo.Collection, models []mongo.
 	return err
 }
 
-// Имя, которое MongoDB генерирует по ключам: поле_направление через нижнее
-// подчёркивание. Свои имена индексам мы не задаём, поэтому этого достаточно.
 func indexName(model mongo.IndexModel) (string, error) {
 	keys, ok := model.Keys.(bson.D)
 	if !ok {
