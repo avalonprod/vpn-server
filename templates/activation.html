@@ -74,7 +74,7 @@
 <body class="sg-body" bgcolor="#f2f4f9" style="margin:0; padding:0; width:100%; background-color:#f2f4f9;">
 
   <div style="display:none; font-size:1px; color:#f2f4f9; line-height:1px; max-height:0; max-width:0; opacity:0; overflow:hidden; mso-hide:all;">
-    Подтвердите адрес, чтобы активировать аккаунт. Ссылка действует {{.ExpiresInHours}} часа.
+    Код подтверждения {{.Code}}. Действует {{.ExpiresIn}}.
     &#8199;&#65279;&#847; &#8199;&#65279;&#847; &#8199;&#65279;&#847; &#8199;&#65279;&#847; &#8199;&#65279;&#847; &#8199;&#65279;&#847; &#8199;&#65279;&#847;
   </div>
 
@@ -123,33 +123,19 @@
                  style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:15px; line-height:24px; color:#4b5563; mso-line-height-rule:exactly;">
                 {{.Name}}, здравствуйте! Аккаунт для команды
                 <span class="sg-strong" style="color:#111827; font-weight:bold;">{{.OrganizationName}}</span> создан.
-                Остался последний шаг - подтвердите этот адрес, и аккаунт станет активным.
+                Остался последний шаг — введите код подтверждения, и аккаунт станет активным.
               </p>
             </td>
           </tr>
 
           <tr>
             <td class="sg-pad" align="center" valign="top" style="padding:26px 36px 0 36px;">
-              <table role="presentation" class="sg-btn" cellpadding="0" cellspacing="0" border="0" align="center">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" bgcolor="#f6f8fc"
+                     style="background-color:#f6f8fc; border:1px solid #e3e8f0; border-radius:10px;">
                 <tr>
-                  <td class="sg-btn-cell" align="center" valign="middle" bgcolor="#5b5bf0"
-                      style="background-color:#5b5bf0; border-radius:10px;">
-                    <!--[if mso]>
-                    <v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word"
-                                 href="{{.ActivationURL}}" style="height:48px; v-text-anchor:middle; width:280px;"
-                                 arcsize="21%" stroke="f" fillcolor="#5b5bf0">
-                      <w:anchorlock/>
-                      <center style="color:#ffffff; font-family:Arial, sans-serif; font-size:16px; font-weight:bold;">
-                        Активировать аккаунт
-                      </center>
-                    </v:roundrect>
-                    <![endif]-->
-                    <!--[if !mso]><!-- -->
-                    <a href="{{.ActivationURL}}" target="_blank"
-                       style="display:inline-block; padding:15px 32px; font-family:Arial, Helvetica, sans-serif; font-size:16px; font-weight:bold; line-height:18px; color:#ffffff; text-decoration:none; border-radius:10px; background-color:#5b5bf0; mso-line-height-rule:exactly;">
-                      Активировать аккаунт
-                    </a>
-                    <!--<![endif]-->
+                  <td align="center" valign="middle"
+                      style="padding:18px 34px; font-family:'Courier New', Courier, monospace; font-size:34px; font-weight:bold; line-height:40px; letter-spacing:9px; color:#111827; mso-line-height-rule:exactly;">
+                    {{.Code}}
                   </td>
                 </tr>
               </table>
@@ -160,21 +146,22 @@
             <td class="sg-pad" align="center" valign="top" style="padding:14px 36px 0 36px;">
               <p class="sg-muted"
                  style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:13px; line-height:20px; color:#6b7280; mso-line-height-rule:exactly;">
-                Ссылка действует {{.ExpiresInHours}} часа и открывается один раз.
+                Код действует {{.ExpiresIn}} и подходит только один раз.
+                Если он не сработал, запросите новый.
               </p>
             </td>
           </tr>
 
           <tr>
             <td class="sg-pad" align="left" valign="top" style="padding:22px 36px 0 36px;">
-              <table role="presentation" class="sg-note" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f6f8fc"
-                     style="width:100%; background-color:#f6f8fc; border:1px solid #e3e8f0; border-radius:10px;">
+              <table role="presentation" class="sg-note" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#fff8ed"
+                     style="width:100%; background-color:#fff8ed; border:1px solid #f3dfc0; border-radius:10px;">
                 <tr>
                   <td class="sg-muted" align="left" valign="top"
                       style="padding:14px 16px; font-family:Arial, Helvetica, sans-serif; font-size:12px; line-height:20px; color:#6b7280; mso-line-height-rule:exactly;">
-                    Кнопка не сработала? Скопируйте адрес в браузер:<br />
-                    <a class="sg-link" href="{{.ActivationURL}}" target="_blank"
-                       style="color:#4f46e5; text-decoration:underline; word-break:break-all;">{{.ActivationURL}}</a>
+                    Код нужен только вам. Мы никогда не спрашиваем его в переписке,
+                    по телефону или в мессенджерах. Если вы не создавали аккаунт,
+                    просто не вводите код — без него ничего не произойдёт.
                   </td>
                 </tr>
               </table>

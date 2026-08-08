@@ -2,6 +2,7 @@ package user
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -78,7 +79,8 @@ func (d doc) toModel() *User {
 
 type verificationDoc struct {
 	UserID    bson.ObjectID `bson:"user_id"`
-	TokenHash string        `bson:"token_hash"`
+	CodeHash  string        `bson:"code_hash"`
+	Attempts  int           `bson:"attempts"`
 	ExpiresAt time.Time     `bson:"expires_at"`
 	SentAt    time.Time     `bson:"sent_at"`
 	CreatedAt time.Time     `bson:"created_at"`
@@ -87,7 +89,8 @@ type verificationDoc struct {
 func (d verificationDoc) toModel() *Verification {
 	return &Verification{
 		UserID:    d.UserID.Hex(),
-		TokenHash: d.TokenHash,
+		CodeHash:  d.CodeHash,
+		Attempts:  d.Attempts,
 		ExpiresAt: d.ExpiresAt,
 		SentAt:    d.SentAt,
 		CreatedAt: d.CreatedAt,
@@ -150,11 +153,11 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		return err
 	}
 
+	if err := storage.DropIndexes(ctx, s.verifications, "token_hash_1"); err != nil {
+		return err
+	}
+
 	if err := storage.EnsureIndexes(ctx, s.verifications, "verification", []mongo.IndexModel{
-		{
-			Keys:    bson.D{{Key: "token_hash", Value: 1}},
-			Options: options.Index().SetUnique(true),
-		},
 		{
 			Keys:    bson.D{{Key: "user_id", Value: 1}},
 			Options: options.Index().SetUnique(true),
@@ -335,7 +338,8 @@ func (s *Store) UpsertVerification(ctx context.Context, v *Verification) error {
 		bson.M{"user_id": userID},
 		bson.M{
 			"$set": bson.M{
-				"token_hash": v.TokenHash,
+				"code_hash":  v.CodeHash,
+				"attempts":   0,
 				"expires_at": v.ExpiresAt,
 				"sent_at":    v.SentAt,
 			},
@@ -360,20 +364,54 @@ func (s *Store) GetVerification(ctx context.Context, adminID string) (*Verificat
 	return d.toModel(), nil
 }
 
-func (s *Store) ConsumeVerification(ctx context.Context, tokenHash string, now time.Time) (*Verification, error) {
-	if tokenHash == "" {
+func (s *Store) ConsumeVerification(ctx context.Context, userID, codeHash string, maxAttempts int, now time.Time) (*Verification, error) {
+	parsed, err := storage.ObjectID(userID)
+	if err != nil {
+		return nil, err
+	}
+	if codeHash == "" {
 		return nil, storage.ErrNotFound
 	}
 
 	var d verificationDoc
-	err := s.verifications.FindOneAndDelete(ctx, bson.M{
-		"token_hash": tokenHash,
+	err = s.verifications.FindOneAndDelete(ctx, bson.M{
+		"user_id":    parsed,
+		"code_hash":  codeHash,
+		"attempts":   bson.M{"$lt": maxAttempts},
 		"expires_at": bson.M{"$gt": now},
 	}).Decode(&d)
 	if err != nil {
 		return nil, storage.Decoded(err, "consume verification")
 	}
 	return d.toModel(), nil
+}
+
+func (s *Store) FailVerificationAttempt(ctx context.Context, userID string, maxAttempts int) error {
+	parsed, err := storage.ObjectID(userID)
+	if err != nil {
+		return err
+	}
+
+	var d verificationDoc
+	err = s.verifications.FindOneAndUpdate(ctx,
+		bson.M{"user_id": parsed},
+		bson.M{"$inc": bson.M{"attempts": 1}},
+		options.FindOneAndUpdate().SetReturnDocument(options.After),
+	).Decode(&d)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("verification: fail attempt: %w", err)
+	}
+
+	if d.Attempts < maxAttempts {
+		return nil
+	}
+	if _, err := s.verifications.DeleteOne(ctx, bson.M{"user_id": parsed}); err != nil {
+		return fmt.Errorf("verification: burn code: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) CreateInvite(ctx context.Context, invite *Invite) error {

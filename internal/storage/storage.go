@@ -17,6 +17,8 @@ var (
 )
 
 const (
+	codeNamespaceNotFound     = 26
+	codeIndexNotFound         = 27
 	codeIndexOptionsConflict  = 85
 	codeIndexKeySpecsConflict = 86
 )
@@ -42,6 +44,29 @@ func Decoded(err error, what string) error {
 		return ErrNotFound
 	}
 	return fmt.Errorf("storage: %s: %w", what, err)
+}
+
+func DropIndexes(ctx context.Context, col *mongo.Collection, names ...string) error {
+	for _, name := range names {
+		err := col.Indexes().DropOne(ctx, name)
+		if err == nil {
+			slog.Warn("obsolete index dropped", "collection", col.Name(), "index", name)
+			continue
+		}
+		if isIndexMissing(err) {
+			continue
+		}
+		return fmt.Errorf("%s: drop index %s: %w", col.Name(), name, err)
+	}
+	return nil
+}
+
+func isIndexMissing(err error) bool {
+	var cmdErr mongo.CommandError
+	if !errors.As(err, &cmdErr) {
+		return false
+	}
+	return cmdErr.Code == codeIndexNotFound || cmdErr.Code == codeNamespaceNotFound
 }
 
 func EnsureIndexes(ctx context.Context, col *mongo.Collection, what string, models []mongo.IndexModel) error {

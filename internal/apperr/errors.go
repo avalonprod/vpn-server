@@ -11,7 +11,7 @@ var (
 	ErrUnauthorized         = errors.New("unauthorized")
 	ErrEmailExists          = errors.New("email already in use")
 	ErrInvalidCredentials   = errors.New("invalid email or password")
-	ErrVerificationInvalid  = errors.New("verification link is already used or expired")
+	ErrVerificationInvalid  = errors.New("confirmation code is invalid, expired or already used")
 	ErrRefreshInvalid       = errors.New("refresh token is invalid or expired")
 	ErrForbidden            = errors.New("not enough permissions")
 	ErrEmailNotVerified     = errors.New("email is not verified, confirm it via the link we sent you")

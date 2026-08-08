@@ -28,6 +28,7 @@ var (
 	limitLogin        = rateLimit{burst: 10, per: 20 * time.Second}
 	limitRegister     = rateLimit{burst: 5, per: 2 * time.Minute}
 	limitResend       = rateLimit{burst: 5, per: time.Minute}
+	limitVerify       = rateLimit{burst: 10, per: time.Minute}
 	limitInvite       = rateLimit{burst: 20, per: 30 * time.Second}
 	limitAccept       = rateLimit{burst: 10, per: time.Minute}
 	limitSubscription = rateLimit{burst: 60, per: 10 * time.Second}
@@ -108,7 +109,7 @@ func (a *API) Router() http.Handler {
 
 		r.Route("/auth", func(r chi.Router) {
 			r.Post("/register", a.limit("register", limitRegister, a.register))
-			r.Get("/verify", a.verifyEmail)
+			r.Post("/verify", a.limit("verify", limitVerify, a.verifyEmail))
 			r.Post("/verify/resend", a.limit("resend", limitResend, a.resendVerification))
 			r.Post("/login", a.limit("login", limitLogin, a.login))
 			r.Post("/refresh", a.limit("refresh", limitLogin, a.refresh))

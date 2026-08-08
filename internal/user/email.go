@@ -12,8 +12,8 @@ import (
 type ActivationEmailData struct {
 	Name             string
 	OrganizationName string
-	ActivationURL    string
-	ExpiresInHours   int
+	Code             string
+	ExpiresIn        string
 	SupportEmail     string
 }
 
@@ -23,8 +23,8 @@ func RenderActivationEmail(data ActivationEmailData) (string, error) {
 	escaped := ActivationEmailData{
 		Name:             html.EscapeString(data.Name),
 		OrganizationName: html.EscapeString(data.OrganizationName),
-		ActivationURL:    html.EscapeString(data.ActivationURL),
-		ExpiresInHours:   data.ExpiresInHours,
+		Code:             html.EscapeString(data.Code),
+		ExpiresIn:        html.EscapeString(data.ExpiresIn),
 		SupportEmail:     html.EscapeString(data.SupportEmail),
 	}
 

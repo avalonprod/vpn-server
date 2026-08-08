@@ -89,7 +89,7 @@ func TestOnlyExpectedRoutesExist(t *testing.T) {
 		"GET /api/v1/probes/targets":                  true,
 		"POST /api/v1/probes/report":                  true,
 		"POST /api/v1/auth/register":                  true,
-		"GET /api/v1/auth/verify":                     true,
+		"POST /api/v1/auth/verify":                    true,
 		"POST /api/v1/auth/verify/resend":             true,
 		"POST /api/v1/auth/login":                     true,
 		"POST /api/v1/auth/refresh":                   true,
@@ -228,14 +228,30 @@ func TestRegisterValidation(t *testing.T) {
 	}
 }
 
-func TestVerifyWithoutTokenRedirectsWithError(t *testing.T) {
-	rec := request(t, http.MethodGet, "/api/v1/auth/verify", "", "")
-
-	if rec.Code != http.StatusFound {
-		t.Fatalf("expected 302, got %d", rec.Code)
+func TestVerifyRejectsMalformedCodeWithoutTouchingTheDatabase(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"пусто", `{}`},
+		{"кода нет", `{"email":"a@acme.com"}`},
+		{"пять цифр", `{"email":"a@acme.com","code":"12345"}`},
+		{"семь цифр", `{"email":"a@acme.com","code":"1234567"}`},
+		{"буквы", `{"email":"a@acme.com","code":"12345a"}`},
+		{"почта не почта", `{"email":"acme","code":"123456"}`},
 	}
-	if location := rec.Header().Get("Location"); !strings.Contains(location, "error=link_used_or_expired") {
-		t.Fatalf("unexpected redirect: %s", location)
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := request(t, http.MethodPost, "/api/v1/auth/verify", "", c.body)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("ожидали 400, получили %d", rec.Code)
+			}
+			if strings.Contains(rec.Body.String(), "not found") {
+				t.Fatalf("ответ не должен различать причины: %s", rec.Body.String())
+			}
+		})
 	}
 }
 

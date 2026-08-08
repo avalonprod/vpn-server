@@ -11,6 +11,11 @@ import (
 	"github.com/spaceszone/vpn-server/internal/user"
 )
 
+type verifyEmailRequest struct {
+	Email string `json:"email"`
+	Code  string `json:"code"`
+}
+
 type resendVerificationRequest struct {
 	Email string `json:"email"`
 }
@@ -35,18 +40,20 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) verifyEmail(w http.ResponseWriter, r *http.Request) {
-	if err := a.users.VerifyEmail(r.Context(), r.URL.Query().Get("token")); err != nil {
-		reason := "verification_failed"
-		if errors.Is(err, apperr.ErrVerificationInvalid) {
-			reason = "link_used_or_expired"
-		} else {
-			slog.Error("email verification failed", "error", err)
-		}
-		redirect(w, r, a.users.FrontendURL(), map[string]string{"error": reason})
+	var in verifyEmailRequest
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
 		return
 	}
 
-	redirect(w, r, a.users.FrontendURL(), map[string]string{"verified": "true"})
+	if err := a.users.VerifyEmail(r.Context(), in.Email, in.Code); err != nil {
+		if !errors.Is(err, apperr.ErrVerificationInvalid) {
+			slog.Error("email verification failed", "error", err)
+		}
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusNoContent, nil)
 }
 
 func (a *API) resendVerification(w http.ResponseWriter, r *http.Request) {

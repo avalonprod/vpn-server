@@ -7,6 +7,7 @@ import (
 
 	"github.com/spaceszone/vpn-server/internal/storage"
 	"github.com/spaceszone/vpn-server/internal/user"
+	"github.com/spaceszone/vpn-server/pkg/secret"
 )
 
 func TestUniqueIndexesMatchRealFields(t *testing.T) {
@@ -35,11 +36,27 @@ func TestUniqueIndexesMatchRealFields(t *testing.T) {
 		}
 	})
 
-	t.Run("две ссылки подтверждения почты", func(t *testing.T) {
+	t.Run("два кода подтверждения почты", func(t *testing.T) {
 		for i, hash := range []string{"verify-a", "verify-b"} {
 			err := users.UpsertVerification(ctx, &user.Verification{
 				UserID:    storage.NewID(),
-				TokenHash: hash,
+				CodeHash:  hash,
+				ExpiresAt: now.Add(time.Hour),
+				SentAt:    now,
+				CreatedAt: now,
+			})
+			if err != nil {
+				t.Fatalf("верификация %d не создалась: %v", i+1, err)
+			}
+		}
+	})
+
+	t.Run("одинаковые коды у разных людей", func(t *testing.T) {
+		same := secret.Hash("418302")
+		for i := range 2 {
+			err := users.UpsertVerification(ctx, &user.Verification{
+				UserID:    storage.NewID(),
+				CodeHash:  same,
 				ExpiresAt: now.Add(time.Hour),
 				SentAt:    now,
 				CreatedAt: now,

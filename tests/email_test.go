@@ -11,8 +11,8 @@ func TestRenderActivationEmail(t *testing.T) {
 	body, err := user.RenderActivationEmail(user.ActivationEmailData{
 		Name:             "Roman",
 		OrganizationName: "Acme",
-		ActivationURL:    "https://api.acme.com/api/v1/auth/verify?token=abc123",
-		ExpiresInHours:   48,
+		Code:             "418302",
+		ExpiresIn:        "2 минуты",
 		SupportEmail:     "support@acme.com",
 	})
 	if err != nil {
@@ -22,10 +22,10 @@ func TestRenderActivationEmail(t *testing.T) {
 	for _, want := range []string{
 		"Roman",
 		"Acme",
-		"https://api.acme.com/api/v1/auth/verify?token=abc123",
-		"48",
+		"418302",
+		"2 минуты",
 		"support@acme.com",
-		"Активировать аккаунт",
+		"Код подтверждения",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rendered email must contain %q", want)
@@ -44,8 +44,8 @@ func TestRenderActivationEmailEscapesInput(t *testing.T) {
 	body, err := user.RenderActivationEmail(user.ActivationEmailData{
 		Name:             `<script>alert(1)</script>`,
 		OrganizationName: `Acme" onmouseover="evil()`,
-		ActivationURL:    "https://api.acme.com/api/v1/auth/verify?token=abc",
-		ExpiresInHours:   48,
+		Code:             "418302",
+		ExpiresIn:        "2 минуты",
 		SupportEmail:     "support@acme.com",
 	})
 	if err != nil {

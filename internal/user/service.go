@@ -3,8 +3,8 @@ package user
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +23,9 @@ import (
 const (
 	emailSendTimeout = 30 * time.Second
 	maxTeamSize      = 100000
+	codeDigits       = 6
+	codeAttempts     = 8
+	maxCodeAttempts  = 5
 )
 
 type Mailer interface {
@@ -64,7 +67,7 @@ func NewService(store *Store, sessions *SessionStore, organizations *organizatio
 		cfg.RefreshTokenTTL = 30 * 24 * time.Hour
 	}
 	if cfg.VerificationTTL <= 0 {
-		cfg.VerificationTTL = 48 * time.Hour
+		cfg.VerificationTTL = 2 * time.Minute
 	}
 	if cfg.InviteTTL <= 0 {
 		cfg.InviteTTL = 72 * time.Hour
@@ -370,21 +373,63 @@ func (s *Service) Authenticate(ctx context.Context, accessToken string) (*User, 
 	return account, nil
 }
 
-func (s *Service) VerifyEmail(ctx context.Context, token string) error {
-	if strings.TrimSpace(token) == "" {
+func (s *Service) VerifyEmail(ctx context.Context, email, code string) error {
+	normalized := normalizeEmail(email)
+	code = strings.TrimSpace(code)
+
+	if !validCode(code) || validateEmail(normalized) != nil {
 		return apperr.ErrVerificationInvalid
 	}
 
-	now := time.Now().UTC()
-
-	used, err := s.store.ConsumeVerification(ctx, secret.Hash(token), now)
+	account, err := s.store.GetByEmail(ctx, normalized)
 	if errors.Is(err, storage.ErrNotFound) {
 		return apperr.ErrVerificationInvalid
 	}
 	if err != nil {
 		return err
 	}
+
+	now := time.Now().UTC()
+
+	used, err := s.store.ConsumeVerification(ctx, account.ID, secret.Hash(code), maxCodeAttempts, now)
+	if errors.Is(err, storage.ErrNotFound) {
+		if err := s.store.FailVerificationAttempt(ctx, account.ID, maxCodeAttempts); err != nil {
+			slog.Error("count verification attempt failed", "user_id", account.ID, "error", err)
+		}
+		return apperr.ErrVerificationInvalid
+	}
+	if err != nil {
+		return err
+	}
 	return s.store.MarkVerified(ctx, used.UserID, now)
+}
+
+func humanMinutes(d time.Duration) string {
+	minutes := int(d.Round(time.Minute).Minutes())
+	if minutes < 1 {
+		return "меньше минуты"
+	}
+
+	switch {
+	case minutes%10 == 1 && minutes%100 != 11:
+		return fmt.Sprintf("%d минуту", minutes)
+	case minutes%10 >= 2 && minutes%10 <= 4 && (minutes%100 < 12 || minutes%100 > 14):
+		return fmt.Sprintf("%d минуты", minutes)
+	default:
+		return fmt.Sprintf("%d минут", minutes)
+	}
+}
+
+func validCode(code string) bool {
+	if len(code) != codeDigits {
+		return false
+	}
+	for _, r := range code {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) ResendVerification(ctx context.Context, email string) (VerificationStatus, error) {
@@ -521,14 +566,21 @@ func (s *Service) startSession(ctx context.Context, adminID string, client Sessi
 }
 
 func (s *Service) startVerification(ctx context.Context, account *User, organizationName string, now time.Time) (*Verification, error) {
-	token, err := secret.Token()
+	previous := ""
+	if current, err := s.store.GetVerification(ctx, account.ID); err == nil {
+		previous = current.CodeHash
+	} else if !errors.Is(err, storage.ErrNotFound) {
+		return nil, err
+	}
+
+	code, hash, err := freshCode(previous)
 	if err != nil {
 		return nil, err
 	}
 
 	verification := &Verification{
 		UserID:    account.ID,
-		TokenHash: secret.Hash(token),
+		CodeHash:  hash,
 		ExpiresAt: now.Add(s.cfg.VerificationTTL),
 		SentAt:    now,
 		CreatedAt: now,
@@ -537,8 +589,22 @@ func (s *Service) startVerification(ctx context.Context, account *User, organiza
 		return nil, err
 	}
 
-	s.sendVerificationEmail(account, organizationName, token)
+	s.sendVerificationEmail(account, organizationName, code)
 	return verification, nil
+}
+
+func freshCode(previousHash string) (code, hash string, err error) {
+	for range codeAttempts {
+		code, err = secret.Code(codeDigits)
+		if err != nil {
+			return "", "", err
+		}
+		hash = secret.Hash(code)
+		if hash != previousHash {
+			return code, hash, nil
+		}
+	}
+	return "", "", errors.New("service: could not generate a code different from the previous one")
 }
 
 func (s *Service) status(verification *Verification) VerificationStatus {
@@ -555,12 +621,12 @@ func (s *Service) status(verification *Verification) VerificationStatus {
 	}
 }
 
-func (s *Service) sendVerificationEmail(account *User, organizationName, token string) {
+func (s *Service) sendVerificationEmail(account *User, organizationName, code string) {
 	body, err := RenderActivationEmail(ActivationEmailData{
 		Name:             account.Name,
 		OrganizationName: organizationName,
-		ActivationURL:    s.cfg.PublicURL + "/api/v1/auth/verify?token=" + url.QueryEscape(token),
-		ExpiresInHours:   int(s.cfg.VerificationTTL.Hours()),
+		Code:             code,
+		ExpiresIn:        humanMinutes(s.cfg.VerificationTTL),
 		SupportEmail:     s.cfg.SupportEmail,
 	})
 	if err != nil {

@@ -162,50 +162,53 @@ paths:
         "409": { $ref: "#/components/responses/EmailExists" }
 
   /api/v1/auth/verify:
-    get:
+    post:
       tags: [auth]
-      summary: Кнопка «Активировать» из письма
-      description: |
-        Подтверждает почту и редиректит на `FRONTEND_URL` с `?verified=true`.
-        Фронтенд по этому параметру показывает, что почта подтверждена,
-        и предлагает войти. Токен в редиректе не передаётся — пользователь
-        входит обычным логином.
-
-        Ссылка одноразовая: после успешного перехода она гасится. Повторный
-        клик, просроченная или неизвестная ссылка ведут на тот же адрес
-        с `?error=link_used_or_expired` — фронтенд показывает «ссылка уже
-        использована или устарела» и предлагает отправить письмо заново.
-        Срок жизни ссылки — `ACTIVATION_TTL` (по умолчанию 48 часов).
+      summary: Подтвердить почту кодом из письма
       security: []
-      parameters:
-        - name: token
-          in: query
-          required: true
-          schema: { type: string }
+      description: |
+        После регистрации на почту уходит код из шести цифр. Ручка принимает
+        его вместе с адресом и подтверждает аккаунт.
+
+        Код действует `VERIFICATION_TTL` (по умолчанию 2 минуты), подходит
+        один раз и привязан к своему адресу: код одного аккаунта не подтвердит
+        другой. Новый код гасит предыдущий.
+
+        **Пять неверных попыток сжигают код.** Шесть цифр — это миллион
+        вариантов, и без такого предела их можно было бы перебрать за время
+        жизни кода. После пятого промаха перестаёт работать даже правильный
+        код: нужен новый через `/auth/verify/resend`.
+
+        Ответ на неизвестный адрес, неверный, просроченный и сожжённый код
+        одинаков — 400 с одним и тем же текстом. Иначе по разнице ответов
+        читался бы список зарегистрированных адресов и состояние их кодов.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VerifyEmailRequest" }
       responses:
-        "302":
-          description: Редирект на фронтенд
-          headers:
-            Location:
-              schema: { type: string }
-              example: http://localhost:3000?verified=true
+        "204": { description: Почта подтверждена }
+        "400": { $ref: "#/components/responses/VerificationInvalid" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
 
   /api/v1/auth/verify/resend:
     post:
       tags: [auth]
       summary: Отправить письмо подтверждения ещё раз
       description: |
-        Кнопка «Отправить ещё раз» в окне «перейдите по ссылке». Между отправками
-        выдерживается пауза `VERIFICATION_RESEND_COOLDOWN` (по умолчанию 2 минуты);
-        запрос, пришедший раньше, просто не приводит к новому письму.
+        Кнопка «Отправить ещё раз» в окне ввода кода. Между отправками
+        выдерживается пауза `VERIFICATION_RESEND_COOLDOWN` (по умолчанию
+        2 минуты); запрос, пришедший раньше, просто не приводит к новому письму.
 
         Ответ всегда одинаковый — 200 с паузой до следующей попытки — независимо
         от того, существует ли аккаунт и подтверждён ли он. Иначе перебором
         адресов можно было бы узнать, кто зарегистрирован в сервисе. Ручка
         публичная, поэтому дополнительно ограничена по частоте.
 
-        Каждая реальная отправка выдаёт новый токен, ссылки из предыдущих писем
-        перестают работать, срок жизни отсчитывается заново.
+        Каждая реальная отправка выдаёт новый код, коды из предыдущих писем
+        перестают работать, срок жизни и счётчик попыток отсчитываются заново.
+        Новый код гарантированно отличается от предыдущего.
       security: []
       requestBody:
         required: true
@@ -1201,6 +1204,14 @@ components:
           example:
             error: "health probe reporting is disabled: set PROBE_TOKEN"
 
+    VerificationInvalid:
+      description: Код неверный, просрочен, уже использован или сожжён попытками
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            error: confirmation code is invalid, expired or already used
+
     TooManyRequests:
       description: Слишком частые запросы
       headers:
@@ -1578,6 +1589,17 @@ components:
           type: boolean
           description: Согласие с условиями, обязательно `true`.
           example: true
+
+    VerifyEmailRequest:
+      type: object
+      required: [email, code]
+      properties:
+        email: { type: string, format: email, example: owner@acme.com }
+        code:
+          type: string
+          pattern: "^[0-9]{6}$"
+          description: Шесть цифр из письма.
+          example: "418302"
 
     LoginRequest:
       type: object

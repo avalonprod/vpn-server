@@ -169,7 +169,7 @@ func Load() (*Config, error) {
 		PublicURL:       strings.TrimRight(env("APP_PUBLIC_URL", "http://localhost:8080"), "/"),
 		FrontendURL:     strings.TrimRight(env("FRONTEND_URL", "http://localhost:3000"), "/"),
 		SupportEmail:    normalizeEmail(env("SUPPORT_EMAIL", "")),
-		VerificationTTL: envDuration("VERIFICATION_TTL", 48*time.Hour, fail),
+		VerificationTTL: envDuration("VERIFICATION_TTL", 2*time.Minute, fail),
 		InviteTTL:       envDuration("INVITE_TTL", 72*time.Hour, fail),
 		MemberInviteTTL: envDuration("MEMBER_INVITE_TTL", 24*time.Hour, fail),
 		SubscriptionURL: strings.TrimRight(env("SUBSCRIPTION_PUBLIC_URL", ""), "/"),
