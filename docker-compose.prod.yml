@@ -40,6 +40,8 @@ services:
       INVITE_TTL: ${INVITE_TTL:-72h}
       VERIFICATION_RESEND_COOLDOWN: ${VERIFICATION_RESEND_COOLDOWN:-2m}
       # Явный список источников обязателен: в проде значения по умолчанию нет.
+      BILLING_REQUIRED: ${BILLING_REQUIRED:-false}
+      BILLING_INTERVAL: ${BILLING_INTERVAL:-1h}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS is required (list of origins or * to allow any)}
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
       TRUST_PROXY: ${TRUST_PROXY:-false}

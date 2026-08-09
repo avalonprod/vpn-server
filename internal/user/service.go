@@ -48,6 +48,7 @@ type Config struct {
 	ResendCooldown  time.Duration
 	FrontendURL     string
 	SupportEmail    string
+	BillingRequired bool
 }
 
 type Service struct {
@@ -183,6 +184,10 @@ func (s *Service) SignUp(ctx context.Context, inp SignUpUserReq) (VerificationSt
 		SeatsUsed:  1,
 		CreatedAt:  now,
 		UpdatedAt:  now,
+	}
+	if s.cfg.BillingRequired {
+		org.SeatsLimit = 1
+		org.ExpiresAt = &now
 	}
 	if err := s.organizations.Create(ctx, org); err != nil {
 		s.rollbackOwner(ctx, owner.ID)

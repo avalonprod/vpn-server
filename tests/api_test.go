@@ -13,6 +13,7 @@ import (
 	"github.com/spaceszone/vpn-server/docs"
 	"github.com/spaceszone/vpn-server/internal/activity"
 	"github.com/spaceszone/vpn-server/internal/api"
+	"github.com/spaceszone/vpn-server/internal/billing"
 	"github.com/spaceszone/vpn-server/internal/server"
 	"github.com/spaceszone/vpn-server/internal/user"
 	"github.com/spaceszone/vpn-server/pkg/jwt"
@@ -31,7 +32,11 @@ func testRouter() http.Handler {
 
 	activityLog := activity.NewService(nil)
 	users := user.NewService(nil, nil, nil, activityLog, nil, nil, tokens, user.Config{})
-	return api.New(users, server.NewService(nil), api.Config{
+	billingService, err := billing.NewService(nil, nil, activityLog)
+	if err != nil {
+		panic(err)
+	}
+	return api.New(users, server.NewService(nil), billingService, api.Config{
 		ExposeDocs: true,
 	}).Router()
 }
@@ -78,39 +83,46 @@ func TestEveryRouteIsDocumented(t *testing.T) {
 
 func TestOnlyExpectedRoutesExist(t *testing.T) {
 	expected := map[string]bool{
-		"GET /health":                      true,
-		"GET /docs":                        true,
-		"GET /openapi.yaml":                true,
-		"GET /s/{token}":                   true,
-		"GET /connect/{token}":             true,
-		"GET /api/v1/connection/{token}":   true,
-		"GET /api/v1/probes/targets":       true,
-		"POST /api/v1/probes/report":       true,
-		"POST /api/v1/auth/register":       true,
-		"POST /api/v1/auth/verify":         true,
-		"POST /api/v1/auth/verify/resend":  true,
-		"POST /api/v1/auth/login":          true,
-		"POST /api/v1/auth/refresh":        true,
-		"POST /api/v1/auth/logout":         true,
-		"GET /api/v1/auth/invites/{token}": true,
-		"POST /api/v1/auth/invites/accept": true,
-		"GET /api/v1/me":                   true,
-		"PATCH /api/v1/me":                 true,
-		"POST /api/v1/me/password":         true,
-		"GET /api/v1/me/connection":        true,
-		"GET /api/v1/me/sessions":          true,
-		"DELETE /api/v1/me/sessions":       true,
-		"PATCH /api/v1/organization":       true,
-		"GET /api/v1/servers":              true,
-		"GET /api/v1/vpn/status":           true,
-		"GET /api/v1/users":                true,
-		"POST /api/v1/users":               true,
-		"POST /api/v1/users/import":        true,
-		"GET /api/v1/users/{id}":           true,
-		"PATCH /api/v1/users/{id}":         true,
-		"DELETE /api/v1/users/{id}":        true,
-		"PUT /api/v1/users/{id}/role":      true,
-		"POST /api/v1/users/{id}/invite":   true,
+		"GET /health":                       true,
+		"GET /docs":                         true,
+		"GET /openapi.yaml":                 true,
+		"GET /s/{token}":                    true,
+		"GET /connect/{token}":              true,
+		"GET /api/v1/connection/{token}":    true,
+		"GET /api/v1/probes/targets":        true,
+		"POST /api/v1/probes/report":        true,
+		"POST /api/v1/auth/register":        true,
+		"POST /api/v1/auth/verify":          true,
+		"POST /api/v1/auth/verify/resend":   true,
+		"POST /api/v1/auth/login":           true,
+		"POST /api/v1/auth/refresh":         true,
+		"POST /api/v1/auth/logout":          true,
+		"GET /api/v1/auth/invites/{token}":  true,
+		"POST /api/v1/auth/invites/accept":  true,
+		"GET /api/v1/me":                    true,
+		"PATCH /api/v1/me":                  true,
+		"POST /api/v1/me/password":          true,
+		"GET /api/v1/me/connection":         true,
+		"GET /api/v1/me/sessions":           true,
+		"DELETE /api/v1/me/sessions":        true,
+		"PATCH /api/v1/organization":        true,
+		"GET /api/v1/servers":               true,
+		"GET /api/v1/vpn/status":            true,
+		"GET /api/v1/plans":                 true,
+		"GET /api/v1/billing":               true,
+		"GET /api/v1/billing/invoices":      true,
+		"POST /api/v1/billing/subscription": true,
+		"PUT /api/v1/billing/plan":          true,
+		"POST /api/v1/billing/cancel":       true,
+		"POST /api/v1/billing/resume":       true,
+		"GET /api/v1/users":                 true,
+		"POST /api/v1/users":                true,
+		"POST /api/v1/users/import":         true,
+		"GET /api/v1/users/{id}":            true,
+		"PATCH /api/v1/users/{id}":          true,
+		"DELETE /api/v1/users/{id}":         true,
+		"PUT /api/v1/users/{id}/role":       true,
+		"POST /api/v1/users/{id}/invite":    true,
 	}
 
 	found := map[string]bool{}
@@ -148,6 +160,10 @@ func TestProtectedRoutesRequireToken(t *testing.T) {
 		{http.MethodDelete, "/api/v1/me/sessions"},
 		{http.MethodPatch, "/api/v1/organization"},
 		{http.MethodGet, "/api/v1/vpn/status"},
+		{http.MethodGet, "/api/v1/plans"},
+		{http.MethodGet, "/api/v1/billing"},
+		{http.MethodPost, "/api/v1/billing/subscription"},
+		{http.MethodPost, "/api/v1/billing/cancel"},
 		{http.MethodGet, "/api/v1/users"},
 		{http.MethodPost, "/api/v1/users"},
 		{http.MethodGet, "/api/v1/users/000000000000000000000000"},

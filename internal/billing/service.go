@@ -1,0 +1,518 @@
+package billing
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/spaceszone/vpn-server/internal/activity"
+	"github.com/spaceszone/vpn-server/internal/apperr"
+	"github.com/spaceszone/vpn-server/internal/organization"
+	"github.com/spaceszone/vpn-server/internal/storage"
+)
+
+const (
+	initialDueWindow = 72 * time.Hour
+	renewalLead      = 72 * time.Hour
+	repairBatch      = 500
+)
+
+type Service struct {
+	store    *Store
+	orgs     *organization.Store
+	activity *activity.Service
+}
+
+func NewService(store *Store, orgs *organization.Store, activityLog *activity.Service) (*Service, error) {
+	if err := validateCatalog(); err != nil {
+		return nil, err
+	}
+	return &Service{store: store, orgs: orgs, activity: activityLog}, nil
+}
+
+type SubscribeReq struct {
+	PlanID        string        `json:"plan_id"`
+	PaymentMethod PaymentMethod `json:"payment_method"`
+}
+
+func (s *Service) Subscribe(ctx context.Context, orgID string, actor activity.Actor,
+	inp SubscribeReq) (*Subscription, *Invoice, error) {
+
+	plan, err := s.planFor(ctx, orgID, inp.PlanID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !ValidMethod(inp.PaymentMethod) {
+		return nil, nil, apperr.Invalid("payment_method must be card or crypto")
+	}
+
+	now := nowUTC()
+
+	sub, err := s.subscriptionForRestart(ctx, orgID, now)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if err := s.replaceOpenInvoice(ctx, sub.ID, now); err != nil {
+		return nil, nil, err
+	}
+
+	sub, err = s.store.Restart(ctx, sub.ID, plan.ID, inp.PaymentMethod, now)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil, nil, apperr.ErrAlreadySubscribed
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+
+	invoice, err := s.issueInvoice(ctx, sub, plan, now, addPeriod(now, plan.Interval), now.Add(initialDueWindow))
+	if err != nil {
+		return nil, nil, err
+	}
+
+	s.record(ctx, orgID, actor, activity.ActionBillingSubscribed, activity.TypeCreate,
+		fmt.Sprintf("%s (%s)", plan.Name, inp.PaymentMethod))
+	slog.Info("subscription started",
+		"organization_id", orgID, "plan", plan.ID, "method", inp.PaymentMethod, "invoice_id", invoice.ID)
+	return sub, invoice, nil
+}
+
+func (s *Service) subscriptionForRestart(ctx context.Context, orgID string, now time.Time) (*Subscription, error) {
+	sub, err := s.store.GetSubscription(ctx, orgID)
+	if err == nil {
+		if sub.Status == StatusActive || sub.Status == StatusPastDue {
+			return nil, apperr.ErrAlreadySubscribed
+		}
+		return sub, nil
+	}
+	if !errors.Is(err, storage.ErrNotFound) {
+		return nil, err
+	}
+
+	created := &Subscription{
+		ID:             storage.NewID(),
+		OrganizationID: orgID,
+		Status:         StatusPending,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	err = s.store.CreateSubscription(ctx, created)
+	if errors.Is(err, storage.ErrDuplicate) {
+		return s.subscriptionForRestart(ctx, orgID, now)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return created, nil
+}
+
+func (s *Service) issueInvoice(ctx context.Context, sub *Subscription, plan Plan,
+	periodStart, periodEnd, dueAt time.Time) (*Invoice, error) {
+
+	invoice := &Invoice{
+		ID:             storage.NewID(),
+		OrganizationID: sub.OrganizationID,
+		SubscriptionID: sub.ID,
+		PlanID:         plan.ID,
+		AmountCents:    plan.PriceCents,
+		Currency:       plan.Currency,
+		Status:         InvoiceOpen,
+		PeriodStart:    periodStart,
+		PeriodEnd:      periodEnd,
+		DueAt:          dueAt,
+		CreatedAt:      nowUTC(),
+	}
+
+	err := s.store.CreateInvoice(ctx, invoice)
+	if errors.Is(err, storage.ErrDuplicate) {
+		return s.store.OpenInvoice(ctx, sub.ID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return invoice, nil
+}
+
+func (s *Service) ChangePlan(ctx context.Context, orgID string, actor activity.Actor, planID string) (*Subscription, error) {
+	plan, err := s.planFor(ctx, orgID, planID)
+	if err != nil {
+		return nil, err
+	}
+
+	sub, err := s.store.GetSubscription(ctx, orgID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil, apperr.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	now := nowUTC()
+
+	switch sub.Status {
+	case StatusPending:
+		if err := s.replaceOpenInvoice(ctx, sub.ID, now); err != nil {
+			return nil, err
+		}
+		sub, err = s.store.Restart(ctx, sub.ID, plan.ID, sub.PaymentMethod, now)
+		if err != nil {
+			return nil, staleStateOr(err)
+		}
+		if _, err := s.issueInvoice(ctx, sub, plan,
+			now, addPeriod(now, plan.Interval), now.Add(initialDueWindow)); err != nil {
+			return nil, err
+		}
+
+	case StatusActive, StatusPastDue:
+		nextPlan := plan.ID
+		if nextPlan == sub.PlanID {
+			nextPlan = ""
+		}
+		if err := s.replaceOpenInvoice(ctx, sub.ID, now); err != nil {
+			return nil, err
+		}
+		sub, err = s.store.SetNextPlan(ctx, sub.ID, nextPlan, now)
+		if err != nil {
+			return nil, staleStateOr(err)
+		}
+
+	default:
+		return nil, apperr.Invalid("subscription is %s: choose a plan and subscribe again", sub.Status)
+	}
+
+	s.record(ctx, orgID, actor, activity.ActionBillingPlanChanged, activity.TypeUpdate, plan.Name)
+	slog.Info("plan change requested", "organization_id", orgID, "plan", plan.ID, "status", sub.Status)
+	return sub, nil
+}
+
+func (s *Service) replaceOpenInvoice(ctx context.Context, subID string, now time.Time) error {
+	invoice, err := s.store.OpenInvoice(ctx, subID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	paid, err := s.store.PaidTotal(ctx, invoice.ID)
+	if err != nil {
+		return err
+	}
+	if paid > 0 {
+		return apperr.Invalid("the current invoice already has a payment of %d cents: "+
+			"pay the rest or wait for it to settle", paid)
+	}
+	return s.store.VoidOpenInvoices(ctx, subID, now)
+}
+
+func (s *Service) abandonInvoices(ctx context.Context, subID string, now time.Time) error {
+	invoice, err := s.store.OpenInvoice(ctx, subID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	paid, err := s.store.PaidTotal(ctx, invoice.ID)
+	if err != nil {
+		return err
+	}
+	if paid > 0 {
+		slog.Error("voiding an invoice that already has payments, a refund is needed",
+			"invoice_id", invoice.ID, "organization_id", invoice.OrganizationID, "paid_cents", paid)
+	}
+	return s.store.VoidOpenInvoices(ctx, subID, now)
+}
+
+func (s *Service) planFor(ctx context.Context, orgID, planID string) (Plan, error) {
+	plan, ok := PlanByID(strings.TrimSpace(planID))
+	if !ok {
+		return Plan{}, apperr.Invalid("unknown plan_id, see GET /api/v1/plans")
+	}
+
+	org, err := s.orgs.GetByID(ctx, orgID)
+	if err != nil {
+		return Plan{}, err
+	}
+	if org.SeatsUsed > plan.Seats {
+		return Plan{}, apperr.Invalid("plan allows %d people, the organization already has %d: remove people first",
+			plan.Seats, org.SeatsUsed)
+	}
+	return plan, nil
+}
+
+func (s *Service) Cancel(ctx context.Context, orgID string, actor activity.Actor) (*Subscription, error) {
+	sub, err := s.store.GetSubscription(ctx, orgID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil, apperr.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	now := nowUTC()
+
+	if sub.Status == StatusPending {
+		sub, err = s.store.CancelPending(ctx, sub.ID, now)
+		if err != nil {
+			return nil, staleStateOr(err)
+		}
+		if err := s.abandonInvoices(ctx, sub.ID, now); err != nil {
+			return nil, err
+		}
+	} else {
+		sub, err = s.store.SetCancelByOrg(ctx, orgID, true, now)
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, apperr.Invalid("subscription is not active")
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	s.record(ctx, orgID, actor, activity.ActionBillingCanceled, activity.TypeUpdate, sub.PlanID)
+	slog.Info("subscription cancel requested", "organization_id", orgID, "status", sub.Status)
+	return sub, nil
+}
+
+func (s *Service) Resume(ctx context.Context, orgID string, actor activity.Actor) (*Subscription, error) {
+	sub, err := s.store.SetCancelByOrg(ctx, orgID, false, nowUTC())
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil, apperr.Invalid("there is nothing to resume: subscription is not active")
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	s.record(ctx, orgID, actor, activity.ActionBillingResumed, activity.TypeUpdate, sub.PlanID)
+	slog.Info("subscription resumed", "organization_id", orgID)
+	return sub, nil
+}
+
+func (s *Service) Overview(ctx context.Context, orgID string) (*Subscription, *Invoice, error) {
+	sub, err := s.store.GetSubscription(ctx, orgID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+
+	invoice, err := s.store.OpenInvoice(ctx, sub.ID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return sub, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return sub, invoice, nil
+}
+
+func (s *Service) Entitled(ctx context.Context, orgID string) (bool, error) {
+	sub, err := s.store.GetSubscription(ctx, orgID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return sub.Entitled(nowUTC()), nil
+}
+
+func (s *Service) Invoices(ctx context.Context, orgID string, limit int) ([]InvoiceResponse, error) {
+	invoices, err := s.store.ListInvoices(ctx, orgID, limit)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]InvoiceResponse, 0, len(invoices))
+	for i := range invoices {
+		payments, err := s.store.ListPayments(ctx, invoices[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, invoices[i].Response(payments))
+	}
+	return out, nil
+}
+
+type PaymentEvent struct {
+	Provider          string
+	ProviderPaymentID string
+	InvoiceID         string
+	AmountCents       int64
+	Currency          string
+}
+
+func (s *Service) ApplyPayment(ctx context.Context, ev PaymentEvent) error {
+	switch {
+	case strings.TrimSpace(ev.Provider) == "" || strings.TrimSpace(ev.ProviderPaymentID) == "":
+		return apperr.Invalid("payment provider and provider_payment_id are required")
+	case ev.AmountCents <= 0:
+		return apperr.Invalid("payment amount must be positive")
+	}
+
+	invoice, err := s.store.GetInvoice(ctx, ev.InvoiceID)
+	if errors.Is(err, storage.ErrNotFound) || errors.Is(err, storage.ErrInvalidID) {
+		return apperr.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(invoice.Currency, ev.Currency) {
+		return apperr.Invalid("payment currency %s does not match invoice currency %s",
+			ev.Currency, invoice.Currency)
+	}
+
+	now := nowUTC()
+
+	err = s.store.CreatePayment(ctx, &Payment{
+		ID:                storage.NewID(),
+		InvoiceID:         invoice.ID,
+		OrganizationID:    invoice.OrganizationID,
+		Provider:          ev.Provider,
+		ProviderPaymentID: ev.ProviderPaymentID,
+		Status:            PaymentSucceeded,
+		AmountCents:       ev.AmountCents,
+		Currency:          ev.Currency,
+		CreatedAt:         now,
+		PaidAt:            &now,
+	})
+	if errors.Is(err, storage.ErrDuplicate) {
+		slog.Info("payment already recorded, converging",
+			"provider", ev.Provider, "provider_payment_id", ev.ProviderPaymentID)
+	} else if err != nil {
+		return err
+	} else {
+		slog.Info("payment recorded", "invoice_id", invoice.ID,
+			"provider", ev.Provider, "amount_cents", ev.AmountCents)
+	}
+
+	return s.settle(ctx, invoice.ID)
+}
+
+func (s *Service) settle(ctx context.Context, invoiceID string) error {
+	invoice, err := s.store.GetInvoice(ctx, invoiceID)
+	if err != nil {
+		return err
+	}
+
+	now := nowUTC()
+
+	if invoice.Status == InvoiceOpen {
+		total, err := s.store.PaidTotal(ctx, invoice.ID)
+		if err != nil {
+			return err
+		}
+		if total < invoice.AmountCents {
+			if total > 0 {
+				slog.Warn("invoice is underpaid, waiting for the rest",
+					"invoice_id", invoice.ID, "paid_cents", total, "amount_cents", invoice.AmountCents)
+			}
+			return nil
+		}
+
+		paid, err := s.store.MarkInvoicePaid(ctx, invoice.ID, now)
+		if err != nil {
+			return err
+		}
+		if paid {
+			slog.Info("invoice paid", "invoice_id", invoice.ID, "amount_cents", invoice.AmountCents)
+		}
+
+		invoice, err = s.store.GetInvoice(ctx, invoice.ID)
+		if err != nil {
+			return err
+		}
+	}
+
+	if invoice.Status == InvoiceVoid {
+		total, err := s.store.PaidTotal(ctx, invoice.ID)
+		if err != nil {
+			return err
+		}
+		if total > 0 {
+			slog.Error("payment received for a void invoice, a refund is needed",
+				"invoice_id", invoice.ID, "organization_id", invoice.OrganizationID, "paid_cents", total)
+			return fmt.Errorf("billing: invoice %s is void, %d cents received need a refund",
+				invoice.ID, total)
+		}
+		return nil
+	}
+
+	if invoice.Status != InvoicePaid || invoice.AppliedAt != nil {
+		return nil
+	}
+	return s.applyPaidInvoice(ctx, invoice, now)
+}
+
+func (s *Service) applyPaidInvoice(ctx context.Context, invoice *Invoice, now time.Time) error {
+	sub, err := s.store.GetSubscription(ctx, invoice.OrganizationID)
+	if err != nil {
+		return err
+	}
+
+	plan, ok := PlanByID(invoice.PlanID)
+	if !ok {
+		return fmt.Errorf("billing: invoice %s references unknown plan %s", invoice.ID, invoice.PlanID)
+	}
+
+	accessUntil := invoice.PeriodEnd.Add(GraceFor(sub.PaymentMethod))
+	extended, err := s.store.Activate(ctx, sub.ID, plan.ID,
+		invoice.PeriodStart, invoice.PeriodEnd, accessUntil, now)
+	if err != nil {
+		return err
+	}
+
+	if err := s.syncOrganization(ctx, sub.ID); err != nil {
+		return err
+	}
+	if err := s.store.MarkInvoiceApplied(ctx, invoice.ID, now); err != nil {
+		return err
+	}
+
+	if extended {
+		slog.Info("subscription extended", "organization_id", invoice.OrganizationID,
+			"plan", plan.ID, "period_end", invoice.PeriodEnd, "access_until", accessUntil)
+	}
+	return nil
+}
+
+func (s *Service) syncOrganization(ctx context.Context, subID string) error {
+	sub, err := s.store.GetSubscriptionByID(ctx, subID)
+	if err != nil {
+		return err
+	}
+
+	plan, ok := PlanByID(sub.PlanID)
+	if !ok {
+		return fmt.Errorf("billing: subscription %s references unknown plan %s", sub.ID, sub.PlanID)
+	}
+	if sub.AccessUntil.IsZero() {
+		return nil
+	}
+	return s.orgs.SetEntitlement(ctx, sub.OrganizationID, plan.Seats, sub.AccessUntil, nowUTC())
+}
+
+func staleStateOr(err error) error {
+	if errors.Is(err, storage.ErrNotFound) {
+		return apperr.Invalid("subscription state changed, refresh and try again")
+	}
+	return err
+}
+
+func (s *Service) record(ctx context.Context, orgID string, actor activity.Actor,
+	action string, kind activity.Type, target string) {
+
+	s.activity.Record(ctx, activity.Entry{
+		OrganizationID: orgID,
+		Actor:          actor,
+		Action:         action,
+		Type:           kind,
+		Target:         target,
+	})
+}

@@ -8,12 +8,14 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 
+	"github.com/spaceszone/vpn-server/internal/billing"
 	"github.com/spaceszone/vpn-server/internal/server"
 	"github.com/spaceszone/vpn-server/internal/user"
 )
 
 type Config struct {
 	AllowedOrigins   []string
+	BillingRequired  bool
 	RequestTimeout   time.Duration
 	MaxBodyBytes     int64
 	RateLimitEnabled bool
@@ -32,16 +34,19 @@ var (
 	limitSubscription = rateLimit{burst: 60, per: 10 * time.Second}
 	limitProbe        = rateLimit{burst: 60, per: 10 * time.Second}
 	limitImport       = rateLimit{burst: 5, per: time.Minute}
+	limitBilling      = rateLimit{burst: 10, per: time.Minute}
 )
 
 type API struct {
 	users        *user.Service
 	servers      *server.Service
+	billing      *billing.Service
 	cfg          Config
 	loginByEmail *limiter
 }
 
-func New(users *user.Service, servers *server.Service, cfg Config) *API {
+func New(users *user.Service, servers *server.Service,
+	billingService *billing.Service, cfg Config) *API {
 	if len(cfg.AllowedOrigins) == 0 {
 		cfg.AllowedOrigins = []string{"*"}
 	}
@@ -55,6 +60,7 @@ func New(users *user.Service, servers *server.Service, cfg Config) *API {
 	return &API{
 		users:        users,
 		servers:      servers,
+		billing:      billingService,
 		cfg:          cfg,
 		loginByEmail: newLimiter(10, 30*time.Second),
 	}
@@ -123,11 +129,21 @@ func (a *API) Router() http.Handler {
 			r.Get("/servers", a.listServers)
 
 			r.Get("/vpn/status", a.vpnStatus)
+			r.Get("/plans", a.listPlans)
+
+			r.Route("/billing", func(r chi.Router) {
+				r.Get("/", a.getBilling)
+				r.Get("/invoices", a.listBillingInvoices)
+				r.Post("/subscription", a.limit("billing", limitBilling, a.createSubscription))
+				r.Put("/plan", a.limit("billing", limitBilling, a.changePlan))
+				r.Post("/cancel", a.limit("billing", limitBilling, a.cancelSubscription))
+				r.Post("/resume", a.limit("billing", limitBilling, a.resumeSubscription))
+			})
 
 			r.Route("/users", func(r chi.Router) {
 				r.Get("/", a.listUsers)
-				r.Post("/", a.limit("user-create", limitInvite, a.createUser))
-				r.Post("/import", a.limit("user-import", limitImport, a.importUsers))
+				r.Post("/", a.requireSubscription(a.limit("user-create", limitInvite, a.createUser)))
+				r.Post("/import", a.requireSubscription(a.limit("user-import", limitImport, a.importUsers)))
 				r.Get("/{id}", a.getUser)
 				r.Patch("/{id}", a.updateUser)
 				r.Put("/{id}/role", a.limit("user-role", limitInvite, a.changeUserRole))

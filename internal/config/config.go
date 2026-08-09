@@ -69,6 +69,11 @@ type Remnawave struct {
 
 func (r Remnawave) Enabled() bool { return r.URL != "" }
 
+type Billing struct {
+	Required bool
+	Interval time.Duration
+}
+
 type Workers struct {
 	SyncInterval   time.Duration
 	UsageInterval  time.Duration
@@ -90,6 +95,7 @@ func (e Email) Enabled() bool { return e.APIKey != "" }
 type Config struct {
 	Env             string
 	HTTP            HTTP
+	Billing         Billing
 	Mongo           Mongo
 	JWT             JWT
 	Email           Email
@@ -176,6 +182,10 @@ func Load() (*Config, error) {
 		ResendCooldown:  envDuration("VERIFICATION_RESEND_COOLDOWN", 2*time.Minute, fail),
 		ActivityTTL:     envDuration("ACTIVITY_TTL", 180*24*time.Hour, fail),
 		ProbeToken:      strings.TrimSpace(env("PROBE_TOKEN", "")),
+		Billing: Billing{
+			Required: envBool("BILLING_REQUIRED", false, fail),
+			Interval: envDuration("BILLING_INTERVAL", time.Hour, fail),
+		},
 	}
 
 	if cfg.SubscriptionURL == "" {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/spaceszone/vpn-server/internal/activity"
 	"github.com/spaceszone/vpn-server/internal/api"
+	"github.com/spaceszone/vpn-server/internal/billing"
 	"github.com/spaceszone/vpn-server/internal/server"
 	"github.com/spaceszone/vpn-server/internal/user"
 	"github.com/spaceszone/vpn-server/pkg/jwt"
@@ -23,7 +24,11 @@ func limitedRouter(t *testing.T) http.Handler {
 
 	activityLog := activity.NewService(nil)
 	users := user.NewService(nil, nil, nil, activityLog, nil, nil, tokens, user.Config{})
-	return api.New(users, server.NewService(nil), api.Config{
+	billingService, err := billing.NewService(nil, nil, activityLog)
+	if err != nil {
+		panic(err)
+	}
+	return api.New(users, server.NewService(nil), billingService, api.Config{
 		RateLimitEnabled: true,
 	}).Router()
 }

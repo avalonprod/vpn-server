@@ -14,6 +14,7 @@ import (
 
 	"github.com/spaceszone/vpn-server/internal/activity"
 	"github.com/spaceszone/vpn-server/internal/api"
+	"github.com/spaceszone/vpn-server/internal/billing"
 	"github.com/spaceszone/vpn-server/internal/config"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/reconcile"
@@ -89,12 +90,13 @@ func Run() error {
 	organizations := organization.NewStore(db)
 	servers := server.NewStore(db)
 	activityLogs := activity.NewStore(db, cfg.ActivityTTL)
+	billingStore := billing.NewStore(db)
 	usageStore := usage.NewStore(db, cfg.Workers.UsageTTL)
 
 	indexCtx, cancelIndex := context.WithTimeout(ctx, cfg.Mongo.Timeout)
 	defer cancelIndex()
 	for _, store := range []indexer{
-		users, sessions, organizations, servers, activityLogs, usageStore,
+		users, sessions, organizations, servers, activityLogs, usageStore, billingStore,
 	} {
 		if err := store.EnsureIndexes(indexCtx); err != nil {
 			return err
@@ -119,6 +121,14 @@ func Run() error {
 
 	activityService := activity.NewService(activityLogs)
 	serverService := server.NewService(servers)
+
+	billingService, err := billing.NewService(billingStore, organizations, activityService)
+	if err != nil {
+		return err
+	}
+	if cfg.Billing.Required {
+		log.Info("billing is required: team changes need an active subscription")
+	}
 
 	var provider vpn.Provider
 	if cfg.Remnawave.Enabled() {
@@ -148,6 +158,7 @@ func Run() error {
 			SupportEmail:    cfg.SupportEmail,
 			SubscriptionURL: cfg.SubscriptionURL,
 			PublicURL:       cfg.PublicURL,
+			BillingRequired: cfg.Billing.Required,
 			MailConcurrency: cfg.Email.MaxConcurrent,
 			Squad:           cfg.Remnawave.Squad,
 		})
@@ -166,6 +177,7 @@ func Run() error {
 	}
 
 	start("seats-recount", userService.RunSeatsRecount)
+	start("billing", func(ctx context.Context) { billingService.Run(ctx, cfg.Billing.Interval) })
 
 	if provider != nil {
 		reconciler := reconcile.New(organizations, users,
@@ -187,8 +199,9 @@ func Run() error {
 		start("health-checker", checker.Run)
 	}
 
-	handler := api.New(userService, serverService, api.Config{
+	handler := api.New(userService, serverService, billingService, api.Config{
 		AllowedOrigins:   cfg.HTTP.AllowedOrigins,
+		BillingRequired:  cfg.Billing.Required,
 		RequestTimeout:   cfg.HTTP.RequestTimeout,
 		MaxBodyBytes:     cfg.HTTP.MaxBodyBytes,
 		RateLimitEnabled: cfg.HTTP.RateLimit,

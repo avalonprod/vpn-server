@@ -204,6 +204,16 @@ func (s *Store) SetSeatsLimit(ctx context.Context, id string, limit int, now tim
 	}})
 }
 
+func (s *Store) SetEntitlement(ctx context.Context, id string, seatsLimit int,
+	expiresAt, now time.Time) error {
+
+	return s.update(ctx, id, bson.M{"$set": bson.M{
+		"seats_limit": seatsLimit,
+		"expires_at":  expiresAt,
+		"updated_at":  now,
+	}})
+}
+
 func (s *Store) SetSeatsUsed(ctx context.Context, id string, used int, now time.Time) error {
 	return s.update(ctx, id, bson.M{"$set": bson.M{"seats_used": used, "updated_at": now}})
 }

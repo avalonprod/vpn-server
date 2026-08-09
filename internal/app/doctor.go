@@ -9,6 +9,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 
+	"github.com/spaceszone/vpn-server/internal/billing"
 	"github.com/spaceszone/vpn-server/internal/config"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/server"
@@ -175,10 +176,15 @@ func Doctor(ctx context.Context, out io.Writer) error {
 	}
 
 	p("")
+	p("=== Деньги без услуги ===")
+	reportStrandedMoney(ctx, p, billing.NewStore(db))
+
+	p("")
 	p("=== Организации и сотрудники ===")
 
 	orgs := organization.NewStore(db)
 	users := user.NewStore(db)
+	subscriptions := billing.NewStore(db)
 
 	list, err := orgs.ListActive(ctx)
 	if err != nil {
@@ -206,6 +212,7 @@ func Doctor(ctx context.Context, out io.Writer) error {
 
 		p("  %s (%s)", org.Name, org.Slug)
 		p("    статус            %s", org.Status)
+		p("    подписка          %s", subscriptionLine(ctx, subscriptions, org.ID, cfg.Billing.Required))
 		p("    места             %d/%d", org.SeatsUsed, org.SeatsLimit)
 		p("    люди              %d, заведено в панели %d", total, provisioned)
 		if failed > 0 {
@@ -260,6 +267,51 @@ func diagnose(org *organization.Organization, provider vpn.Provider,
 	default:
 		return "всё в порядке"
 	}
+}
+
+func reportStrandedMoney(ctx context.Context, p func(string, ...any), store *billing.Store) {
+	invoices, err := store.ListVoidInvoices(ctx, 500)
+	if err != nil {
+		p("  ОШИБКА: %v", err)
+		return
+	}
+
+	stranded := 0
+	for i := range invoices {
+		paid, err := store.PaidTotal(ctx, invoices[i].ID)
+		if err != nil {
+			p("  ОШИБКА: %v", err)
+			return
+		}
+		if paid == 0 {
+			continue
+		}
+		stranded++
+		p("  счёт %s: получено %d центов по погашенному счёту — нужен возврат (организация %s)",
+			invoices[i].ID, paid, invoices[i].OrganizationID)
+	}
+	if stranded == 0 {
+		p("  нет: все полученные деньги учтены")
+	}
+}
+
+func subscriptionLine(ctx context.Context, store *billing.Store, orgID string, required bool) string {
+	sub, err := store.GetSubscription(ctx, orgID)
+	if err != nil {
+		if required {
+			return "нет — BILLING_REQUIRED=true, команда заблокирована до оплаты"
+		}
+		return "нет (подписка не требуется)"
+	}
+
+	line := fmt.Sprintf("%s %s, метод %s", sub.PlanID, sub.Status, sub.PaymentMethod)
+	if !sub.AccessUntil.IsZero() {
+		line += fmt.Sprintf(", доступ до %s", sub.AccessUntil.Format("2006-01-02 15:04"))
+	}
+	if sub.CancelAtPeriodEnd {
+		line += ", отменена с конца периода"
+	}
+	return line
 }
 
 func orNotSet(value string) string {

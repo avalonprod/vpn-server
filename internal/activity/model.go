@@ -18,6 +18,11 @@ const (
 	ActionUserUpdated = "user.updated"
 	ActionUserJoined  = "user.joined"
 	ActionUserDeleted = "user.deleted"
+
+	ActionBillingSubscribed  = "billing.subscribed"
+	ActionBillingPlanChanged = "billing.plan_changed"
+	ActionBillingCanceled    = "billing.canceled"
+	ActionBillingResumed     = "billing.resumed"
 )
 
 type Actor struct {

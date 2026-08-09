@@ -20,6 +20,8 @@ var (
 	ErrSubscriptionNotReady = errors.New("subscription is not ready yet, try again in a minute")
 	ErrIntegrationDisabled  = errors.New("vpn integration is disabled: set REMNAWAVE_URL and REMNAWAVE_TOKEN")
 	ErrProbesDisabled       = errors.New("health probe reporting is disabled: set PROBE_TOKEN")
+	ErrSubscriptionRequired = errors.New("an active subscription is required, choose a plan first")
+	ErrAlreadySubscribed    = errors.New("subscription is already active, change the plan instead")
 )
 
 type RowError struct {

@@ -68,6 +68,10 @@ func writeError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: apperr.ErrRefreshInvalid.Error()})
 	case errors.Is(err, apperr.ErrInvalidCredentials):
 		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: apperr.ErrInvalidCredentials.Error()})
+	case errors.Is(err, apperr.ErrSubscriptionRequired):
+		writeJSON(w, http.StatusPaymentRequired, errorResponse{Error: apperr.ErrSubscriptionRequired.Error()})
+	case errors.Is(err, apperr.ErrAlreadySubscribed):
+		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrAlreadySubscribed.Error()})
 	case errors.Is(err, apperr.ErrForbidden):
 		writeJSON(w, http.StatusForbidden, errorResponse{Error: apperr.ErrForbidden.Error()})
 	case errors.Is(err, apperr.ErrEmailNotVerified):

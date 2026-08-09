@@ -39,6 +39,8 @@ tags:
     description: Интеграция с Remnawave — регионы, каталог локаций, серверы, диагностика
   - name: probes
     description: "Внешние проверяющие: получают список целей и присылают результаты"
+  - name: billing
+    description: Тарифы, подписка, счета и платежи
   - name: auth
     description: Регистрация, подтверждение почты, вход, приглашения
   - name: meta
@@ -654,6 +656,7 @@ paths:
                   user: { $ref: "#/components/schemas/User" }
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "402": { $ref: "#/components/responses/PaymentRequired" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409":
           description: Мест не осталось, организация неактивна или адрес занят
@@ -695,6 +698,7 @@ paths:
               schema: { $ref: "#/components/schemas/ImportResult" }
         "400": { $ref: "#/components/responses/ImportRowsInvalid" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "402": { $ref: "#/components/responses/PaymentRequired" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/NoSeats" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
@@ -841,6 +845,206 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/IntegrationDisabled" }
+
+  /api/v1/plans:
+    get:
+      tags: [billing]
+      summary: Каталог тарифов
+      description: |
+        Четыре тарифа, различаются только числом мест: 10, 15, 20 и 30 человек.
+        Каталог статический и живёт в коде — цен и состава наружу, кроме этой
+        ручки, не отдаёт ничего. Цены в центах (`price_cents`), интервал
+        биллинга пока один — месяц.
+      responses:
+        "200":
+          description: Список тарифов
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plans:
+                    type: array
+                    items: { $ref: "#/components/schemas/Plan" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/billing:
+    get:
+      tags: [billing]
+      summary: Состояние подписки организации
+      description: |
+        Одна ручка для всего экрана биллинга: сама подписка (или `null`, если
+        её ещё не оформляли), её тариф, открытый счёт, флаг `entitled` —
+        действует ли доступ прямо сейчас, и флаг `required` — включено ли
+        требование подписки на этой установке.
+
+        `entitled` учитывает льготный срок: у `past_due` доступ ещё есть,
+        пока не истёк `access_until`. Для карты льготный срок 3 дня, для
+        крипты 5 — человеку нужно время отправить транзакцию.
+      responses:
+        "200":
+          description: Состояние биллинга
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/billing/subscription:
+    post:
+      tags: [billing]
+      summary: Оформить подписку
+      description: |
+        **Только владелец.** Выбор тарифа и способа оплаты (`card` или
+        `crypto`). Создаёт подписку в статусе `pending` и открытый счёт
+        на первый период — оплата этого счёта и есть событие, которое
+        активирует подписку. Ничего, кроме оплаты счёта, подписку
+        не активирует и не продлевает.
+
+        Повторный вызов на неоплаченной подписке меняет тариф и способ
+        оплаты: старый счёт гасится (`void`), выставляется новый. Если по
+        текущему счёту уже была хоть частичная оплата, замена отвечает 400 —
+        деньги на счёте не гасятся молча. На активной подписке отвечает 409 —
+        тариф меняется ручкой `PUT /billing/plan`.
+
+        Тариф с числом мест меньше, чем уже занято в организации,
+        не принимается.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan_id, payment_method]
+              properties:
+                plan_id: { type: string, example: team-10 }
+                payment_method: { type: string, enum: [card, crypto] }
+      responses:
+        "201":
+          description: Подписка оформлена, счёт выставлен
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subscription: { $ref: "#/components/schemas/Subscription" }
+                  invoice: { $ref: "#/components/schemas/Invoice" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: Подписка уже активна
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/v1/billing/plan:
+    put:
+      tags: [billing]
+      summary: Сменить тариф
+      description: |
+        **Только владелец.** На неоплаченной подписке тариф меняется сразу:
+        счёт перевыставляется. На активной — со следующего расчётного
+        периода: мгновенного пересчёта нет намеренно, потому что для крипты
+        его не существует физически, а два разных поведения для двух способов
+        оплаты запутали бы людей. Счёт продления, если уже выставлен,
+        гасится и выставляется заново с новым тарифом.
+
+        Понижение ниже числа занятых мест не принимается в момент запроса.
+        Если к продлению людей станет больше, понижение всё равно применится:
+        существующие продолжат работать, а новые места не выдадутся, пока
+        занято больше лимита.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan_id]
+              properties:
+                plan_id: { type: string, example: team-20 }
+      responses:
+        "200":
+          description: Смена тарифа принята
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subscription: { $ref: "#/components/schemas/Subscription" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/v1/billing/cancel:
+    post:
+      tags: [billing]
+      summary: Отменить подписку
+      description: |
+        **Только владелец.** На активной подписке ставит
+        `cancel_at_period_end`: доступ сохраняется до конца оплаченного
+        периода, продление не выставляется, потом статус становится
+        `canceled`. Неоплаченная подписка отменяется сразу, счёт гасится.
+        Возвратов нет — отмена никогда не отбирает уже оплаченное время.
+      responses:
+        "200":
+          description: Отмена принята
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subscription: { $ref: "#/components/schemas/Subscription" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/v1/billing/resume:
+    post:
+      tags: [billing]
+      summary: Отменить отмену
+      description: |
+        **Только владелец.** Снимает `cancel_at_period_end`, пока период
+        ещё не закончился: подписка продолжит продлеваться. После конца
+        периода возобновлять нечего — нужно оформлять подписку заново.
+      responses:
+        "200":
+          description: Автопродление возвращено
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subscription: { $ref: "#/components/schemas/Subscription" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/v1/billing/invoices:
+    get:
+      tags: [billing]
+      summary: История счетов
+      description: |
+        Счета от новых к старым, в каждом — его платежи. Один счёт может
+        иметь несколько платежей: недоплата в крипте закрывается вторым
+        платежом по тому же счёту. Видно администраторам и владельцу.
+      responses:
+        "200":
+          description: Счета с платежами
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invoices:
+                    type: array
+                    items: { $ref: "#/components/schemas/Invoice" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
 
   /api/v1/vpn/status:
     get:
@@ -1008,6 +1212,14 @@ components:
       schema: { type: string, example: 6a6e485f826620294c3d52ca }
 
   responses:
+    PaymentRequired:
+      description: Нужна действующая подписка — выберите тариф и оплатите счёт
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            error: "an active subscription is required, choose a plan first"
+
     IntegrationDisabled:
       description: Интеграция с панелью выключена или панель недоступна
       content:
@@ -1149,6 +1361,89 @@ components:
           type: string
           format: date-time
           description: Момент последнего обновления пары токенов.
+
+    Plan:
+      type: object
+      properties:
+        id: { type: string, example: team-10 }
+        name: { type: string, example: Старт }
+        seats: { type: integer, example: 10, description: Максимум людей в организации }
+        price_cents: { type: integer, example: 4900, description: Цена за период в центах }
+        currency: { type: string, example: USD }
+        interval: { type: string, enum: [month], description: Интервал биллинга }
+
+    Subscription:
+      type: object
+      properties:
+        id: { type: string }
+        plan_id: { type: string, example: team-10 }
+        next_plan_id:
+          type: string
+          description: Тариф, который вступит в силу со следующего периода.
+        payment_method: { type: string, enum: [card, crypto] }
+        status:
+          type: string
+          enum: [pending, active, past_due, canceled, expired]
+          description: |
+            `pending` — первый счёт не оплачен. `active` — период оплачен.
+            `past_due` — период кончился, счёт продления не оплачен, доступ
+            ещё действует (льготный срок). `canceled` — отменена и период
+            истёк. `expired` — льготный срок вышел, доступ закрыт.
+        cancel_at_period_end: { type: boolean }
+        current_period_start: { type: string, format: date-time }
+        current_period_end: { type: string, format: date-time }
+        access_until:
+          type: string
+          format: date-time
+          description: Конец периода плюс льготный срок — до этого момента доступ действует.
+        created_at: { type: string, format: date-time }
+
+    Invoice:
+      type: object
+      properties:
+        id: { type: string }
+        plan_id: { type: string, example: team-10 }
+        amount_cents: { type: integer, example: 4900 }
+        currency: { type: string, example: USD }
+        status:
+          type: string
+          enum: [open, paid, void]
+          description: |
+            `open` — ждёт оплаты. `paid` — оплачен, подписка продлена.
+            `void` — погашен без оплаты: тариф сменили, подписку отменили
+            или срок вышел.
+        period_start: { type: string, format: date-time }
+        period_end: { type: string, format: date-time }
+        due_at: { type: string, format: date-time }
+        paid_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        payments:
+          type: array
+          items: { $ref: "#/components/schemas/Payment" }
+
+    Payment:
+      type: object
+      properties:
+        id: { type: string }
+        provider: { type: string, example: nowpayments }
+        status: { type: string, enum: [succeeded, failed] }
+        amount_cents: { type: integer, example: 4900 }
+        currency: { type: string, example: USD }
+        paid_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+
+    BillingStatus:
+      type: object
+      properties:
+        required:
+          type: boolean
+          description: Включено ли требование подписки (`BILLING_REQUIRED`).
+        entitled:
+          type: boolean
+          description: Действует ли доступ по подписке прямо сейчас.
+        subscription: { $ref: "#/components/schemas/Subscription" }
+        plan: { $ref: "#/components/schemas/Plan" }
+        open_invoice: { $ref: "#/components/schemas/Invoice" }
 
     VPNStatus:
       type: object
