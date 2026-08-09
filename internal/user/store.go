@@ -489,6 +489,25 @@ func (s *Store) Activate(ctx context.Context, id, name, passwordHash string, now
 	}})
 }
 
+func (s *Store) CountAwaitingWelcome(ctx context.Context, orgID string) (int64, error) {
+	parsed, err := storage.ObjectID(orgID)
+	if err != nil {
+		return 0, err
+	}
+
+	count, err := s.users.CountDocuments(ctx, bson.M{
+		"organization_id": parsed,
+		"role":            string(RoleUser),
+		"status":          string(StatusActive),
+		"rw_uuid":         bson.M{"$exists": true, "$ne": ""},
+		"welcome_sent_at": bson.M{"$exists": false},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("user: count awaiting welcome: %w", err)
+	}
+	return count, nil
+}
+
 func (s *Store) ClaimWelcome(ctx context.Context, retryAfter time.Duration, now time.Time) (*User, error) {
 	var d doc
 	err := s.users.FindOneAndUpdate(ctx,

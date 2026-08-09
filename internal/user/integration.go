@@ -20,6 +20,7 @@ type IntegrationStatus struct {
 	Members            int64 `json:"members"`
 	MembersProvisioned int64 `json:"members_provisioned"`
 	MembersPending     int64 `json:"members_pending"`
+	WelcomePending     int64 `json:"welcome_pending"`
 
 	Hint string `json:"hint,omitempty"`
 }
@@ -42,6 +43,12 @@ func (s *Service) IntegrationStatus(ctx context.Context, orgID string) (Integrat
 	status.Members = total
 	status.MembersProvisioned = provisioned
 	status.MembersPending = total - provisioned
+
+	awaiting, err := s.store.CountAwaitingWelcome(ctx, orgID)
+	if err != nil {
+		return IntegrationStatus{}, err
+	}
+	status.WelcomePending = awaiting
 
 	if status.Enabled {
 		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -84,6 +91,8 @@ func hintFor(s IntegrationStatus) string {
 		return "в панели нет ни одного инбаунда: заведите их в профилях конфигурации Remnawave"
 	case s.MembersPending > 0:
 		return "часть сотрудников ещё не заведена в панели, сверка их подхватит"
+	case s.WelcomePending > 0:
+		return "доступ заведён, но письмо с конфигурацией ещё не ушло: смотрите в логе welcome"
 	default:
 		return ""
 	}

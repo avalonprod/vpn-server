@@ -203,6 +203,8 @@ func (r *Reconciler) deliverWelcome(ctx context.Context) error {
 	}
 
 	var failures []error
+	sent := 0
+
 	for range welcomeBatch {
 		m, err := r.users.ClaimWelcome(ctx, r.cfg.WelcomeRetryAfter, time.Now().UTC())
 		if errors.Is(err, storage.ErrNotFound) {
@@ -213,12 +215,19 @@ func (r *Reconciler) deliverWelcome(ctx context.Context) error {
 			break
 		}
 
+		slog.Info("sending welcome", "user_id", m.ID, "email", m.Email)
 		if err := r.notify.UserProvisioned(ctx, m.ID); err != nil {
 			failures = append(failures, fmt.Errorf("welcome for %s: %w", m.ID, err))
 			if ctx.Err() != nil {
 				break
 			}
+			continue
 		}
+		sent++
+	}
+
+	if sent > 0 {
+		slog.Info("welcome emails delivered", "count", sent)
 	}
 	return firstErrors(failures)
 }

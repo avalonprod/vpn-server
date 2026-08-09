@@ -1318,6 +1318,11 @@ components:
         members: { type: integer }
         members_provisioned: { type: integer }
         members_pending: { type: integer, description: Сколько ещё в очереди на сверку }
+        welcome_pending:
+          type: integer
+          description: |
+            Сотрудники, у которых доступ уже заведён, а письмо с конфигурацией
+            ещё не ушло. Больше нуля дольше минуты — повод смотреть логи.
         hint:
           type: string
           description: Что делать дальше. Пусто, если всё в порядке.
