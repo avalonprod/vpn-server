@@ -2,8 +2,11 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -53,6 +56,31 @@ func redactSecrets(path string) string {
 		return prefix + "***"
 	}
 	return path
+}
+
+func recoverPanics(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			reason := recover()
+			if reason == nil {
+				return
+			}
+			if err, ok := reason.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+				panic(reason)
+			}
+
+			slog.Error("panic in handler",
+				"method", r.Method,
+				"path", redactSecrets(r.URL.Path),
+				"request_id", middleware.GetReqID(r.Context()),
+				"reason", fmt.Sprint(reason),
+				"stack", string(debug.Stack()),
+			)
+			w.WriteHeader(http.StatusInternalServerError)
+		}()
+
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (a *API) authenticate(next http.Handler) http.Handler {

@@ -65,7 +65,6 @@ func (r *Remnawave) ListInbounds(ctx context.Context) ([]Inbound, error) {
 			Type:    item.Type,
 			Port:    item.Port.Int(),
 			Profile: item.ProfileUUID,
-			UsedBy:  []string{},
 		})
 	}
 	return inbounds, nil
@@ -91,9 +90,6 @@ func (r *Remnawave) ListNodes(ctx context.Context) ([]Node, error) {
 		nodes = append(nodes, Node{
 			UUID:        item.UUID,
 			Name:        item.Name,
-			Address:     item.Address,
-			Port:        item.Port.Int(),
-			Country:     item.CountryCode,
 			Disabled:    item.IsDisabled.value() != nil && *item.IsDisabled.value(),
 			Connected:   item.IsConnected.value(),
 			XrayRunning: item.IsXrayRunning.value(),
@@ -162,12 +158,18 @@ func (r *Remnawave) EnsureUser(ctx context.Context, spec UserSpec) (User, error)
 		return User{}, err
 	}
 
+	return r.syncUser(ctx, existing, existingRaw, spec, "GET /api/users/by-username")
+}
+
+func (r *Remnawave) syncUser(ctx context.Context, existing *userDTO,
+	existingRaw []byte, spec UserSpec, path string) (User, error) {
+
 	if userMatches(existing, spec) {
-		return accountOf(existing, "GET /api/users/by-username", existingRaw)
+		return accountOf(existing, path, existingRaw)
 	}
 
 	var updatedRaw json.RawMessage
-	err = r.api.patch(ctx, "/api/users", updateUserReq{
+	err := r.api.patch(ctx, "/api/users", updateUserReq{
 		UUID:         existing.UUID,
 		ID:           existing.ID.Int64(),
 		Status:       statusFor(spec.Enabled),
@@ -205,7 +207,7 @@ func (r *Remnawave) createUser(ctx context.Context, spec UserSpec) (User, error)
 			return User{}, fmt.Errorf(
 				"vpn: panel says user %s already exists but does not return it: %w", spec.Username, findErr)
 		}
-		return accountOf(existing.dto, "lookup after conflict", existing.raw)
+		return r.syncUser(ctx, existing.dto, existing.raw, spec, "lookup after conflict")
 	}
 	if err != nil {
 		return User{}, err
@@ -276,25 +278,54 @@ func (r *Remnawave) findUser(ctx context.Context, username string) (*userDTO, []
 	return &user, raw, nil
 }
 
-func (r *Remnawave) DeleteUser(ctx context.Context, uuid string) error {
-	err := r.api.delete(ctx, "/api/users/"+pathEscape(uuid))
-	if errors.Is(err, ErrNotFound) {
-		return nil
+func (r *Remnawave) DeleteUser(ctx context.Context, key, shortUUID string) error {
+	var last error
+	for _, id := range userKeys(key, shortUUID) {
+		err := r.api.delete(ctx, "/api/users/"+pathEscape(id))
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		last = err
 	}
-	return err
+	if last == nil {
+		return errors.New("vpn: delete user: no identifier")
+	}
+	return nil
 }
 
-func (r *Remnawave) GetUsage(ctx context.Context, uuid string) (Usage, error) {
-	var user userDTO
-	if err := r.api.get(ctx, "/api/users/"+pathEscape(uuid), &user); err != nil {
-		return Usage{}, err
+func userKeys(key, shortUUID string) []string {
+	keys := make([]string, 0, 2)
+	if key != "" {
+		keys = append(keys, key)
+	}
+	if shortUUID != "" && shortUUID != key {
+		keys = append(keys, shortUUID)
+	}
+	return keys
+}
+
+func (r *Remnawave) GetUsage(ctx context.Context, key, shortUUID string) (Usage, error) {
+	keys := userKeys(key, shortUUID)
+	if len(keys) == 0 {
+		return Usage{}, ErrNotFound
 	}
 
-	return Usage{
-		CounterBytes: user.Traffic.UsedTrafficBytes.Int64(),
-		Online:       user.Traffic.OnlineAt != nil && *user.Traffic.OnlineAt != "",
-		Status:       user.Status,
-	}, nil
+	var last error
+	for _, id := range keys {
+		var user userDTO
+		err := r.api.get(ctx, "/api/users/"+pathEscape(id), &user)
+		if err == nil {
+			return Usage{CounterBytes: user.Traffic.UsedTrafficBytes.Int64()}, nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return Usage{}, err
+		}
+		last = err
+	}
+	return Usage{}, last
 }
 
 func (r *Remnawave) GetSubscription(ctx context.Context, shortUUID, userAgent string) (Subscription, error) {

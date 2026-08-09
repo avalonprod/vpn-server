@@ -3,6 +3,7 @@ package user
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -10,9 +11,11 @@ import (
 
 	"github.com/spaceszone/vpn-server/internal/activity"
 	"github.com/spaceszone/vpn-server/internal/apperr"
+	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/storage"
 	"github.com/spaceszone/vpn-server/internal/vpn"
 	"github.com/spaceszone/vpn-server/pkg/hasher"
+	"github.com/spaceszone/vpn-server/pkg/mailer"
 	"github.com/spaceszone/vpn-server/pkg/secret"
 )
 
@@ -70,32 +73,14 @@ func (s *Service) Create(ctx context.Context, actor *User, inp CreateUserReq) (*
 		return nil, err
 	}
 
-	subToken, err := secret.Token()
+	created, err := newUser(actor.OrganizationID, canonicalEmail(inp.Email), email,
+		name, role, deviceLimit, now)
 	if err != nil {
 		s.releaseSeat(ctx, actor.OrganizationID)
 		return nil, err
 	}
-
-	created := &User{
-		ID:             storage.NewID(),
-		OrganizationID: actor.OrganizationID,
-		Name:           name,
-		Email:          canonicalEmail(inp.Email),
-		EmailLC:        email,
-		Role:           role,
-		Status:         initialStatus(role),
-		EmailVerified:  role == RoleUser,
-		DeviceLimit:    deviceLimit,
-		SubToken:       subToken,
-		SubTokenAt:     &now,
-		Dirty:          true,
-		DirtyAt:        &now,
-		CreatedAt:      now,
-		UpdatedAt:      now,
-	}
-	if role == RoleUser {
-		created.VerifiedAt = &now
-	}
+	created.Dirty = true
+	created.DirtyAt = &now
 
 	if err := s.store.Create(ctx, created); err != nil {
 		s.releaseSeat(ctx, actor.OrganizationID)
@@ -113,6 +98,35 @@ func (s *Service) Create(ctx context.Context, actor *User, inp CreateUserReq) (*
 
 	s.record(ctx, actor, activity.ActionUserCreated, activity.TypeCreate, created.Email)
 	return created, nil
+}
+
+func newUser(organizationID, email, emailLC, name string,
+	role Role, deviceLimit int, now time.Time) (*User, error) {
+
+	subToken, err := secret.Token()
+	if err != nil {
+		return nil, err
+	}
+
+	person := &User{
+		ID:             storage.NewID(),
+		OrganizationID: organizationID,
+		Name:           name,
+		Email:          email,
+		EmailLC:        emailLC,
+		Role:           role,
+		Status:         initialStatus(role),
+		EmailVerified:  role == RoleUser,
+		DeviceLimit:    deviceLimit,
+		SubToken:       subToken,
+		SubTokenAt:     &now,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	if role == RoleUser {
+		person.VerifiedAt = &now
+	}
+	return person, nil
 }
 
 func initialStatus(role Role) Status {
@@ -209,7 +223,7 @@ func (s *Service) Update(ctx context.Context, actor *User, id string, inp Update
 		if *inp.Status != StatusActive && *inp.Status != StatusSuspended {
 			return nil, apperr.Invalid("status must be active or suspended")
 		}
-		if target.Status == StatusInvited && *inp.Status == StatusActive {
+		if *inp.Status == StatusActive && target.Role.Staff() && !target.HasPassword() {
 			return nil, apperr.Invalid("user has not accepted the invitation yet")
 		}
 		fields["status"] = string(*inp.Status)
@@ -306,7 +320,7 @@ func (s *Service) ResendInvite(ctx context.Context, actor *User, id string) erro
 	if !target.Provisioned() {
 		return apperr.ErrSubscriptionNotReady
 	}
-	return s.sendSubscription(ctx, target, org.Name)
+	return s.sendSubscription(ctx, target, org.Name, "")
 }
 
 func (s *Service) AcceptInvite(ctx context.Context, inp AcceptInviteReq) error {
@@ -391,19 +405,10 @@ func (s *Service) Subscription(ctx context.Context, token, userAgent string) (vp
 		return vpn.Subscription{}, err
 	}
 
-	if target.Status != StatusActive && target.Status != StatusInvited {
-		return vpn.Subscription{}, apperr.ErrForbidden
+	if _, err := s.accessibleFor(ctx, target); err != nil {
+		return vpn.Subscription{}, err
 	}
-
-	org, err := s.organizations.GetByID(ctx, target.OrganizationID)
-	if err != nil {
-		return vpn.Subscription{}, notFoundOr(err)
-	}
-	if !org.Active(time.Now().UTC()) {
-		return vpn.Subscription{}, apperr.ErrForbidden
-	}
-
-	if !target.Provisioned() || s.provider == nil {
+	if s.provider == nil {
 		return vpn.Subscription{}, apperr.ErrSubscriptionNotReady
 	}
 
@@ -415,6 +420,28 @@ func (s *Service) Subscription(ctx context.Context, token, userAgent string) (vp
 		return vpn.Subscription{}, err
 	}
 	return sub, nil
+}
+
+func (s *Service) accessibleFor(ctx context.Context, target *User) (*organization.Organization, error) {
+	if target.Status != StatusActive && target.Status != StatusInvited {
+		return nil, apperr.ErrForbidden
+	}
+
+	org, err := s.organizations.GetByID(ctx, target.OrganizationID)
+	if err != nil {
+		return nil, notFoundOr(err)
+	}
+	if !org.Active(time.Now().UTC()) {
+		return nil, apperr.ErrForbidden
+	}
+	if !target.Provisioned() {
+		return nil, apperr.ErrSubscriptionNotReady
+	}
+	return org, nil
+}
+
+func welcomeKey(target *User) string {
+	return fmt.Sprintf("welcome:%s:%d", target.ID, target.UpdatedAt.UnixMilli())
 }
 
 func (s *Service) UserProvisioned(ctx context.Context, id string) error {
@@ -434,7 +461,7 @@ func (s *Service) UserProvisioned(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return s.sendSubscription(ctx, target, org.Name)
+	return s.sendSubscription(ctx, target, org.Name, welcomeKey(target))
 }
 
 func (s *Service) SubscriptionURL(target *User) string {
@@ -452,19 +479,26 @@ func (s *Service) RecountSeats(ctx context.Context) error {
 
 	now := time.Now().UTC()
 	for i := range orgs {
+		was := orgs[i].SeatsUsed
+
 		count, err := s.store.CountActive(ctx, orgs[i].ID)
 		if err != nil {
 			return err
 		}
-		if int(count) == orgs[i].SeatsUsed {
+		if int(count) == was {
+			continue
+		}
+
+		fixed, err := s.organizations.FixSeatsUsed(ctx, orgs[i].ID, was, int(count), now)
+		if err != nil {
+			return err
+		}
+		if !fixed {
 			continue
 		}
 
 		slog.Warn("seats counter drifted",
-			"organization_id", orgs[i].ID, "was", orgs[i].SeatsUsed, "now", count)
-		if err := s.organizations.SetSeatsUsed(ctx, orgs[i].ID, int(count), now); err != nil {
-			return err
-		}
+			"organization_id", orgs[i].ID, "was", was, "now", count)
 	}
 	return nil
 }
@@ -537,11 +571,17 @@ func (s *Service) sendInvite(ctx context.Context, target, inviter *User, organiz
 		return err
 	}
 
-	s.sendAsync(target.Email, "Приглашение в организацию", body)
+	s.sendAsync(mailer.Message{
+		To:      target.Email,
+		Subject: "Приглашение в организацию",
+		HTML:    body,
+	})
 	return nil
 }
 
-func (s *Service) sendSubscription(ctx context.Context, target *User, organizationName string) error {
+func (s *Service) sendSubscription(ctx context.Context, target *User,
+	organizationName, idempotencyKey string) error {
+
 	body, err := RenderSubscriptionEmail(SubscriptionEmailData{
 		Name:             target.Name,
 		OrganizationName: organizationName,
@@ -552,7 +592,13 @@ func (s *Service) sendSubscription(ctx context.Context, target *User, organizati
 		return err
 	}
 
-	if err := s.send(ctx, target.Email, "Доступ к VPN компании", body); err != nil {
+	err = s.send(ctx, mailer.Message{
+		To:             target.Email,
+		Subject:        "Доступ к VPN компании",
+		HTML:           body,
+		IdempotencyKey: idempotencyKey,
+	})
+	if err != nil {
 		return err
 	}
 	return s.store.MarkWelcomeSent(ctx, target.ID, time.Now().UTC())
@@ -603,6 +649,9 @@ func (s *Service) ChangeRole(ctx context.Context, actor *User, id string, role R
 	}
 	if target.Status == StatusRemoved {
 		return nil, apperr.ErrNotFound
+	}
+	if target.Status == StatusSuspended {
+		return nil, apperr.Invalid("unsuspend the user before changing the role")
 	}
 	if target.Role == role {
 		return target, nil

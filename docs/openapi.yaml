@@ -831,6 +831,9 @@ paths:
 
         Роль владельца сменить нельзя, повысить кого-то до владельца — тоже.
         Установка той же роли ничего не делает и писем не шлёт.
+
+        Заблокированному роль не меняют: и повышение, и понижение включили бы
+        его обратно — снимите блокировку через `PATCH /users/{id}` осознанно.
       parameters:
         - $ref: "#/components/parameters/ObjectID"
       requestBody:
@@ -899,32 +902,6 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
-  /api/v1/vpn/inbounds:
-    get:
-      tags: [vpn]
-      summary: Точки входа, заведённые в панели
-      description: |
-        Что на самом деле есть в Remnawave. По этому списку заводятся локации:
-        теги берутся отсюда, а не из головы — опечатка в теге даёт пустой сквад
-        и доступ в никуда.
-
-        `used_by` показывает, в каких локациях каталога тег уже используется:
-        пустой список означает, что регион ещё не заведён. Требует право
-        `manage_servers`.
-      responses:
-        "200":
-          description: Список точек входа
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  inbounds:
-                    items: { $ref: "#/components/schemas/Inbound" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "503": { $ref: "#/components/responses/IntegrationDisabled" }
-
   /api/v1/organization:
     patch:
       tags: [auth]
@@ -952,8 +929,9 @@ paths:
       tags: [vpn]
       summary: Серверы для интерфейса
       description: |
-        Список для показа людям: только название и статус. Всё остальное —
-        адреса, заметки, связь с панелью — остаётся в `/api/v1/vpn/servers`.
+        Список для показа людям: только название и статус. Адреса, порты,
+        заметки оператора и связь с нодой панели наружу не отдаются вовсе:
+        каталог правится напрямую в коллекции `servers`, ручек для этого нет.
 
         Показываются серверы в статусах `active` и `maintenance`. `standby`
         и `retired` не выводятся: холодный резерв и выведенная навсегда машина
@@ -983,108 +961,6 @@ paths:
                     type: array
                     items: { $ref: "#/components/schemas/ServerPublic" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-
-  /api/v1/vpn/servers:
-    get:
-      tags: [vpn]
-      summary: Серверы целиком
-      description: |
-        Всё, что известно о серверах: адреса, связь с панелью, заметка
-        оператора, причина текущего health и последние ответы внешних
-        проверяющих по регионам. Не показывайте это людям вне вашей команды.
-      responses:
-        "200":
-          description: Серверы
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  servers:
-                    type: array
-                    items: { $ref: "#/components/schemas/Server" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-
-    put:
-      tags: [vpn]
-      summary: Завести или изменить сервер
-      description: |
-        `code` — естественный ключ, он же имя ноды в панели: повторный вызов
-        с тем же кодом обновляет запись, а не создаёт вторую. По этому имени
-        проверка находит ноду, если `rw_node_uuid` ещё не проставлен, и
-        запоминает его сама.
-
-        `admin_status` обязателен при создании и необязателен при изменении.
-        Значения по умолчанию тут нет намеренно: и «сразу отдавать клиентам»,
-        и «положить в резерв» — решения, которые должен принять человек.
-
-        Поля, которых нет в запросе, остаются как были.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/ServerUpsert" }
-      responses:
-        "200":
-          description: Сервер сохранён
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Server" }
-        "400": { $ref: "#/components/responses/ValidationError" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-
-  /api/v1/vpn/servers/{code}:
-    patch:
-      tags: [vpn]
-      summary: Сменить решение по серверу
-      description: |
-        Меняет `admin_status` и заметку — то, что ставится руками. `health`
-        этой ручкой не трогается: его пишут проверки, и попытка выставить его
-        вручную сделала бы наблюдаемое состояние ненаблюдаемым.
-
-        Время смены записывается в `admin_changed_at`.
-      parameters:
-        - name: code
-          in: path
-          required: true
-          schema: { type: string, example: kz1 }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/ServerAdminStatus" }
-      responses:
-        "200":
-          description: Сервер обновлён
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Server" }
-        "400": { $ref: "#/components/responses/ValidationError" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-
-    delete:
-      tags: [vpn]
-      summary: Убрать сервер из каталога
-      description: |
-        Удаляет только нашу запись. Нода в панели, профили и хосты не трогаются:
-        их изменение перезапускает Xray и рвёт живые сессии.
-
-        Для машины, выведенной навсегда, обычно нужен не этот вызов, а
-        `admin_status: retired` — так остаётся история.
-      parameters:
-        - name: code
-          in: path
-          required: true
-          schema: { type: string, example: kz1 }
-      responses:
-        "204": { description: Сервер удалён }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
 
   /api/v1/probes/targets:
     get:
@@ -1337,6 +1213,16 @@ components:
         members: { type: integer }
         members_provisioned: { type: integer }
         members_pending: { type: integer, description: Сколько ещё в очереди на сверку }
+        members_failed:
+          type: integer
+          description: |
+            Люди, которых сверка пыталась завести и не смогла. Причина —
+            в `sync_error`. Отметка снимается при первом успешном проходе.
+        sync_error:
+          type: string
+          description: |
+            Причина последнего отказа сверки. Пусто, когда отказов нет —
+            за этим полем больше не нужно ходить в логи.
         welcome_pending:
           type: integer
           description: |
@@ -1347,16 +1233,6 @@ components:
           description: Что делать дальше. Пусто, если всё в порядке.
           example: "интеграция выключена: задайте REMNAWAVE_URL и REMNAWAVE_TOKEN и перезапустите сервис"
 
-    Inbound:
-      type: object
-      properties:
-        tag: { type: string, example: VLESS_PL }
-        type: { type: string, example: vless }
-        port: { type: integer, example: 443 }
-        profile: { type: string, description: UUID профиля конфигурации }
-        used_by:
-          items: { type: string }
-          description: Коды локаций каталога, где тег уже используется.
 
     Connection:
       type: object
@@ -1654,117 +1530,9 @@ components:
             Одно значение для интерфейса, собранное из `admin_status` и `health`.
           example: available
 
-    ServerProbe:
-      type: object
-      description: Последний ответ внешнего проверяющего из одного региона.
-      properties:
-        region: { type: string, example: ru-msk }
-        reachable: { type: boolean, example: false }
-        latency_ms: { type: integer, example: 42 }
-        error:
-          type: string
-          description: Текст ошибки от проверяющего, обрезается до 200 символов.
-          example: "dial tcp: i/o timeout"
-        checked_at: { type: string, format: date-time }
 
-    Server:
-      type: object
-      properties:
-        id: { type: string, example: 665f1e2a9c1d4b0012a3f7e1 }
-        code:
-          type: string
-          description: Ключ записи и имя ноды в панели.
-          example: kz1
-        name: { type: string, example: Казахстан 1 }
-        provider: { type: string, example: hetzner }
-        domain: { type: string, example: kz1.example.ru }
-        public_ip: { type: string, example: 1.2.3.4 }
-        node_port: { type: integer, example: 41337 }
-        admin_status:
-          type: string
-          enum: [active, maintenance, standby, retired]
-          description: |
-            Решение оператора, меняется только руками.
 
-            - `active` — в работе, отдаётся клиентам
-            - `maintenance` — выведена, из подписок убрана
-            - `standby` — холодный резерв
-            - `retired` — выведена навсегда; проверки её не трогают
-          example: active
-        admin_note:
-          type: string
-          description: Заметка оператора. Наружу не отдаётся.
-          example: меняем IP после бана
-        admin_changed_at: { type: string, format: date-time }
-        health:
-          type: string
-          enum: [up, degraded, down, unknown]
-          description: |
-            Наблюдаемое состояние, пишут проверки. Руками не меняется.
 
-            - `up` — панель говорит, что нода подключена
-            - `degraded` — панель зелёная, но внешний проверяющий не подключился
-            - `down` — нода не отвечает панели, выключена в ней или её там нет
-            - `unknown` — панель недоступна, данных нет
-          example: up
-        health_reason:
-          type: string
-          description: |
-            Почему health такой. Пусто при `up`. Ради этого поля не приходится
-            лезть в логи, когда сервер молча перестал работать.
-          example: "панель видит ноду, но чекеры не подключаются: ru-msk"
-        health_checked_at: { type: string, format: date-time }
-        status:
-          type: string
-          enum: [available, degraded, maintenance, unavailable, unknown]
-          description: То же, что отдаётся в `/api/v1/servers`.
-        rw_node_uuid:
-          type: string
-          description: |
-            Связь с нодой панели. Можно не задавать: проверка найдёт ноду
-            по имени, совпадающему с `code`, и проставит его сама.
-        config_profile: { type: string, example: prod-kz }
-        probes:
-          type: array
-          description: По одному последнему ответу на регион.
-          items: { $ref: "#/components/schemas/ServerProbe" }
-        created_at: { type: string, format: date-time }
-        updated_at: { type: string, format: date-time }
-
-    ServerUpsert:
-      type: object
-      required: [code]
-      properties:
-        code:
-          type: string
-          description: "2–32 символа: строчные буквы, цифры и дефис."
-          example: kz1
-        name: { type: string, example: Казахстан 1 }
-        provider: { type: string, example: hetzner }
-        domain: { type: string, example: kz1.example.ru }
-        public_ip: { type: string, example: 1.2.3.4 }
-        node_port: { type: integer, minimum: 1, maximum: 65535, example: 41337 }
-        admin_status:
-          type: string
-          enum: [active, maintenance, standby, retired]
-          description: Обязателен при создании.
-          example: standby
-        admin_note: { type: string, example: меняем IP после бана }
-        rw_node_uuid: { type: string }
-        config_profile: { type: string, example: prod-kz }
-
-    ServerAdminStatus:
-      type: object
-      required: [admin_status]
-      properties:
-        admin_status:
-          type: string
-          enum: [active, maintenance, standby, retired]
-          example: maintenance
-        admin_note:
-          type: string
-          description: Если поля нет в запросе, прежняя заметка сохраняется.
-          example: меняем IP после бана
 
     ProbeTarget:
       type: object

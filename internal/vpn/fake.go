@@ -23,7 +23,6 @@ type Fake struct {
 
 type fakeSquad struct {
 	UUID string
-	Tags []string
 }
 
 type fakeUser struct {
@@ -62,11 +61,11 @@ func (f *Fake) ResolveSquad(_ context.Context, ref string) (string, error) {
 	return "", fmt.Errorf("vpn: panel has no squad %q", ref)
 }
 
-func (f *Fake) AddSquad(name string, tags []string) string {
+func (f *Fake) AddSquad(name string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	squad := fakeSquad{UUID: uuid.NewString(), Tags: tags}
+	squad := fakeSquad{UUID: uuid.NewString()}
 	f.squads[name] = squad
 	return squad.UUID
 }
@@ -112,7 +111,7 @@ func (f *Fake) EnsureUser(_ context.Context, spec UserSpec) (User, error) {
 	return User{UUID: user.UUID, ShortUUID: user.ShortUUID}, nil
 }
 
-func (f *Fake) DeleteUser(_ context.Context, id string) error {
+func (f *Fake) DeleteUser(_ context.Context, id, _ string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -169,7 +168,7 @@ func (f *Fake) SetInbounds(inbounds []Inbound) {
 	f.inbounds = append([]Inbound(nil), inbounds...)
 }
 
-func (f *Fake) GetUsage(_ context.Context, id string) (Usage, error) {
+func (f *Fake) GetUsage(_ context.Context, id, _ string) (Usage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -180,7 +179,7 @@ func (f *Fake) GetUsage(_ context.Context, id string) (Usage, error) {
 
 	for _, user := range f.users {
 		if user.UUID == id {
-			return Usage{CounterBytes: user.Counter, Status: "ACTIVE"}, nil
+			return Usage{CounterBytes: user.Counter}, nil
 		}
 	}
 	return Usage{}, ErrNotFound
@@ -225,13 +224,6 @@ func (f *Fake) UserEnabled(username string) (bool, bool) {
 
 	user, ok := f.users[username]
 	return user.Enabled, ok
-}
-
-func (f *Fake) SquadTags(name string) []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	return append([]string(nil), f.squads[name].Tags...)
 }
 
 func (f *Fake) CallCount(name string) int {

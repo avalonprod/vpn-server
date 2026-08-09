@@ -105,7 +105,7 @@ func (c *client) call(ctx context.Context, method, path string, body, out any) e
 			return err
 		}
 		slog.Warn("remnawave call failed, retrying",
-			"method", method, "path", path, "attempt", attempt+1, "error", err)
+			"method", method, "path", safePath(path), "attempt", attempt+1, "error", err)
 	}
 	return last
 }
@@ -129,7 +129,7 @@ func (c *client) attempt(ctx context.Context, method, path string, payload []byt
 
 	res, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("vpn: %s %s: %w: %v", method, path, ErrUnavailable, networkReason(err))
+		return fmt.Errorf("vpn: %s %s: %w: %v", method, safePath(path), ErrUnavailable, networkReason(err))
 	}
 	defer drainAndClose(res.Body)
 
@@ -142,14 +142,14 @@ func (c *client) attempt(ctx context.Context, method, path string, payload []byt
 
 	var wrapper json.RawMessage
 	if err := json.NewDecoder(res.Body).Decode(&envelope[*json.RawMessage]{Response: &wrapper}); err != nil {
-		return fmt.Errorf("vpn: %s %s: decode response: %w", method, path, err)
+		return fmt.Errorf("vpn: %s %s: decode response: %w", method, safePath(path), err)
 	}
 	if len(wrapper) == 0 {
-		return fmt.Errorf("vpn: %s %s: response is empty", method, path)
+		return fmt.Errorf("vpn: %s %s: response is empty", method, safePath(path))
 	}
 
 	if err := json.Unmarshal(wrapper, out); err != nil {
-		return fmt.Errorf("vpn: %s %s: decode response: %w", method, path, err)
+		return fmt.Errorf("vpn: %s %s: decode response: %w", method, safePath(path), err)
 	}
 	return nil
 }
@@ -176,7 +176,7 @@ func (c *client) raw(ctx context.Context, path string) ([]byte, string, error) {
 
 		res, err := c.http.Do(req)
 		if err != nil {
-			last = fmt.Errorf("vpn: GET %s: %w: %v", path, ErrUnavailable, err)
+			last = fmt.Errorf("vpn: GET %s: %w: %v", safePath(path), ErrUnavailable, err)
 			if ctx.Err() != nil {
 				return nil, "", last
 			}
@@ -197,7 +197,7 @@ func (c *client) raw(ctx context.Context, path string) ([]byte, string, error) {
 		drainAndClose(res.Body)
 
 		if err != nil {
-			return nil, "", fmt.Errorf("vpn: GET %s: read body: %w", path, err)
+			return nil, "", fmt.Errorf("vpn: GET %s: read body: %w", safePath(path), err)
 		}
 		return body, contentType, nil
 	}
@@ -217,14 +217,14 @@ func (c *client) errorFrom(method, path string, res *http.Response) error {
 
 	err := &apiError{
 		Method:  method,
-		Path:    path,
+		Path:    safePath(path),
 		Status:  res.StatusCode,
 		Message: messageFrom(body),
 	}
 
 	if res.StatusCode != http.StatusNotFound {
 		slog.Warn("remnawave returned an error",
-			"method", method, "path", path, "status", res.StatusCode,
+			"method", method, "path", err.Path, "status", res.StatusCode,
 			"body", truncate(string(body)))
 	}
 	return err
@@ -284,6 +284,22 @@ func sleep(ctx context.Context, delay time.Duration) error {
 func drainAndClose(body io.ReadCloser) {
 	_, _ = io.Copy(io.Discard, io.LimitReader(body, maxErrorBody))
 	_ = body.Close()
+}
+
+func safePath(path string) string {
+	base, query, hasQuery := strings.Cut(path, "?")
+
+	switch {
+	case strings.HasPrefix(base, "/api/sub/"):
+		base = "/api/sub/***"
+	case strings.HasPrefix(base, "/api/users/") && !strings.HasPrefix(base, "/api/users/by-username/"):
+		base = "/api/users/***"
+	}
+
+	if hasQuery {
+		return base + "?" + query
+	}
+	return base
 }
 
 func truncate(value string) string {

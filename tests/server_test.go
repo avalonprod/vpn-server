@@ -2,10 +2,12 @@ package tests
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/spaceszone/vpn-server/internal/server"
+	"github.com/spaceszone/vpn-server/internal/storage"
 	"github.com/spaceszone/vpn-server/internal/vpn"
 )
 
@@ -43,28 +45,33 @@ func newFleet(t *testing.T) *fleet {
 func (f *fleet) add(t *testing.T, code string, status server.AdminStatus) {
 	t.Helper()
 
-	if _, err := f.service.Upsert(context.Background(), server.UpsertReq{
-		Code:        code,
-		Name:        "Сервер " + code,
-		AdminStatus: &status,
-		NodePort:    intp(41337),
-		Domain:      code + ".example.ru",
+	now := time.Now().UTC()
+	if err := f.store.Create(context.Background(), &server.Server{
+		ID:             storage.NewID(),
+		Code:           code,
+		Name:           "Сервер " + code,
+		Domain:         code + ".example.ru",
+		NodePort:       41337,
+		AdminStatus:    status,
+		AdminChangedAt: &now,
+		Health:         server.HealthUnknown,
+		HealthReason:   "проверка ещё не выполнялась",
+		CreatedAt:      now,
+		UpdatedAt:      now,
 	}); err != nil {
 		t.Fatalf("создание %s: %v", code, err)
 	}
 }
 
-func (f *fleet) get(t *testing.T, code string) *server.Response {
+func (f *fleet) get(t *testing.T, code string) *server.Server {
 	t.Helper()
 
-	got, err := f.service.Get(context.Background(), code)
+	got, err := f.store.GetByCode(context.Background(), code)
 	if err != nil {
 		t.Fatalf("чтение %s: %v", code, err)
 	}
 	return got
 }
-
-func intp(v int) *int { return &v }
 
 func TestHealthFollowsPanel(t *testing.T) {
 	ctx := context.Background()
@@ -80,8 +87,8 @@ func TestHealthFollowsPanel(t *testing.T) {
 		}
 
 		got := f.get(t, "kz1")
-		if got.Health != server.HealthUp || got.Status != server.StatusAvailable {
-			t.Fatalf("health=%s status=%s, ждали up/available", got.Health, got.Status)
+		if got.Health != server.HealthUp || got.Status() != server.StatusAvailable {
+			t.Fatalf("health=%s status=%s, ждали up/available", got.Health, got.Status())
 		}
 		if got.NodeUUID != "node-kz1" {
 			t.Fatalf("нода не связалась по имени: %q", got.NodeUUID)
@@ -97,8 +104,8 @@ func TestHealthFollowsPanel(t *testing.T) {
 		}
 
 		got := f.get(t, "kz1")
-		if got.Health != server.HealthDown || got.Status != server.StatusUnavailable {
-			t.Fatalf("health=%s status=%s, ждали down/unavailable", got.Health, got.Status)
+		if got.Health != server.HealthDown || got.Status() != server.StatusUnavailable {
+			t.Fatalf("health=%s status=%s, ждали down/unavailable", got.Health, got.Status())
 		}
 		if got.HealthReason == "" {
 			t.Fatal("причина не записана: без неё отказ снова становится молчаливым")
@@ -170,8 +177,8 @@ func TestExternalProbeMakesServerDegraded(t *testing.T) {
 	}
 
 	got := f.get(t, "kz1")
-	if got.Health != server.HealthDegraded || got.Status != server.StatusDegraded {
-		t.Fatalf("health=%s status=%s, ждали degraded", got.Health, got.Status)
+	if got.Health != server.HealthDegraded || got.Status() != server.StatusDegraded {
+		t.Fatalf("health=%s status=%s, ждали degraded", got.Health, got.Status())
 	}
 	if len(got.Probes) != 1 || got.Probes[0].Region != "ru-msk" {
 		t.Fatalf("отчёт региона не сохранился: %+v", got.Probes)
@@ -198,35 +205,40 @@ func TestExternalProbeMakesServerDegraded(t *testing.T) {
 func TestAdminStatusOverridesHealth(t *testing.T) {
 	ctx := context.Background()
 	f := newFleet(t)
-	f.add(t, "kz1", server.AdminActive)
+	f.add(t, "kz1", server.AdminMaintenance)
 	f.add(t, "kz2", server.AdminStandby)
+	f.add(t, "kz3", server.AdminActive)
 
 	f.provider.SetNodes([]vpn.Node{
 		{UUID: "node-kz1", Name: "kz1", Connected: boolp(true), XrayRunning: boolp(true)},
 		{UUID: "node-kz2", Name: "kz2", Connected: boolp(true), XrayRunning: boolp(true)},
+		{UUID: "node-kz3", Name: "kz3", Connected: boolp(true), XrayRunning: boolp(true)},
 	})
 	if err := f.checker.RunOnce(ctx); err != nil {
 		t.Fatalf("проверка: %v", err)
 	}
 
-	if got := f.get(t, "kz2"); got.Health != server.HealthUp || got.Status != server.StatusUnavailable {
-		t.Fatalf("резерв: health=%s status=%s, ждали up/unavailable", got.Health, got.Status)
+	cases := []struct {
+		code   string
+		status server.Status
+	}{
+		{"kz1", server.StatusMaintenance},
+		{"kz2", server.StatusUnavailable},
+		{"kz3", server.StatusAvailable},
 	}
 
-	updated, err := f.service.SetAdminStatus(ctx, "kz1", server.AdminStatusReq{
-		AdminStatus: server.AdminMaintenance,
-	})
-	if err != nil {
-		t.Fatalf("смена статуса: %v", err)
-	}
-	if updated.Status != server.StatusMaintenance {
-		t.Fatalf("status=%s, ждали maintenance: решение оператора старше health", updated.Status)
-	}
-	if updated.Health != server.HealthUp {
-		t.Fatalf("health=%s: смена admin_status не должна трогать наблюдаемое состояние", updated.Health)
-	}
-	if updated.AdminChangedAt == nil {
-		t.Fatal("время смены решения не записано")
+	for _, c := range cases {
+		got := f.get(t, c.code)
+		if got.Health != server.HealthUp {
+			t.Fatalf("%s: health=%s, панель видит ноду живой", c.code, got.Health)
+		}
+		if got.Status() != c.status {
+			t.Fatalf("%s: итог %s, ждали %s — решение оператора старше наблюдения",
+				c.code, got.Status(), c.status)
+		}
+		if got.AdminStatus != f.get(t, c.code).AdminStatus {
+			t.Fatalf("%s: проверка здоровья не должна трогать решение оператора", c.code)
+		}
 	}
 }
 
@@ -237,14 +249,6 @@ func TestClientsSeeOnlyNameAndStatus(t *testing.T) {
 	f.add(t, "kz2", server.AdminMaintenance)
 	f.add(t, "kz3", server.AdminStandby)
 	f.add(t, "kz4", server.AdminRetired)
-
-	note := "меняем IP после бана"
-	if _, err := f.service.SetAdminStatus(ctx, "kz1", server.AdminStatusReq{
-		AdminStatus: server.AdminActive,
-		AdminNote:   &note,
-	}); err != nil {
-		t.Fatalf("заметка: %v", err)
-	}
 
 	public, err := f.service.ListForClients(ctx)
 	if err != nil {
@@ -259,12 +263,12 @@ func TestClientsSeeOnlyNameAndStatus(t *testing.T) {
 		}
 	}
 
-	all, err := f.service.List(ctx)
+	all, err := f.store.List(ctx)
 	if err != nil {
 		t.Fatalf("полный список: %v", err)
 	}
 	if len(all) != 4 {
-		t.Fatalf("оператору видно %d, ждали 4", len(all))
+		t.Fatalf("в каталоге %d документов, ждали 4: клиенту показывается не всё", len(all))
 	}
 }
 
@@ -292,48 +296,54 @@ func TestRetiredServerIsNotProbed(t *testing.T) {
 	}
 }
 
-func TestServerCodeAndStatusAreValidated(t *testing.T) {
-	ctx := context.Background()
-	f := newFleet(t)
-
-	active := server.AdminActive
-	bad := server.AdminStatus("broken")
-
+func TestBrokenServerDocumentIsReported(t *testing.T) {
 	cases := []struct {
 		name string
-		req  server.UpsertReq
+		srv  server.Server
+		want string
 	}{
-		{"код с точкой", server.UpsertReq{Code: "kz.1", AdminStatus: &active}},
-		{"код в один символ", server.UpsertReq{Code: "k", AdminStatus: &active}},
-		{"статуса нет при создании", server.UpsertReq{Code: "kz2"}},
-		{"неизвестный статус", server.UpsertReq{Code: "kz3", AdminStatus: &bad}},
-		{"порт за границей", server.UpsertReq{Code: "kz4", AdminStatus: &active, NodePort: intp(70000)}},
-		{"адрес не адрес", server.UpsertReq{Code: "kz5", AdminStatus: &active, PublicIP: "1.2.3"}},
+		{"код с точкой", server.Server{Code: "kz.1", AdminStatus: server.AdminActive}, "code"},
+		{"код в один символ", server.Server{Code: "k", AdminStatus: server.AdminActive}, "code"},
+		{"статуса нет", server.Server{Code: "kz1"}, "admin_status"},
+		{"неизвестный статус", server.Server{Code: "kz1", AdminStatus: "broken"}, "admin_status"},
+		{"порт за границей", server.Server{Code: "kz1", AdminStatus: server.AdminActive, NodePort: 70000}, "node_port"},
+		{"адрес не адрес", server.Server{Code: "kz1", AdminStatus: server.AdminActive, PublicIP: "1.2.3"}, "public_ip"},
+		{"домен не домен", server.Server{Code: "kz1", AdminStatus: server.AdminActive, Domain: "не хост"}, "domain"},
+		{"точка в регионе", server.Server{
+			Code: "kz1", AdminStatus: server.AdminActive, Domain: "kz1.example.ru", NodePort: 41337,
+			Probes: []server.Probe{{Region: "ru.msk"}},
+		}, "probes"},
 	}
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if _, err := f.service.Upsert(ctx, c.req); err == nil {
-				t.Fatal("ждали отказ")
+			problems := c.srv.Problems()
+			if len(problems) == 0 {
+				t.Fatal("сломанный документ обязан быть виден в api -doctor")
+			}
+			if !strings.Contains(strings.Join(problems, " "), c.want) {
+				t.Fatalf("в жалобах нет %q: %v", c.want, problems)
 			}
 		})
 	}
 
-	if _, err := f.service.SaveReport(ctx, server.ReportReq{
+	good := server.Server{
+		Code: "kz1", Name: "Казахстан", AdminStatus: server.AdminActive,
+		Domain: "kz1.example.ru", NodePort: 41337,
+	}
+	if problems := good.Problems(); len(problems) != 0 {
+		t.Fatalf("исправный документ не должен вызывать жалоб: %v", problems)
+	}
+}
+
+func TestProbeReportRejectsRegionThatBreaksTheDocument(t *testing.T) {
+	f := newFleet(t)
+	f.add(t, "kz1", server.AdminActive)
+
+	if _, err := f.service.SaveReport(context.Background(), server.ReportReq{
 		Region:  "ru.msk",
 		Results: []server.ProbeResult{{Code: "kz1"}},
 	}); err == nil {
 		t.Fatal("точка в регионе ломает ключ в документе, её нельзя пропускать")
-	}
-
-	saved, err := f.service.Upsert(ctx, server.UpsertReq{Code: "KZ1", AdminStatus: &active})
-	if err != nil {
-		t.Fatalf("код с заглавными: %v", err)
-	}
-	if saved.Code != "kz1" {
-		t.Fatalf("код сохранён как %q: регистр должен приводиться, а не отвергаться", saved.Code)
-	}
-	if saved.Name != "kz1" {
-		t.Fatalf("название %q: без явного имени показываем код", saved.Name)
 	}
 }

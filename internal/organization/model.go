@@ -10,14 +10,6 @@ const (
 	StatusClosed    Status = "closed"
 )
 
-func (s Status) Valid() bool {
-	switch s {
-	case StatusActive, StatusSuspended, StatusClosed:
-		return true
-	}
-	return false
-}
-
 type Organization struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`

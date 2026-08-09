@@ -23,9 +23,6 @@ type inboundDTO struct {
 type nodeDTO struct {
 	UUID              string    `json:"uuid"`
 	Name              string    `json:"name"`
-	Address           string    `json:"address"`
-	Port              flexInt   `json:"port"`
-	CountryCode       string    `json:"countryCode"`
 	IsDisabled        *flexBool `json:"isDisabled"`
 	IsConnected       *flexBool `json:"isConnected"`
 	IsXrayRunning     *flexBool `json:"isXrayRunning"`

@@ -4,8 +4,6 @@ import (
 	"crypto/subtle"
 	"net/http"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/spaceszone/vpn-server/internal/apperr"
 	"github.com/spaceszone/vpn-server/internal/server"
 )
@@ -17,69 +15,6 @@ func (a *API) listServers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"servers": servers})
-}
-
-func (a *API) listAllServers(w http.ResponseWriter, r *http.Request) {
-	if !a.catalogEditor(w, r) {
-		return
-	}
-
-	servers, err := a.servers.List(r.Context())
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"servers": servers})
-}
-
-func (a *API) upsertServer(w http.ResponseWriter, r *http.Request) {
-	if !a.catalogEditor(w, r) {
-		return
-	}
-
-	var in server.UpsertReq
-	if err := decodeJSON(r, &in); err != nil {
-		writeError(w, err)
-		return
-	}
-
-	saved, err := a.servers.Upsert(r.Context(), in)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, saved)
-}
-
-func (a *API) setServerStatus(w http.ResponseWriter, r *http.Request) {
-	if !a.catalogEditor(w, r) {
-		return
-	}
-
-	var in server.AdminStatusReq
-	if err := decodeJSON(r, &in); err != nil {
-		writeError(w, err)
-		return
-	}
-
-	updated, err := a.servers.SetAdminStatus(r.Context(), chi.URLParam(r, "code"), in)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, updated)
-}
-
-func (a *API) deleteServer(w http.ResponseWriter, r *http.Request) {
-	if !a.catalogEditor(w, r) {
-		return
-	}
-
-	if err := a.servers.Delete(r.Context(), chi.URLParam(r, "code")); err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusNoContent, nil)
 }
 
 func (a *API) probeTargets(w http.ResponseWriter, r *http.Request) {

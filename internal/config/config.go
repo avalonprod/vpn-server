@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/mail"
 	"net/url"
 	"os"
 	"strconv"
@@ -102,7 +103,6 @@ type Config struct {
 	SubscriptionURL string
 	ResendCooldown  time.Duration
 	ActivityTTL     time.Duration
-	DefaultCurrency string
 	ProbeToken      string
 }
 
@@ -175,7 +175,6 @@ func Load() (*Config, error) {
 		SubscriptionURL: strings.TrimRight(env("SUBSCRIPTION_PUBLIC_URL", ""), "/"),
 		ResendCooldown:  envDuration("VERIFICATION_RESEND_COOLDOWN", 2*time.Minute, fail),
 		ActivityTTL:     envDuration("ACTIVITY_TTL", 180*24*time.Hour, fail),
-		DefaultCurrency: strings.ToUpper(env("DEFAULT_CURRENCY", "USD")),
 		ProbeToken:      strings.TrimSpace(env("PROBE_TOKEN", "")),
 	}
 
@@ -251,6 +250,14 @@ func (c *Config) validate(fail *loadError) {
 	}
 	if c.IsProduction() && !c.HTTP.RateLimit {
 		fail.add("RATE_LIMIT_ENABLED must not be disabled in production")
+	}
+
+	if c.Email.APIKey != "" {
+		if c.Email.From == "" {
+			fail.add("EMAIL_FROM is required when RESEND_API_KEY is set")
+		} else if _, err := mail.ParseAddress(c.Email.From); err != nil {
+			fail.add("EMAIL_FROM must be an email address, got %q", c.Email.From)
+		}
 	}
 }
 

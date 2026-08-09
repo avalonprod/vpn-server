@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-var envReadByCode = regexp.MustCompile(`env(?:Int|Bool|Duration)?\("([A-Z][A-Z0-9_]+)"`)
+var envReadByCode = regexp.MustCompile(`env(?:List|Int|Bool|Duration)?\("([A-Z][A-Z0-9_]+)"`)
 
 var envInCompose = regexp.MustCompile(`(?m)^      ([A-Z][A-Z0-9_]+):`)
 

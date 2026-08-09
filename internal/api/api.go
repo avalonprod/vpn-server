@@ -72,7 +72,7 @@ func (a *API) Router() http.Handler {
 		r.Use(middleware.RealIP)
 	}
 	r.Use(requestLogger)
-	r.Use(middleware.Recoverer)
+	r.Use(recoverPanics)
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins: a.cfg.AllowedOrigins,
 		AllowedMethods: []string{http.MethodGet, http.MethodPost, http.MethodPut,
@@ -127,14 +127,7 @@ func (a *API) Router() http.Handler {
 			r.Get("/activity", a.listActivity)
 			r.Get("/servers", a.listServers)
 
-			r.Route("/vpn", func(r chi.Router) {
-				r.Get("/status", a.vpnStatus)
-				r.Get("/inbounds", a.listInbounds)
-				r.Get("/servers", a.listAllServers)
-				r.Put("/servers", a.upsertServer)
-				r.Patch("/servers/{code}", a.setServerStatus)
-				r.Delete("/servers/{code}", a.deleteServer)
-			})
+			r.Get("/vpn/status", a.vpnStatus)
 
 			r.Route("/users", func(r chi.Router) {
 				r.Get("/", a.listUsers)

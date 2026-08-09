@@ -129,7 +129,7 @@ func (s *SessionStore) DeleteByUser(ctx context.Context, userID string) error {
 	return nil
 }
 
-func (s *SessionStore) ListByAdmin(ctx context.Context, userID string, now time.Time) ([]Session, error) {
+func (s *SessionStore) ListByUser(ctx context.Context, userID string, now time.Time) ([]Session, error) {
 	parsed, err := storage.ObjectID(userID)
 	if err != nil {
 		return nil, err

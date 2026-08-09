@@ -17,6 +17,7 @@ import (
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/user"
 	"github.com/spaceszone/vpn-server/pkg/jwt"
+	"github.com/spaceszone/vpn-server/pkg/mailer"
 	"github.com/spaceszone/vpn-server/pkg/secret"
 )
 
@@ -25,10 +26,10 @@ type letterbox struct {
 	letters []string
 }
 
-func (b *letterbox) Send(_ context.Context, _, _, htmlBody string) error {
+func (b *letterbox) Send(_ context.Context, msg mailer.Message) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.letters = append(b.letters, htmlBody)
+	b.letters = append(b.letters, msg.HTML)
 	return nil
 }
 

@@ -23,8 +23,7 @@ const (
 )
 
 type Config struct {
-	Interval  time.Duration
-	Retention time.Duration
+	Interval time.Duration
 }
 
 type Store struct {
@@ -45,24 +44,44 @@ func NewStore(db *mongo.Database, retention time.Duration) *Store {
 }
 
 func (s *Store) EnsureIndexes(ctx context.Context) error {
-	names, err := s.db.ListCollectionNames(ctx, bson.M{"name": "usage_samples"})
+	specs, err := s.db.ListCollectionSpecifications(ctx, bson.M{"name": "usage_samples"})
 	if err != nil {
 		return fmt.Errorf("usage: list collections: %w", err)
 	}
 
-	if len(names) == 0 {
+	seconds := int64(s.retention.Seconds())
+
+	if len(specs) == 0 {
 		opts := options.CreateCollection().
 			SetTimeSeriesOptions(options.TimeSeries().
 				SetTimeField("taken_at").
 				SetMetaField("member_id").
 				SetGranularity("minutes")).
-			SetExpireAfterSeconds(int64(s.retention.Seconds()))
+			SetExpireAfterSeconds(seconds)
 
 		if err := s.db.CreateCollection(ctx, "usage_samples", opts); err != nil {
 			return fmt.Errorf("usage: create time series: %w", err)
 		}
+		return nil
 	}
 
+	if specs[0].Type != "timeseries" {
+		slog.Error("usage_samples is not a time series collection, "+
+			"drop the database and start again or samples will not expire",
+			"type", specs[0].Type)
+		return nil
+	}
+	return s.applyRetention(ctx, seconds)
+}
+
+func (s *Store) applyRetention(ctx context.Context, seconds int64) error {
+	err := s.db.RunCommand(ctx, bson.D{
+		{Key: "collMod", Value: "usage_samples"},
+		{Key: "expireAfterSeconds", Value: seconds},
+	}).Err()
+	if err != nil {
+		return fmt.Errorf("usage: set sample ttl: %w", err)
+	}
 	return nil
 }
 
@@ -148,7 +167,7 @@ func (c *Collector) RunOnce(ctx context.Context) error {
 }
 
 func (c *Collector) collect(ctx context.Context, m *user.User, now time.Time) error {
-	usage, err := c.provider.GetUsage(ctx, m.RemnawaveUUID)
+	usage, err := c.provider.GetUsage(ctx, m.RemnawaveUUID, m.RemnawaveShortUUID)
 	if errors.Is(err, vpn.ErrNotFound) {
 		return c.members.MarkDirty(ctx, m.ID, now)
 	}
@@ -158,10 +177,10 @@ func (c *Collector) collect(ctx context.Context, m *user.User, now time.Time) er
 
 	delta := Delta(usage.CounterBytes, m.LastCounterBytes)
 
-	if err := c.members.SetUsageCursor(ctx, m.ID, usage.CounterBytes, now); err != nil {
+	if err := c.store.InsertSample(ctx, m.ID, usage.CounterBytes, delta, now); err != nil {
 		return err
 	}
-	return c.store.InsertSample(ctx, m.ID, usage.CounterBytes, delta, now)
+	return c.members.SetUsageCursor(ctx, m.ID, usage.CounterBytes, now)
 }
 
 func Delta(current, previous int64) int64 {

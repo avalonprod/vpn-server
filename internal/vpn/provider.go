@@ -12,8 +12,6 @@ var ErrUnavailable = errors.New("vpn: provider unavailable")
 
 type Usage struct {
 	CounterBytes int64
-	Online       bool
-	Status       string
 }
 
 type UserSpec struct {
@@ -38,9 +36,6 @@ type Subscription struct {
 type Node struct {
 	UUID        string
 	Name        string
-	Address     string
-	Port        int
-	Country     string
 	Disabled    bool
 	Connected   *bool
 	XrayRunning *bool
@@ -48,11 +43,10 @@ type Node struct {
 }
 
 type Inbound struct {
-	Tag     string   `json:"tag"`
-	Type    string   `json:"type"`
-	Port    int      `json:"port,omitempty"`
-	Profile string   `json:"profile,omitempty"`
-	UsedBy  []string `json:"used_by"`
+	Tag     string
+	Type    string
+	Port    int
+	Profile string
 }
 
 type Provider interface {
@@ -60,8 +54,8 @@ type Provider interface {
 
 	EnsureUser(ctx context.Context, spec UserSpec) (User, error)
 
-	DeleteUser(ctx context.Context, uuid string) error
-	GetUsage(ctx context.Context, uuid string) (Usage, error)
+	DeleteUser(ctx context.Context, key, shortUUID string) error
+	GetUsage(ctx context.Context, key, shortUUID string) (Usage, error)
 
 	ListInbounds(ctx context.Context) ([]Inbound, error)
 

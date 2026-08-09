@@ -39,7 +39,6 @@ services:
       VERIFICATION_TTL: ${VERIFICATION_TTL:-2m}
       INVITE_TTL: ${INVITE_TTL:-72h}
       VERIFICATION_RESEND_COOLDOWN: ${VERIFICATION_RESEND_COOLDOWN:-2m}
-      DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-USD}
       # Явный список источников обязателен: в проде значения по умолчанию нет.
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS is required (list of origins or * to allow any)}
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}

@@ -59,6 +59,7 @@ func testDB(t *testing.T) *mongo.Database {
 }
 
 type rig struct {
+	db         *mongo.Database
 	orgs       *organization.Store
 	users      *user.Store
 	provider   *vpn.Fake
@@ -96,9 +97,10 @@ func newRig(t *testing.T, seats int) *rig {
 	}
 
 	provider := vpn.NewFake()
-	provider.AddSquad("main", nil)
+	provider.AddSquad("main")
 
 	return &rig{
+		db:       db,
 		orgs:     orgs,
 		users:    users,
 		provider: provider,

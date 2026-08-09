@@ -1,6 +1,10 @@
 package server
 
-import "time"
+import (
+	"fmt"
+	"net"
+	"time"
+)
 
 type AdminStatus string
 
@@ -27,14 +31,6 @@ const (
 	HealthDown     Health = "down"
 	HealthUnknown  Health = "unknown"
 )
-
-func (h Health) Valid() bool {
-	switch h {
-	case HealthUp, HealthDegraded, HealthDown, HealthUnknown:
-		return true
-	}
-	return false
-}
 
 type Status string
 
@@ -187,28 +183,49 @@ func (s *Server) Response() Response {
 	}
 }
 
+func (s *Server) Problems() []string {
+	var problems []string
+	add := func(format string, args ...any) {
+		problems = append(problems, fmt.Sprintf(format, args...))
+	}
+
+	if !codePattern.MatchString(s.Code) {
+		add("code %q: 2-32 символа из строчных букв, цифр и дефисов", s.Code)
+	}
+	if !s.AdminStatus.Valid() {
+		add("admin_status %q: ожидается active, maintenance, standby или retired", s.AdminStatus)
+	}
+	if len([]rune(s.Name)) > maxNameLength {
+		add("name длиннее %d символов", maxNameLength)
+	}
+	if len([]rune(s.AdminNote)) > maxNoteLength {
+		add("admin_note длиннее %d символов", maxNoteLength)
+	}
+	if s.Domain != "" && !hostPattern.MatchString(s.Domain) {
+		add("domain %q не похож на имя хоста", s.Domain)
+	}
+	if s.PublicIP != "" && net.ParseIP(s.PublicIP) == nil {
+		add("public_ip %q не разбирается как адрес", s.PublicIP)
+	}
+	if s.NodePort < 0 || s.NodePort > 65535 {
+		add("node_port %d вне диапазона 1-65535", s.NodePort)
+	}
+	if s.host() == "" || s.NodePort == 0 {
+		add("нет domain/public_ip или node_port: внешние проверяющие этот сервер не увидят")
+	}
+
+	for _, probe := range s.Probes {
+		if !codePattern.MatchString(probe.Region) {
+			add("probes.%s: имя региона сломает документ", probe.Region)
+		}
+	}
+	return problems
+}
+
 type Target struct {
 	Code string `json:"code"`
 	Host string `json:"host"`
 	Port int    `json:"port"`
-}
-
-type UpsertReq struct {
-	Code          string       `json:"code"`
-	Name          string       `json:"name"`
-	Provider      string       `json:"provider"`
-	Domain        string       `json:"domain"`
-	PublicIP      string       `json:"public_ip"`
-	NodePort      *int         `json:"node_port"`
-	AdminStatus   *AdminStatus `json:"admin_status"`
-	AdminNote     *string      `json:"admin_note"`
-	NodeUUID      *string      `json:"rw_node_uuid"`
-	ConfigProfile *string      `json:"config_profile"`
-}
-
-type AdminStatusReq struct {
-	AdminStatus AdminStatus `json:"admin_status"`
-	AdminNote   *string     `json:"admin_note"`
 }
 
 type ProbeResult struct {

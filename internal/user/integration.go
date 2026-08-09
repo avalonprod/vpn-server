@@ -3,9 +3,6 @@ package user
 import (
 	"context"
 	"time"
-
-	"github.com/spaceszone/vpn-server/internal/apperr"
-	"github.com/spaceszone/vpn-server/internal/vpn"
 )
 
 type IntegrationStatus struct {
@@ -20,7 +17,10 @@ type IntegrationStatus struct {
 	Members            int64 `json:"members"`
 	MembersProvisioned int64 `json:"members_provisioned"`
 	MembersPending     int64 `json:"members_pending"`
+	MembersFailed      int64 `json:"members_failed"`
 	WelcomePending     int64 `json:"welcome_pending"`
+
+	SyncError string `json:"sync_error,omitempty"`
 
 	Hint string `json:"hint,omitempty"`
 }
@@ -43,6 +43,13 @@ func (s *Service) IntegrationStatus(ctx context.Context, orgID string) (Integrat
 	status.Members = total
 	status.MembersProvisioned = provisioned
 	status.MembersPending = total - provisioned
+
+	failed, reason, err := s.store.SyncFailures(ctx, orgID)
+	if err != nil {
+		return IntegrationStatus{}, err
+	}
+	status.MembersFailed = failed
+	status.SyncError = reason
 
 	awaiting, err := s.store.CountAwaitingWelcome(ctx, orgID)
 	if err != nil {
@@ -89,6 +96,8 @@ func hintFor(s IntegrationStatus) string {
 		return "сквад из REMNAWAVE_SQUAD не найден в панели: " + s.Error
 	case len(s.InboundTags) == 0:
 		return "в панели нет ни одного инбаунда: заведите их в профилях конфигурации Remnawave"
+	case s.MembersFailed > 0:
+		return "сверка не может завести часть людей в панели: " + s.SyncError
 	case s.MembersPending > 0:
 		return "часть сотрудников ещё не заведена в панели, сверка их подхватит"
 	case s.WelcomePending > 0:
@@ -96,11 +105,4 @@ func hintFor(s IntegrationStatus) string {
 	default:
 		return ""
 	}
-}
-
-func (s *Service) Inbounds(ctx context.Context) ([]vpn.Inbound, error) {
-	if s.provider == nil {
-		return nil, apperr.ErrIntegrationDisabled
-	}
-	return s.provider.ListInbounds(ctx)
 }

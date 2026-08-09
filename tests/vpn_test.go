@@ -122,7 +122,7 @@ func TestVPNAcceptsNumbersInAnyShape(t *testing.T) {
 					"userTraffic":{"usedTrafficBytes":`+c.used+`}}}`)
 			})
 
-			usage, err := newProvider(t, stub).GetUsage(context.Background(), "u-1")
+			usage, err := newProvider(t, stub).GetUsage(context.Background(), "u-1", "")
 			if err != nil {
 				t.Fatalf("get usage: %v", err)
 			}
@@ -138,7 +138,7 @@ func TestVPNMapsNotFound(t *testing.T) {
 		writeJSON(w, 404, `{"message":"User not found","error":"Not Found"}`)
 	})
 
-	_, err := newProvider(t, stub).GetUsage(context.Background(), "u-1")
+	_, err := newProvider(t, stub).GetUsage(context.Background(), "u-1", "")
 	if !errors.Is(err, vpn.ErrNotFound) {
 		t.Fatalf("404 должен превращаться в ErrNotFound, получили: %v", err)
 	}
@@ -440,7 +440,7 @@ func TestVPNDeleteIsIdempotent(t *testing.T) {
 		writeJSON(w, 404, `{"message":"User not found"}`)
 	})
 
-	if err := newProvider(t, stub).DeleteUser(context.Background(), "u-1"); err != nil {
+	if err := newProvider(t, stub).DeleteUser(context.Background(), "u-1", ""); err != nil {
 		t.Fatalf("повторное удаление должно проходить молча: %v", err)
 	}
 }
@@ -459,13 +459,17 @@ func TestVPNStopsOnContextCancel(t *testing.T) {
 }
 
 func TestVPNTreatsBadRequestAlreadyExistsAsConflict(t *testing.T) {
-	var created atomic.Bool
+	var created, patched atomic.Bool
 
 	stub := newPanelStub(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/users"):
 			created.Store(true)
 			writeJSON(w, 400, `{"message":"User username already exists","errorCode":"A019"}`)
+		case r.Method == http.MethodPatch:
+			patched.Store(true)
+			writeJSON(w, 200, `{"response":
+				{"uuid":"u-1","shortUuid":"s-1","username":"acme-1","status":"ACTIVE"}}`)
 		case strings.Contains(r.URL.Path, "/users/by-username/"):
 			writeJSON(w, 404, `{"message":"Not Found"}`)
 		default:
@@ -485,6 +489,9 @@ func TestVPNTreatsBadRequestAlreadyExistsAsConflict(t *testing.T) {
 	}
 	if !created.Load() {
 		t.Fatal("подготовка: создание не вызывалось")
+	}
+	if !patched.Load() {
+		t.Fatal("найденного после конфликта пользователя надо привести к спецификации, а не принять как есть")
 	}
 }
 
@@ -595,5 +602,55 @@ func TestVPNSendsNumericIDWhenPanelHasNoUUID(t *testing.T) {
 	}
 	if strings.Contains(sent, `"uuid"`) {
 		t.Fatalf("пустой uuid не должен уходить в панель: %s", sent)
+	}
+}
+
+func TestVPNFallsBackToShortUUIDForReads(t *testing.T) {
+	var asked []string
+
+	stub := newPanelStub(t, func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path)
+
+		if strings.HasSuffix(r.URL.Path, "/api/users/short-1") {
+			writeJSON(w, 200, `{"response":{"id":7,"shortUuid":"short-1","username":"acme-1",
+				"status":"ACTIVE","userTraffic":{"usedTrafficBytes":4096}}}`)
+			return
+		}
+		writeJSON(w, 404, `{"message":"Not Found"}`)
+	})
+
+	usage, err := newProvider(t, stub).GetUsage(context.Background(), "7", "short-1")
+	if err != nil {
+		t.Fatalf("панель принимает shortUuid, а не числовой id: %v", err)
+	}
+	if usage.CounterBytes != 4096 {
+		t.Fatalf("счётчик %d, ждали 4096", usage.CounterBytes)
+	}
+	if len(asked) != 2 {
+		t.Fatalf("должны были попробовать оба опознавателя, попыток: %v", asked)
+	}
+}
+
+func TestVPNDeleteTriesBothIdentifiers(t *testing.T) {
+	var deleted []string
+
+	stub := newPanelStub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete {
+			writeJSON(w, 404, `{"message":"Not Found"}`)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/short-1") {
+			deleted = append(deleted, r.URL.Path)
+			writeJSON(w, 200, `{"response":{"isDeleted":true}}`)
+			return
+		}
+		writeJSON(w, 404, `{"message":"Not Found"}`)
+	})
+
+	if err := newProvider(t, stub).DeleteUser(context.Background(), "7", "short-1"); err != nil {
+		t.Fatalf("удаление: %v", err)
+	}
+	if len(deleted) != 1 {
+		t.Fatalf("пользователь должен быть удалён по shortUuid, удалено: %v", deleted)
 	}
 }

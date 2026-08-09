@@ -12,6 +12,8 @@ import (
 	"github.com/resend/resend-go/v2"
 )
 
+var ErrNotConfigured = errors.New("mailer: resend is not configured, set RESEND_API_KEY and EMAIL_FROM")
+
 const defaultTimeout = 15 * time.Second
 
 type Config struct {
@@ -41,33 +43,39 @@ func New(cfg Config) *Mailer {
 	return m
 }
 
-func (m *Mailer) Send(ctx context.Context, to, subject, htmlBody string) error {
+type Message struct {
+	To             string
+	Subject        string
+	HTML           string
+	IdempotencyKey string
+}
+
+func (m *Mailer) Send(ctx context.Context, msg Message) error {
 	if m.client == nil {
-		slog.Warn("resend is not configured, email was not sent", "to", to, "subject", subject)
-		return nil
+		return ErrNotConfigured
 	}
 
-	if _, err := mail.ParseAddress(to); err != nil {
-		return fmt.Errorf("mailer: recipient %q is not an address", to)
+	if _, err := mail.ParseAddress(msg.To); err != nil {
+		return fmt.Errorf("mailer: recipient %q is not an address", msg.To)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, m.cfg.Timeout)
 	defer cancel()
 
-	sent, err := m.client.Emails.SendWithContext(ctx, &resend.SendEmailRequest{
+	sent, err := m.client.Emails.SendWithOptions(ctx, &resend.SendEmailRequest{
 		From:    m.from,
-		To:      []string{to},
-		Subject: subject,
-		Html:    htmlBody,
-	})
+		To:      []string{msg.To},
+		Subject: msg.Subject,
+		Html:    msg.HTML,
+	}, &resend.SendEmailOptions{IdempotencyKey: msg.IdempotencyKey})
 	if err != nil {
 		if errors.Is(err, resend.ErrRateLimit) {
 			return fmt.Errorf("mailer: rate limited by resend, lower EMAIL_MAX_CONCURRENT: %w", err)
 		}
-		return fmt.Errorf("mailer: send to %s: %w", to, err)
+		return fmt.Errorf("mailer: send to %s: %w", msg.To, err)
 	}
 
-	slog.Info("email sent", "to", to, "subject", subject, "id", sent.Id)
+	slog.Info("email sent", "to", msg.To, "subject", msg.Subject, "id", sent.Id)
 	return nil
 }
 

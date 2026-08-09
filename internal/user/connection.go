@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/spaceszone/vpn-server/internal/apperr"
 	"github.com/spaceszone/vpn-server/internal/storage"
@@ -60,20 +59,9 @@ func (s *Service) Connection(ctx context.Context, actor *User) (Connection, erro
 }
 
 func (s *Service) connectionFor(ctx context.Context, target *User) (Connection, error) {
-	if target.Status != StatusActive && target.Status != StatusInvited {
-		return Connection{}, apperr.ErrForbidden
-	}
-
-	org, err := s.organizations.GetByID(ctx, target.OrganizationID)
+	org, err := s.accessibleFor(ctx, target)
 	if err != nil {
-		return Connection{}, notFoundOr(err)
-	}
-	if !org.Active(time.Now().UTC()) {
-		return Connection{}, apperr.ErrForbidden
-	}
-
-	if !target.Provisioned() {
-		return Connection{}, apperr.ErrSubscriptionNotReady
+		return Connection{}, err
 	}
 
 	return Connection{

@@ -11,14 +11,6 @@ const (
 	StatusRemoved   Status = "removed"
 )
 
-func (s Status) Valid() bool {
-	switch s {
-	case StatusInvited, StatusActive, StatusSuspended, StatusRemoved:
-		return true
-	}
-	return false
-}
-
 type User struct {
 	ID             string
 	OrganizationID string
@@ -34,6 +26,7 @@ type User struct {
 	VerifiedAt        *time.Time
 	LastVisitAt       *time.Time
 	PasswordChangedAt time.Time
+	SessionsClosedAt  *time.Time
 
 	DeviceLimit        int
 	RemnawaveUUID      string
@@ -46,6 +39,7 @@ type User struct {
 	LastSampledAt    *time.Time
 
 	WelcomeSentAt *time.Time
+	SyncError     string
 
 	Dirty   bool
 	DirtyAt *time.Time
@@ -158,10 +152,6 @@ type Invite struct {
 	TokenHash string    `json:"-"`
 	ExpiresAt time.Time `json:"expires_at"`
 	CreatedAt time.Time `json:"created_at"`
-}
-
-type CreateInviteReq struct {
-	Email string `json:"email"`
 }
 
 type InviteInfo struct {

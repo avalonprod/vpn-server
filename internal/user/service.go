@@ -16,6 +16,7 @@ import (
 	"github.com/spaceszone/vpn-server/internal/vpn"
 	"github.com/spaceszone/vpn-server/pkg/hasher"
 	"github.com/spaceszone/vpn-server/pkg/jwt"
+	"github.com/spaceszone/vpn-server/pkg/mailer"
 	"github.com/spaceszone/vpn-server/pkg/secret"
 )
 
@@ -28,10 +29,11 @@ const (
 
 	defaultMailConcurrency = 4
 	answerFloor            = 150 * time.Millisecond
+	rollbackTimeout        = 10 * time.Second
 )
 
 type Mailer interface {
-	Send(ctx context.Context, to, subject, htmlBody string) error
+	Send(ctx context.Context, msg mailer.Message) error
 }
 
 type Config struct {
@@ -197,6 +199,9 @@ func (s *Service) SignUp(ctx context.Context, inp SignUpUserReq) (VerificationSt
 }
 
 func (s *Service) rollbackOwner(ctx context.Context, id string) {
+	ctx, cancel := detach(ctx)
+	defer cancel()
+
 	if err := s.store.Delete(ctx, id); err != nil {
 		slog.Error("rollback owner failed", "user_id", id, "error", err)
 	}
@@ -212,7 +217,11 @@ func (s *Service) SignIn(ctx context.Context, inp SignInUserReq, client SessionC
 		return SignInUserRes{}, err
 	}
 
-	if !account.HasPassword() || !hasher.Verify(account.PasswordHash, inp.Password) {
+	if !account.HasPassword() {
+		hasher.VerifyDummy()
+		return SignInUserRes{}, apperr.ErrInvalidCredentials
+	}
+	if !hasher.Verify(account.PasswordHash, inp.Password) {
 		return SignInUserRes{}, apperr.ErrInvalidCredentials
 	}
 	if account.Status != StatusActive {
@@ -279,11 +288,14 @@ func (s *Service) Logout(ctx context.Context, refreshToken string) error {
 }
 
 func (s *Service) LogoutAll(ctx context.Context, actor *User) error {
-	return s.sessions.DeleteByUser(ctx, actor.ID)
+	if err := s.sessions.DeleteByUser(ctx, actor.ID); err != nil {
+		return err
+	}
+	return s.store.CloseSessions(ctx, actor.ID, time.Now().UTC())
 }
 
 func (s *Service) Sessions(ctx context.Context, actor *User) ([]Session, error) {
-	return s.sessions.ListByAdmin(ctx, actor.ID, time.Now().UTC())
+	return s.sessions.ListByUser(ctx, actor.ID, time.Now().UTC())
 }
 
 func (s *Service) UpdateProfile(ctx context.Context, actor *User, inp UpdateProfileReq) (*User, error) {
@@ -332,7 +344,11 @@ func (s *Service) UpdatePassword(ctx context.Context, actor *User, inp UpdatePas
 	return nil
 }
 
-func (s *Service) send(ctx context.Context, to, subject, body string) error {
+func detach(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+}
+
+func (s *Service) send(ctx context.Context, msg mailer.Message) error {
 	select {
 	case s.mailSlots <- struct{}{}:
 	case <-ctx.Done():
@@ -343,16 +359,16 @@ func (s *Service) send(ctx context.Context, to, subject, body string) error {
 	sendCtx, cancel := context.WithTimeout(ctx, emailSendTimeout)
 	defer cancel()
 
-	return s.mailer.Send(sendCtx, to, subject, body)
+	return s.mailer.Send(sendCtx, msg)
 }
 
-func (s *Service) sendAsync(to, subject, body string) {
+func (s *Service) sendAsync(msg mailer.Message) {
 	s.background.Add(1)
 	go func() {
 		defer s.background.Done()
 
-		if err := s.send(context.Background(), to, subject, body); err != nil {
-			slog.Error("email failed", "to", to, "subject", subject, "error", err)
+		if err := s.send(context.Background(), msg); err != nil {
+			slog.Error("email failed", "to", msg.To, "subject", msg.Subject, "error", err)
 		}
 	}()
 }
@@ -368,17 +384,11 @@ func (s *Service) sendPasswordChangedEmail(account *User) {
 		return
 	}
 
-	s.background.Add(1)
-	go func() {
-		defer s.background.Done()
-
-		ctx, cancel := context.WithTimeout(context.Background(), emailSendTimeout)
-		defer cancel()
-
-		if err := s.mailer.Send(ctx, account.Email, "Пароль изменён", body); err != nil {
-			slog.Error("password changed email failed", "email", account.Email, "error", err)
-		}
-	}()
+	s.sendAsync(mailer.Message{
+		To:      account.Email,
+		Subject: "Пароль изменён",
+		HTML:    body,
+	})
 }
 
 func (s *Service) Authenticate(ctx context.Context, accessToken string) (*User, error) {
@@ -398,10 +408,18 @@ func (s *Service) Authenticate(ctx context.Context, accessToken string) (*User, 
 		return nil, apperr.ErrUnauthorized
 	}
 
-	if !account.PasswordChangedAt.IsZero() && claims.IssuedAt.Before(account.PasswordChangedAt) {
+	if claims.IssuedAt.Before(tokensValidFrom(account)) {
 		return nil, apperr.ErrUnauthorized
 	}
 	return account, nil
+}
+
+func tokensValidFrom(account *User) time.Time {
+	from := account.PasswordChangedAt
+	if account.SessionsClosedAt != nil && account.SessionsClosedAt.After(from) {
+		from = *account.SessionsClosedAt
+	}
+	return from
 }
 
 func (s *Service) VerifyEmail(ctx context.Context, email, code string) error {
@@ -598,10 +616,10 @@ func (s *Service) VerificationStatus(ctx context.Context, account *User) Verific
 	return s.status(current)
 }
 
-func (s *Service) startSession(ctx context.Context, adminID string, client SessionContext) (Tokens, error) {
+func (s *Service) startSession(ctx context.Context, userID string, client SessionContext) (Tokens, error) {
 	now := time.Now().UTC()
 
-	accessToken, err := s.jwtManager.NewJWT(adminID, s.cfg.AccessTokenTTL)
+	accessToken, err := s.jwtManager.NewJWT(userID, s.cfg.AccessTokenTTL)
 	if err != nil {
 		return Tokens{}, err
 	}
@@ -612,7 +630,7 @@ func (s *Service) startSession(ctx context.Context, adminID string, client Sessi
 	}
 
 	session := &Session{
-		UserID:    adminID,
+		UserID:    userID,
 		UserAgent: client.UserAgent,
 		IP:        client.IP,
 		ExpiresAt: now.Add(s.cfg.RefreshTokenTTL),
@@ -694,15 +712,9 @@ func (s *Service) sendVerificationEmail(account *User, organizationName, code st
 		return
 	}
 
-	s.background.Add(1)
-	go func() {
-		defer s.background.Done()
-
-		ctx, cancel := context.WithTimeout(context.Background(), emailSendTimeout)
-		defer cancel()
-
-		if err := s.mailer.Send(ctx, account.Email, "Активация аккаунта", body); err != nil {
-			slog.Error("verification email failed", "email", account.Email, "error", err)
-		}
-	}()
+	s.sendAsync(mailer.Message{
+		To:      account.Email,
+		Subject: "Активация аккаунта",
+		HTML:    body,
+	})
 }

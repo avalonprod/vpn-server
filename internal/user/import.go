@@ -11,7 +11,6 @@ import (
 	"github.com/spaceszone/vpn-server/internal/activity"
 	"github.com/spaceszone/vpn-server/internal/apperr"
 	"github.com/spaceszone/vpn-server/internal/storage"
-	"github.com/spaceszone/vpn-server/pkg/secret"
 )
 
 const maxImportRows = 70
@@ -78,6 +77,11 @@ func (s *Service) Import(ctx context.Context, actor *User, inp ImportReq) (Impor
 				len(failures), len(prepared)),
 			Rows: failures,
 		}
+	}
+
+	if err := s.store.MarkDirtyAll(ctx, idsOf(created), now); err != nil {
+		slog.Error("mark imported users dirty failed",
+			"organization_id", actor.OrganizationID, "count", len(created), "error", err)
 	}
 
 	s.announceImport(ctx, actor, org.Name, created)
@@ -172,6 +176,13 @@ func (s *Service) createPrepared(ctx context.Context, actor *User,
 	var failures []apperr.RowError
 
 	for _, row := range rows {
+		if err := ctx.Err(); err != nil {
+			failures = append(failures, apperr.RowError{
+				Index: row.index, Email: row.email, Error: err.Error(),
+			})
+			break
+		}
+
 		person, err := s.createFromRow(ctx, actor, row, now)
 		if err != nil {
 			failures = append(failures, apperr.RowError{
@@ -198,8 +209,19 @@ func (s *Service) announceImport(ctx context.Context, actor *User, orgName strin
 	}
 }
 
+func idsOf(created []User) []string {
+	ids := make([]string, 0, len(created))
+	for i := range created {
+		ids = append(ids, created[i].ID)
+	}
+	return ids
+}
+
 func (s *Service) rollbackImport(ctx context.Context, orgID string,
 	created []User, reserved int, now time.Time) {
+
+	ctx, cancel := detach(ctx)
+	defer cancel()
 
 	for i := range created {
 		if err := s.store.Delete(ctx, created[i].ID); err != nil {
@@ -214,30 +236,10 @@ func (s *Service) rollbackImport(ctx context.Context, orgID string,
 }
 
 func (s *Service) createFromRow(ctx context.Context, actor *User, row preparedRow, now time.Time) (*User, error) {
-	subToken, err := secret.Token()
+	person, err := newUser(actor.OrganizationID, row.display, row.email,
+		row.name, row.role, defaultDevices, now)
 	if err != nil {
 		return nil, err
-	}
-
-	person := &User{
-		ID:             storage.NewID(),
-		OrganizationID: actor.OrganizationID,
-		Name:           row.name,
-		Email:          row.display,
-		EmailLC:        row.email,
-		Role:           row.role,
-		Status:         initialStatus(row.role),
-		EmailVerified:  row.role == RoleUser,
-		DeviceLimit:    defaultDevices,
-		SubToken:       subToken,
-		SubTokenAt:     &now,
-		Dirty:          true,
-		DirtyAt:        &now,
-		CreatedAt:      now,
-		UpdatedAt:      now,
-	}
-	if row.role == RoleUser {
-		person.VerifiedAt = &now
 	}
 
 	if err := s.store.Create(ctx, person); err != nil {

@@ -32,7 +32,7 @@ func emailProvider(enabled bool) string {
 	if enabled {
 		return "resend"
 	}
-	return "log"
+	return "none"
 }
 
 type indexer interface {
@@ -108,7 +108,8 @@ func Run() error {
 		Timeout:  cfg.Email.Timeout,
 	})
 	if !cfg.Email.Enabled() {
-		log.Warn("resend is not configured, emails will only be written to the log")
+		log.Warn("resend is not configured, no email will be sent: " +
+			"registrations stay unconfirmed and employees never get their access link")
 	}
 
 	tokens, err := jwt.NewManager(cfg.JWT.Secret)
@@ -204,6 +205,12 @@ func Run() error {
 		IdleTimeout:  cfg.HTTP.IdleTimeout,
 	}
 
+	defer func() {
+		stopWorkers()
+		workers.Wait()
+		waitFor(userService.WaitBackground, shutdownTimeout)
+	}()
+
 	errCh := make(chan error, 1)
 	go func() {
 		log.Info("http server started", "addr", cfg.HTTP.Addr, "env", cfg.Env)
@@ -224,9 +231,22 @@ func Run() error {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("app: shutdown: %w", err)
 	}
-
-	stopWorkers()
-	workers.Wait()
-	userService.WaitBackground()
 	return nil
+}
+
+func waitFor(wait func(), timeout time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		wait()
+		close(done)
+	}()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	select {
+	case <-done:
+	case <-timer.C:
+		slog.Warn("background email sending did not finish in time", "timeout", timeout)
+	}
 }

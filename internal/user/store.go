@@ -29,6 +29,7 @@ type doc struct {
 	VerifiedAt        *time.Time    `bson:"verified_at"`
 	LastVisitAt       *time.Time    `bson:"last_visit_at,omitempty"`
 	PasswordChangedAt time.Time     `bson:"password_changed_at"`
+	SessionsClosedAt  *time.Time    `bson:"sessions_closed_at,omitempty"`
 
 	DeviceLimit        int        `bson:"device_limit"`
 	RemnawaveUUID      string     `bson:"rw_uuid,omitempty"`
@@ -39,7 +40,7 @@ type doc struct {
 	LastCounterBytes   int64      `bson:"last_counter_bytes"`
 	LastSampledAt      *time.Time `bson:"last_sampled_at,omitempty"`
 	WelcomeSentAt      *time.Time `bson:"welcome_sent_at,omitempty"`
-	WelcomeAttemptAt   *time.Time `bson:"welcome_attempt_at,omitempty"`
+	SyncError          string     `bson:"sync_error,omitempty"`
 
 	Dirty     bool       `bson:"dirty"`
 	DirtyAt   *time.Time `bson:"dirty_at,omitempty"`
@@ -62,6 +63,7 @@ func (d doc) toModel() *User {
 		VerifiedAt:         d.VerifiedAt,
 		LastVisitAt:        d.LastVisitAt,
 		PasswordChangedAt:  d.PasswordChangedAt,
+		SessionsClosedAt:   d.SessionsClosedAt,
 		DeviceLimit:        d.DeviceLimit,
 		RemnawaveUUID:      d.RemnawaveUUID,
 		RemnawaveShortUUID: d.RemnawaveShortUUID,
@@ -71,6 +73,7 @@ func (d doc) toModel() *User {
 		LastCounterBytes:   d.LastCounterBytes,
 		LastSampledAt:      d.LastSampledAt,
 		WelcomeSentAt:      d.WelcomeSentAt,
+		SyncError:          d.SyncError,
 		Dirty:              d.Dirty,
 		DirtyAt:            d.DirtyAt,
 		CreatedAt:          d.CreatedAt,
@@ -217,7 +220,7 @@ func (s *Store) Create(ctx context.Context, a *User) error {
 		if storage.IsDuplicate(err) {
 			return storage.ErrDuplicate
 		}
-		return fmt.Errorf("admin: create: %w", err)
+		return fmt.Errorf("user: create: %w", err)
 	}
 	return nil
 }
@@ -275,7 +278,7 @@ func (s *Store) TouchLastVisit(ctx context.Context, id string, now time.Time) er
 
 	if _, err := s.users.UpdateOne(ctx, bson.M{"_id": parsed},
 		bson.M{"$set": bson.M{"last_visit_at": now}}); err != nil {
-		return fmt.Errorf("admin: touch last visit: %w", err)
+		return fmt.Errorf("user: touch last visit: %w", err)
 	}
 	return nil
 }
@@ -291,7 +294,7 @@ func (s *Store) UpdateName(ctx context.Context, id, name string, now time.Time) 
 		"updated_at": now,
 	}})
 	if err != nil {
-		return fmt.Errorf("admin: update name: %w", err)
+		return fmt.Errorf("user: update name: %w", err)
 	}
 	if res.MatchedCount == 0 {
 		return storage.ErrNotFound
@@ -311,7 +314,7 @@ func (s *Store) UpdatePassword(ctx context.Context, id, passwordHash string, now
 		"updated_at":          now,
 	}})
 	if err != nil {
-		return fmt.Errorf("admin: update password: %w", err)
+		return fmt.Errorf("user: update password: %w", err)
 	}
 	if res.MatchedCount == 0 {
 		return storage.ErrNotFound
@@ -331,7 +334,7 @@ func (s *Store) MarkVerified(ctx context.Context, id string, now time.Time) erro
 		"updated_at":     now,
 	}})
 	if err != nil {
-		return fmt.Errorf("admin: mark verified: %w", err)
+		return fmt.Errorf("user: mark verified: %w", err)
 	}
 	if res.MatchedCount == 0 {
 		return storage.ErrNotFound
@@ -347,7 +350,7 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 
 	res, err := s.users.DeleteOne(ctx, bson.M{"_id": parsed})
 	if err != nil {
-		return fmt.Errorf("admin: delete: %w", err)
+		return fmt.Errorf("user: delete: %w", err)
 	}
 	if res.DeletedCount == 0 {
 		return storage.ErrNotFound
@@ -378,8 +381,8 @@ func (s *Store) UpsertVerification(ctx context.Context, v *Verification) error {
 	return nil
 }
 
-func (s *Store) GetVerification(ctx context.Context, adminID string) (*Verification, error) {
-	parsed, err := storage.ObjectID(adminID)
+func (s *Store) GetVerification(ctx context.Context, userID string) (*Verification, error) {
+	parsed, err := storage.ObjectID(userID)
 	if err != nil {
 		return nil, err
 	}
@@ -611,7 +614,7 @@ func (s *Store) patch(ctx context.Context, id string, change bson.M) error {
 func (s *Store) findOne(ctx context.Context, filter bson.M) (*User, error) {
 	var d doc
 	if err := s.users.FindOne(ctx, filter).Decode(&d); err != nil {
-		return nil, storage.Decoded(err, "get admin")
+		return nil, storage.Decoded(err, "get user")
 	}
 	return d.toModel(), nil
 }
@@ -722,12 +725,15 @@ func (s *Store) SetProvisioned(ctx context.Context, id, rwUUID, rwShortUUID, rwU
 		return fmt.Errorf("user: refusing to store an empty panel id for %s", id)
 	}
 
-	return s.patch(ctx, id, bson.M{"$set": bson.M{
-		"rw_uuid":       rwUUID,
-		"rw_short_uuid": rwShortUUID,
-		"rw_username":   rwUsername,
-		"synced_at":     now,
-	}})
+	return s.patch(ctx, id, bson.M{
+		"$set": bson.M{
+			"rw_uuid":       rwUUID,
+			"rw_short_uuid": rwShortUUID,
+			"rw_username":   rwUsername,
+			"synced_at":     now,
+		},
+		"$unset": bson.M{"sync_error": ""},
+	})
 }
 
 func (s *Store) MarkRemoved(ctx context.Context, id string, now time.Time) (bool, error) {
@@ -750,12 +756,50 @@ func (s *Store) MarkRemoved(ctx context.Context, id string, now time.Time) (bool
 	return res.ModifiedCount > 0, nil
 }
 
+func (s *Store) CloseSessions(ctx context.Context, id string, now time.Time) error {
+	return s.patch(ctx, id, bson.M{"$set": bson.M{"sessions_closed_at": now}})
+}
+
 func (s *Store) TouchSampled(ctx context.Context, id string, now time.Time) error {
 	return s.patch(ctx, id, bson.M{"$set": bson.M{"last_sampled_at": now}})
 }
 
 func (s *Store) TouchSynced(ctx context.Context, id string, now time.Time) error {
-	return s.patch(ctx, id, bson.M{"$set": bson.M{"synced_at": now}})
+	return s.patch(ctx, id, bson.M{
+		"$set":   bson.M{"synced_at": now},
+		"$unset": bson.M{"sync_error": ""},
+	})
+}
+
+func (s *Store) SetSyncError(ctx context.Context, id, reason string) error {
+	return s.patch(ctx, id, bson.M{"$set": bson.M{"sync_error": reason}})
+}
+
+func (s *Store) SyncFailures(ctx context.Context, orgID string) (int64, string, error) {
+	parsed, err := storage.ObjectID(orgID)
+	if err != nil {
+		return 0, "", err
+	}
+
+	filter := bson.M{
+		"organization_id": parsed,
+		"status":          bson.M{"$ne": string(StatusRemoved)},
+		"sync_error":      bson.M{"$exists": true, "$ne": ""},
+	}
+
+	count, err := s.users.CountDocuments(ctx, filter)
+	if err != nil {
+		return 0, "", fmt.Errorf("user: count sync failures: %w", err)
+	}
+	if count == 0 {
+		return 0, "", nil
+	}
+
+	var d doc
+	if err := s.users.FindOne(ctx, filter).Decode(&d); err != nil {
+		return count, "", nil
+	}
+	return count, d.SyncError, nil
 }
 
 func (s *Store) ClearProvisioned(ctx context.Context, id string, now time.Time) error {
@@ -773,7 +817,7 @@ func (s *Store) SetUsageCursor(ctx context.Context, id string, counter int64, no
 	}})
 }
 
-func (s *Store) ClaimDirty(ctx context.Context, now time.Time) (*User, error) {
+func (s *Store) ClaimDirty(ctx context.Context) (*User, error) {
 	var d doc
 	err := s.users.FindOneAndUpdate(ctx,
 		bson.M{"dirty": true},
@@ -790,6 +834,28 @@ func (s *Store) ClaimDirty(ctx context.Context, now time.Time) (*User, error) {
 
 func (s *Store) MarkDirty(ctx context.Context, id string, now time.Time) error {
 	return s.patch(ctx, id, bson.M{"$set": bson.M{"dirty": true, "dirty_at": now}})
+}
+
+func (s *Store) MarkDirtyAll(ctx context.Context, ids []string, now time.Time) error {
+	if len(ids) == 0 {
+		return nil
+	}
+
+	parsed := make([]bson.ObjectID, 0, len(ids))
+	for _, id := range ids {
+		objectID, err := storage.ObjectID(id)
+		if err != nil {
+			return err
+		}
+		parsed = append(parsed, objectID)
+	}
+
+	if _, err := s.users.UpdateMany(ctx,
+		bson.M{"_id": bson.M{"$in": parsed}},
+		bson.M{"$set": bson.M{"dirty": true, "dirty_at": now}}); err != nil {
+		return fmt.Errorf("user: mark dirty: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) MarkOrganizationDirty(ctx context.Context, orgID string, now time.Time) error {

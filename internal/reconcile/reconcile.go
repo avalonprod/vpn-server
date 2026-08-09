@@ -51,9 +51,6 @@ type Reconciler struct {
 	wake      chan struct{}
 	round     int
 	squadUUID string
-
-	allTags      []string
-	allTagsKnown bool
 }
 
 func New(orgs *organization.Store, users *user.Store,
@@ -163,7 +160,7 @@ func (r *Reconciler) reconcileMembers(ctx context.Context) error {
 	)
 
 	for range batchSize {
-		m, err := r.users.ClaimDirty(ctx, time.Now().UTC())
+		m, err := r.users.ClaimDirty(ctx)
 		if errors.Is(err, storage.ErrNotFound) {
 			break
 		}
@@ -175,7 +172,8 @@ func (r *Reconciler) reconcileMembers(ctx context.Context) error {
 		if err := r.applyMember(ctx, m); err != nil {
 			failures = append(failures, fmt.Errorf("user %s: %w", m.ID, err))
 			retry = append(retry, m.ID)
-			if ctx.Err() != nil {
+			r.rememberFailure(ctx, m.ID, err)
+			if ctx.Err() != nil || errors.Is(err, vpn.ErrUnavailable) {
 				break
 			}
 		}
@@ -278,10 +276,10 @@ func (r *Reconciler) applyMember(ctx context.Context, m *user.User) error {
 
 func (r *Reconciler) removeMember(ctx context.Context, m *user.User) error {
 	if m.RemnawaveUUID == "" {
-		return nil
+		return r.users.TouchSynced(ctx, m.ID, time.Now().UTC())
 	}
 
-	if err := r.provider.DeleteUser(ctx, m.RemnawaveUUID); err != nil {
+	if err := r.provider.DeleteUser(ctx, m.RemnawaveUUID, m.RemnawaveShortUUID); err != nil {
 		return fmt.Errorf("reconcile: delete user %s: %w", m.RemnawaveUsername, err)
 	}
 	return r.users.ClearProvisioned(ctx, m.ID, time.Now().UTC())
@@ -297,12 +295,22 @@ func (r *Reconciler) reconcileStale(ctx context.Context) error {
 	for i := range members {
 		if err := r.applyMember(ctx, &members[i]); err != nil {
 			failures = append(failures, fmt.Errorf("user %s: %w", members[i].ID, err))
-			if ctx.Err() != nil {
+			r.rememberFailure(ctx, members[i].ID, err)
+			if ctx.Err() != nil || errors.Is(err, vpn.ErrUnavailable) {
 				break
 			}
 		}
 	}
 	return firstErrors(failures)
+}
+
+func (r *Reconciler) rememberFailure(ctx context.Context, id string, reason error) {
+	if ctx.Err() != nil {
+		return
+	}
+	if err := r.users.SetSyncError(ctx, id, reason.Error()); err != nil {
+		slog.Error("save sync error failed", "user_id", id, "error", err)
+	}
 }
 
 func (r *Reconciler) requeueMember(ctx context.Context, id string) {

@@ -143,7 +143,7 @@ func Doctor(ctx context.Context, out io.Writer) error {
 		return err
 	}
 	if len(fleet) == 0 {
-		p("  пусто — заведите серверы через PUT /api/v1/vpn/servers")
+		p("  пусто — каталог наполняется вставкой в коллекцию servers")
 	}
 	if len(fleet) > 0 && cfg.ProbeToken == "" {
 		p("  PROBE_TOKEN не задан: внешних проверок нет, degraded не появится")
@@ -160,6 +160,9 @@ func Doctor(ctx context.Context, out io.Writer) error {
 		}
 		if srv.HealthCheckedAt == nil {
 			p("      ПРОВЕРОК НЕ БЫЛО")
+		}
+		for _, problem := range srv.Problems() {
+			p("      ДОКУМЕНТ         %s", problem)
 		}
 		for _, probe := range srv.Probes {
 			state := "дошёл"
@@ -195,11 +198,20 @@ func Doctor(ctx context.Context, out io.Writer) error {
 			return err
 		}
 
+		failed, reason, err := users.SyncFailures(ctx, org.ID)
+		if err != nil {
+			p("  ОШИБКА: %v", err)
+			return err
+		}
+
 		p("  %s (%s)", org.Name, org.Slug)
 		p("    статус            %s", org.Status)
 		p("    места             %d/%d", org.SeatsUsed, org.SeatsLimit)
 		p("    люди              %d, заведено в панели %d", total, provisioned)
-		p("    ВЫВОД: %s", diagnose(org, provider, total, provisioned))
+		if failed > 0 {
+			p("    сверка не смогла  %d, причина: %s", failed, reason)
+		}
+		p("    ВЫВОД: %s", diagnose(org, provider, total, provisioned, failed, reason))
 	}
 
 	return nil
@@ -231,7 +243,9 @@ func reportUserShape(ctx context.Context, p func(string, ...any), client *vpn.Re
 	p("    Пришлите эти строки: по ним разбор подстраивается под вашу версию панели.")
 }
 
-func diagnose(org *organization.Organization, provider vpn.Provider, total, provisioned int64) string {
+func diagnose(org *organization.Organization, provider vpn.Provider,
+	total, provisioned, failed int64, reason string) string {
+
 	switch {
 	case provider == nil:
 		return "интеграция выключена, доступ не выдаётся"
@@ -239,6 +253,8 @@ func diagnose(org *organization.Organization, provider vpn.Provider, total, prov
 		return "организация не активна: все её пользователи выключены"
 	case total == 0:
 		return "людей нет"
+	case failed > 0:
+		return fmt.Sprintf("сверка не может завести %d из %d: %s", failed, total, reason)
 	case provisioned < total:
 		return fmt.Sprintf("%d из %d ещё не заведены, сверка их подхватит", total-provisioned, total)
 	default:
