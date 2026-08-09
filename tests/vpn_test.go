@@ -516,7 +516,7 @@ func TestVPNRefusesUserWithoutUUID(t *testing.T) {
 		name string
 		body string
 	}{
-		{"без uuid", `{"response":{"shortUuid":"s-1","username":"acme-1","status":"ACTIVE"}}`},
+		{"без опознавателя", `{"response":{"shortUuid":"s-1","username":"acme-1","status":"ACTIVE"}}`},
 		{"без shortUuid", `{"response":{"uuid":"u-1","username":"acme-1","status":"ACTIVE"}}`},
 		{"чужая форма ответа", `{"response":{"user":{"uuid":"u-1","shortUuid":"s-1"}}}`},
 	}
@@ -537,12 +537,63 @@ func TestVPNRefusesUserWithoutUUID(t *testing.T) {
 			if err == nil {
 				t.Fatal("пользователь без uuid не должен считаться заведённым")
 			}
-			if !strings.Contains(err.Error(), "without uuid or shortUuid") {
+			if !strings.Contains(err.Error(), "without an id or shortUuid") {
 				t.Fatalf("ошибка должна называть причину: %v", err)
 			}
 			if !strings.Contains(err.Error(), "fields:") || !strings.Contains(err.Error(), "answer:") {
 				t.Fatalf("ошибка должна показывать поля и сырой ответ: %v", err)
 			}
 		})
+	}
+}
+
+func TestVPNAcceptsPanelWithNumericIDInsteadOfUUID(t *testing.T) {
+	stub := newPanelStub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			writeJSON(w, 201, `{"response":{"id":1311668,"shortUuid":"Uza1emr2_9dApowA",`+
+				`"username":"acme-1","status":"ACTIVE","expireAt":"2099-01-01T00:00:00.000Z"}}`)
+			return
+		}
+		writeJSON(w, 404, `{"message":"Not Found"}`)
+	})
+
+	account, err := newProvider(t, stub).EnsureUser(context.Background(), vpn.UserSpec{
+		Username: "acme-1", Enabled: true, ExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("панель без поля uuid должна работать: %v", err)
+	}
+	if account.UUID != "1311668" {
+		t.Fatalf("ключом должен стать числовой id, получили %q", account.UUID)
+	}
+	if account.ShortUUID != "Uza1emr2_9dApowA" {
+		t.Fatalf("shortUuid потерялся: %q", account.ShortUUID)
+	}
+}
+
+func TestVPNSendsNumericIDWhenPanelHasNoUUID(t *testing.T) {
+	const user = `{"id":1311668,"shortUuid":"s-1","username":"acme-1","status":"ACTIVE",` +
+		`"trafficLimitBytes":0,"expireAt":"2000-01-01T00:00:00.000Z","activeInternalSquads":[]}`
+
+	stub := newPanelStub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet || r.Method == http.MethodPatch {
+			writeJSON(w, 200, `{"response":`+user+`}`)
+			return
+		}
+		writeJSON(w, 404, `{"message":"Not Found"}`)
+	})
+
+	if _, err := newProvider(t, stub).EnsureUser(context.Background(), vpn.UserSpec{
+		Username: "acme-1", Enabled: true, ExpiresAt: time.Now().Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("обновление: %v", err)
+	}
+
+	sent := stub.lastBody
+	if !strings.Contains(sent, `"id":1311668`) {
+		t.Fatalf("в запросе на обновление должен быть id панели: %s", sent)
+	}
+	if strings.Contains(sent, `"uuid"`) {
+		t.Fatalf("пустой uuid не должен уходить в панель: %s", sent)
 	}
 }

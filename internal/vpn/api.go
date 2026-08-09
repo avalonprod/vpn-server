@@ -57,6 +57,7 @@ type userTrafficDTO struct {
 
 type userDTO struct {
 	UUID              string         `json:"uuid"`
+	ID                flexInt        `json:"id"`
 	ShortUUID         string         `json:"shortUuid"`
 	Username          string         `json:"username"`
 	Status            string         `json:"status"`
@@ -71,6 +72,16 @@ type userListDTO struct {
 	Users []userDTO `json:"users"`
 }
 
+func (u *userDTO) key() string {
+	if u.UUID != "" {
+		return u.UUID
+	}
+	if id := u.ID.Int64(); id != 0 {
+		return strconv.FormatInt(id, 10)
+	}
+	return ""
+}
+
 type createUserReq struct {
 	Username     string   `json:"username"`
 	Status       string   `json:"status"`
@@ -81,7 +92,8 @@ type createUserReq struct {
 }
 
 type updateUserReq struct {
-	UUID         string   `json:"uuid"`
+	UUID         string   `json:"uuid,omitempty"`
+	ID           int64    `json:"id,omitempty"`
 	Status       string   `json:"status"`
 	TrafficLimit int64    `json:"trafficLimitBytes"`
 	ExpireAt     string   `json:"expireAt"`

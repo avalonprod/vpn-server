@@ -130,12 +130,13 @@ func (r *Remnawave) ResolveSquad(ctx context.Context, ref string) (string, error
 }
 
 func accountOf(user *userDTO, path string, raw []byte) (User, error) {
-	if user.UUID == "" || user.ShortUUID == "" {
+	key := user.key()
+	if key == "" || user.ShortUUID == "" {
 		return User{}, fmt.Errorf(
-			"vpn: %s returned user %q without uuid or shortUuid, fields: %s, answer: %s",
+			"vpn: %s returned user %q without an id or shortUuid, fields: %s, answer: %s",
 			path, user.Username, fieldNames(raw), truncate(string(raw)))
 	}
-	return User{UUID: user.UUID, ShortUUID: user.ShortUUID}, nil
+	return User{UUID: key, ShortUUID: user.ShortUUID}, nil
 }
 
 func fieldNames(raw []byte) string {
@@ -168,6 +169,7 @@ func (r *Remnawave) EnsureUser(ctx context.Context, spec UserSpec) (User, error)
 	var updatedRaw json.RawMessage
 	err = r.api.patch(ctx, "/api/users", updateUserReq{
 		UUID:         existing.UUID,
+		ID:           existing.ID.Int64(),
 		Status:       statusFor(spec.Enabled),
 		TrafficLimit: spec.TrafficLimit,
 		ExpireAt:     formatTime(spec.ExpiresAt),
@@ -247,7 +249,7 @@ func (r *Remnawave) scanUsers(ctx context.Context, username string) (*foundUser,
 		}
 
 		for i := range payload.Users {
-			if strings.EqualFold(payload.Users[i].Username, username) && payload.Users[i].UUID != "" {
+			if strings.EqualFold(payload.Users[i].Username, username) && payload.Users[i].key() != "" {
 				return &foundUser{dto: &payload.Users[i], raw: raw}, nil
 			}
 		}
@@ -268,7 +270,7 @@ func (r *Remnawave) findUser(ctx context.Context, username string) (*userDTO, []
 	if err := json.Unmarshal(raw, &user); err != nil {
 		return nil, raw, fmt.Errorf("vpn: by-username: decode: %w", err)
 	}
-	if user.UUID == "" {
+	if user.key() == "" {
 		return nil, raw, ErrNotFound
 	}
 	return &user, raw, nil
