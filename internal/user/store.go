@@ -475,6 +475,27 @@ func (s *Store) DeleteInvites(ctx context.Context, userID string) error {
 	return nil
 }
 
+func (s *Store) ChangeRole(ctx context.Context, id string, role Role, status Status,
+	clear []string, now time.Time) error {
+
+	change := bson.M{"$set": bson.M{
+		"role":       string(role),
+		"status":     string(status),
+		"updated_at": now,
+		"dirty":      true,
+		"dirty_at":   now,
+	}}
+
+	if len(clear) > 0 {
+		unset := bson.M{}
+		for _, field := range clear {
+			unset[field] = ""
+		}
+		change["$unset"] = unset
+	}
+	return s.patch(ctx, id, change)
+}
+
 func (s *Store) Activate(ctx context.Context, id, name, passwordHash string, now time.Time) error {
 	return s.patch(ctx, id, bson.M{"$set": bson.M{
 		"name":                name,
@@ -743,14 +764,6 @@ func (s *Store) ClearProvisioned(ctx context.Context, id string, now time.Time) 
 			"sub_token": "", "sub_token_at": ""},
 		"$set": bson.M{"synced_at": now, "updated_at": now},
 	})
-}
-
-func (s *Store) SetSubToken(ctx context.Context, id, token string, now time.Time) error {
-	return s.patch(ctx, id, bson.M{"$set": bson.M{
-		"sub_token":    token,
-		"sub_token_at": now,
-		"updated_at":   now,
-	}})
 }
 
 func (s *Store) SetUsageCursor(ctx context.Context, id string, counter int64, now time.Time) error {

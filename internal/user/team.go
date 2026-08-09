@@ -309,31 +309,6 @@ func (s *Service) ResendInvite(ctx context.Context, actor *User, id string) erro
 	return s.sendSubscription(ctx, target, org.Name)
 }
 
-func (s *Service) RotateSubToken(ctx context.Context, actor *User, id string) (*User, error) {
-	if !actor.Role.Staff() {
-		return nil, apperr.ErrForbidden
-	}
-
-	target, err := s.fromSameOrganization(ctx, actor, id)
-	if err != nil {
-		return nil, err
-	}
-
-	token, err := secret.Token()
-	if err != nil {
-		return nil, err
-	}
-
-	now := time.Now().UTC()
-	if err := s.store.SetSubToken(ctx, id, token, now); err != nil {
-		return nil, notFoundOr(err)
-	}
-
-	target.SubToken = token
-	target.SubTokenAt = &now
-	return target, nil
-}
-
 func (s *Service) AcceptInvite(ctx context.Context, inp AcceptInviteReq) error {
 	if strings.TrimSpace(inp.Token) == "" {
 		return apperr.ErrInviteInvalid
@@ -606,4 +581,86 @@ func notFoundOr(err error) error {
 	default:
 		return err
 	}
+}
+
+func (s *Service) ChangeRole(ctx context.Context, actor *User, id string, role Role) (*User, error) {
+	if err := requireVerifiedEmail(actor); err != nil {
+		return nil, err
+	}
+	if actor.Role != RoleOwner {
+		return nil, apperr.ErrForbidden
+	}
+	if role != RoleAdmin && role != RoleUser {
+		return nil, apperr.Invalid("role must be admin or user")
+	}
+
+	target, err := s.fromSameOrganization(ctx, actor, id)
+	if err != nil {
+		return nil, err
+	}
+	if target.Role == RoleOwner {
+		return nil, apperr.ErrForbidden
+	}
+	if target.Status == StatusRemoved {
+		return nil, apperr.ErrNotFound
+	}
+	if target.Role == role {
+		return target, nil
+	}
+
+	org, err := s.organizations.GetByID(ctx, actor.OrganizationID)
+	if err != nil {
+		return nil, notFoundOr(err)
+	}
+
+	if role == RoleAdmin {
+		return s.promote(ctx, actor, target, org.Name)
+	}
+	return s.demote(ctx, actor, target)
+}
+
+func (s *Service) promote(ctx context.Context, actor, target *User, organizationName string) (*User, error) {
+	now := time.Now().UTC()
+
+	if err := s.store.ChangeRole(ctx, target.ID, RoleAdmin, StatusInvited, nil, now); err != nil {
+		return nil, notFoundOr(err)
+	}
+
+	target.Role = RoleAdmin
+	target.Status = StatusInvited
+	target.UpdatedAt = now
+
+	if err := s.sendInvite(ctx, target, actor, organizationName); err != nil {
+		slog.Error("invite email failed", "user_id", target.ID, "error", err)
+	}
+
+	s.record(ctx, actor, activity.ActionUserUpdated, activity.TypeUpdate,
+		target.Email+": стал администратором")
+	return target, nil
+}
+
+func (s *Service) demote(ctx context.Context, actor, target *User) (*User, error) {
+	now := time.Now().UTC()
+
+	clear := []string{"password_hash", "welcome_sent_at", "welcome_attempt_at"}
+	if err := s.store.ChangeRole(ctx, target.ID, RoleUser, StatusActive, clear, now); err != nil {
+		return nil, notFoundOr(err)
+	}
+
+	if err := s.store.DeleteInvites(ctx, target.ID); err != nil {
+		slog.Error("delete invites failed", "user_id", target.ID, "error", err)
+	}
+	if err := s.sessions.DeleteByUser(ctx, target.ID); err != nil {
+		slog.Error("delete sessions of demoted user failed", "user_id", target.ID, "error", err)
+	}
+
+	target.Role = RoleUser
+	target.Status = StatusActive
+	target.PasswordHash = ""
+	target.WelcomeSentAt = nil
+	target.UpdatedAt = now
+
+	s.record(ctx, actor, activity.ActionUserUpdated, activity.TypeUpdate,
+		target.Email+": стал сотрудником")
+	return target, nil
 }

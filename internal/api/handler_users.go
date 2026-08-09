@@ -90,6 +90,21 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, updated.Response())
 }
 
+func (a *API) changeUserRole(w http.ResponseWriter, r *http.Request) {
+	var in user.ChangeRoleReq
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+
+	updated, err := a.users.ChangeRole(r.Context(), userFromContext(r.Context()), idParam(r), in.Role)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated.Response())
+}
+
 func (a *API) deleteUser(w http.ResponseWriter, r *http.Request) {
 	if err := a.users.Remove(r.Context(), userFromContext(r.Context()), idParam(r)); err != nil {
 		writeError(w, err)
@@ -104,15 +119,6 @@ func (a *API) resendUserInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusNoContent, nil)
-}
-
-func (a *API) rotateUserSubscription(w http.ResponseWriter, r *http.Request) {
-	updated, err := a.users.RotateSubToken(r.Context(), userFromContext(r.Context()), idParam(r))
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, updated.Response())
 }
 
 func (a *API) inviteInfo(w http.ResponseWriter, r *http.Request) {

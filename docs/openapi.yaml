@@ -810,6 +810,50 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/v1/users/{id}/role:
+    put:
+      tags: [users]
+      summary: Сменить роль человека
+      description: |
+        **Только владелец.** Администратору это не разрешено: иначе он мог бы
+        поднять себе помощника или понизить коллегу, и различие между владельцем
+        и администратором перестало бы что-либо значить.
+
+        **Сотрудник → администратор.** Человек переходит в статус `invited`
+        и получает письмо со ссылкой «задать имя и пароль» — то же самое, что
+        при создании администратора. VPN у него продолжает работать всё это
+        время: доступ не зависит от того, принял он приглашение или нет.
+
+        **Администратор → сотрудник.** Пароль стирается, сессии удаляются,
+        неиспользованные приглашения гасятся — в панель он больше не войдёт.
+        Ссылку на конфигурацию он получит письмом: видеть её в панели ему
+        теперь негде.
+
+        Роль владельца сменить нельзя, повысить кого-то до владельца — тоже.
+        Установка той же роли ничего не делает и писем не шлёт.
+      parameters:
+        - $ref: "#/components/parameters/ObjectID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [admin, user] }
+      responses:
+        "200":
+          description: Роль изменена
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
   /api/v1/users/{id}/invite:
     post:
       tags: [users]
@@ -832,31 +876,6 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/IntegrationDisabled" }
-
-  /api/v1/users/{id}/subscription/rotate:
-    post:
-      tags: [users]
-      summary: Сменить ссылку подписки
-      description: |
-        Мгновенно обрывает доступ по старой ссылке, не трогая панель.
-
-        Уже настроенные клиенты продолжат работать до следующего обновления
-        подписки: для настоящего отзыва нужна ещё и блокировка через `PATCH`
-        со `status: suspended`.
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema: { type: string }
-      responses:
-        "200":
-          description: Ссылка обновлена
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/User" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
 
   /api/v1/vpn/status:
     get:

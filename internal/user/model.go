@@ -198,6 +198,10 @@ type CreateUserReq struct {
 	DeviceLimit int    `json:"device_limit"`
 }
 
+type ChangeRoleReq struct {
+	Role Role `json:"role"`
+}
+
 type UpdateUserReq struct {
 	Name        *string `json:"name"`
 	DeviceLimit *int    `json:"device_limit"`
