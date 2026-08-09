@@ -3,11 +3,25 @@ package api
 import (
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/spaceszone/vpn-server/internal/apperr"
 	"github.com/spaceszone/vpn-server/internal/user"
 )
+
+func intParam(raw, name string) (int, error) {
+	if raw == "" {
+		return 0, nil
+	}
+
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 1 {
+		return 0, apperr.Invalid("%s must be a positive integer, got %q", name, raw)
+	}
+	return value, nil
+}
 
 func (a *API) listUsers(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()

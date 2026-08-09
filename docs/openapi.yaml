@@ -384,7 +384,7 @@ paths:
         Поле `email` в теле вернёт 400.
 
         Чужое имя изменить нельзя — ручка работает только со своим аккаунтом.
-        Действие личное, в журнал `/activity` не пишется. Уже записанные
+        Действие личное, в журнал организации не пишется. Уже записанные
         события сохраняют имя, которое было в момент действия.
       requestBody:
         required: true
@@ -554,44 +554,6 @@ paths:
         "204": { description: Сессии удалены }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
-  /api/v1/activity:
-    get:
-      tags: [auth]
-      summary: Журнал действий организации
-      description: |
-        Действия админов внутри организации: приглашения, изменение прав,
-        удаление админов, переименование организации. Личные действия — смена
-        пароля, вход, повторная отправка письма — не записываются.
-
-        Записи отсортированы от новых к старым. Доступно любому админу
-        организации; чужие организации не видны.
-      parameters:
-        - name: page
-          in: query
-          description: Номер страницы, с 1. По умолчанию 1.
-          schema: { type: integer, minimum: 1, default: 1 }
-        - name: per_page
-          in: query
-          description: Размер страницы. По умолчанию 20, максимум 100.
-          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
-        - name: q
-          in: query
-          description: |
-            Поиск без учёта регистра по действию, объекту действия, имени
-            и почте автора.
-          schema: { type: string, maxLength: 200 }
-        - name: type
-          in: query
-          description: Фильтр по типу действия.
-          schema: { type: string, enum: [create, update, delete] }
-      responses:
-        "200":
-          description: Страница журнала
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActivityPage" }
-        "400": { $ref: "#/components/responses/ValidationError" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
 
   /api/v1/users:
     get:
@@ -1292,48 +1254,7 @@ components:
         total: { type: integer }
         total_pages: { type: integer }
 
-    ActivityEntry:
-      type: object
-      properties:
-        id: { type: string }
-        actor:
-          type: object
-          description: |
-            Кто совершил действие. Копия имени и почты на момент события —
-            запись остаётся читаемой даже после удаления админа.
-          properties:
-            id: { type: string }
-            name: { type: string, example: Роман }
-            email: { type: string, format: email }
-        action:
-          type: string
-          description: Что произошло.
-          enum:
-            - organization.created
-            - organization.renamed
-            - invite.created
-            - invite.revoked
-            - admin.joined
-            - admin.deleted
-        type:
-          type: string
-          description: Характер действия.
-          enum: [create, update, delete]
-        target:
-          type: string
-          description: Над чем действие совершено — почта админа или название организации.
-          example: ann@acme.com
-        created_at: { type: string, format: date-time }
 
-    ActivityPage:
-      type: object
-      properties:
-        items:
-          items: { $ref: "#/components/schemas/ActivityEntry" }
-        page: { type: integer, example: 1 }
-        per_page: { type: integer, example: 20 }
-        total: { type: integer, example: 42 }
-        total_pages: { type: integer, example: 3 }
 
     Organization:
       type: object

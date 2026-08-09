@@ -12,7 +12,7 @@ model: opus
 ## Главное правило проекта
 
 **Индекс должен покрывать сортировку целиком.** Здесь на этом уже обжигались:
-журнал сортируется по `{created_at: -1, _id: -1}`, а индекс был
+список людей сортируется по `{created_at: -1, _id: -1}`, а индекс был
 `{organization_id: 1, created_at: -1}` — без `_id`. Mongo не могла отдать
 страницу по индексу и сортировала всю выборку в памяти: на 200 000 записей
 402 мс и 200 000 прочитанных документов вместо 12 мс и 20 документов.
@@ -27,12 +27,12 @@ model: opus
 ```bash
 docker exec server-mongo-1 mongosh --quiet --eval '
 db = db.getSiblingDB("vpn_perf");
-db.activity_logs.drop();
-db.activity_logs.createIndex({organization_id:1, created_at:-1, _id:-1});
+db.users.drop();
+db.users.createIndex({organization_id:1, created_at:-1, _id:-1});
 const org = ObjectId(), actor = ObjectId();
 const bulk = [];
 for (let i = 0; i < 200000; i++) bulk.push({ /* реалистичный документ */ });
-for (let i = 0; i < bulk.length; i += 20000) db.activity_logs.insertMany(bulk.slice(i, i+20000));
+for (let i = 0; i < bulk.length; i += 20000) db.users.insertMany(bulk.slice(i, i+20000));
 
 function ex(name, cur) {
   const e = cur.explain("executionStats").executionStats;
@@ -40,7 +40,7 @@ function ex(name, cur) {
   print(name.padEnd(28) + " docs=" + e.totalDocsExamined +
         " ms=" + e.executionTimeMillis + (blocking ? "  сортировка в памяти" : "  по индексу"));
 }
-ex("страница 1", db.activity_logs.find({organization_id:org}).sort({created_at:-1,_id:-1}).limit(20));
+ex("страница 1", db.users.find({organization_id:org}).sort({created_at:-1,_id:-1}).limit(20));
 '
 ```
 
@@ -57,7 +57,7 @@ ex("страница 1", db.activity_logs.find({organization_id:org}).sort({crea
 
 ## Что смотреть
 
-- **Планы всех списочных запросов**: журнал, админы, приглашения, сессии.
+- **Планы всех списочных запросов**: люди организации, серверы, приглашения, сессии.
 - **Число обращений к базе на запрос.** Аутентификация делает один запрос за
   админом на каждый запрос к API — это плата за возможность отзыва. `GET /me`
   добавляет организацию и, если почта не подтверждена, статус подтверждения.
@@ -68,10 +68,10 @@ ex("страница 1", db.activity_logs.find({organization_id:org}).sort({crea
 - **Пагинация через skip** линейно деградирует. Пока коллекции ограничены TTL,
   это приемлемо; если объём вырастет — предлагай курсорную пагинацию по `_id`.
 
-Поиск по подстроке (`search` + `regexp.QuoteMeta`) всегда читает всю выборку
-организации — это свойство подстрочного поиска, а не дефект. Ускоряется он
-только сужением выборки или переходом на текстовый индекс, что меняет семантику
-поиска. Не выдавай это за легко исправимую проблему.
+Поиск по подстроке (`regexp.QuoteMeta` в списке людей) всегда читает всю
+выборку организации — это свойство подстрочного поиска, а не дефект. Ускоряется
+он только сужением выборки или переходом на текстовый индекс, что меняет
+семантику поиска. Не выдавай это за легко исправимую проблему.
 
 ## Правки
 

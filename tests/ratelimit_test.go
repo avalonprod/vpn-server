@@ -23,7 +23,7 @@ func limitedRouter(t *testing.T) http.Handler {
 
 	activityLog := activity.NewService(nil)
 	users := user.NewService(nil, nil, nil, activityLog, nil, nil, tokens, user.Config{})
-	return api.New(users, server.NewService(nil), activityLog, api.Config{
+	return api.New(users, server.NewService(nil), api.Config{
 		RateLimitEnabled: true,
 	}).Router()
 }

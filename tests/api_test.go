@@ -31,7 +31,7 @@ func testRouter() http.Handler {
 
 	activityLog := activity.NewService(nil)
 	users := user.NewService(nil, nil, nil, activityLog, nil, nil, tokens, user.Config{})
-	return api.New(users, server.NewService(nil), activityLog, api.Config{
+	return api.New(users, server.NewService(nil), api.Config{
 		ExposeDocs: true,
 	}).Router()
 }
@@ -101,7 +101,6 @@ func TestOnlyExpectedRoutesExist(t *testing.T) {
 		"GET /api/v1/me/sessions":          true,
 		"DELETE /api/v1/me/sessions":       true,
 		"PATCH /api/v1/organization":       true,
-		"GET /api/v1/activity":             true,
 		"GET /api/v1/servers":              true,
 		"GET /api/v1/vpn/status":           true,
 		"GET /api/v1/users":                true,
@@ -148,7 +147,6 @@ func TestProtectedRoutesRequireToken(t *testing.T) {
 		{http.MethodGet, "/api/v1/me/sessions"},
 		{http.MethodDelete, "/api/v1/me/sessions"},
 		{http.MethodPatch, "/api/v1/organization"},
-		{http.MethodGet, "/api/v1/activity"},
 		{http.MethodGet, "/api/v1/vpn/status"},
 		{http.MethodGet, "/api/v1/users"},
 		{http.MethodPost, "/api/v1/users"},

@@ -3,8 +3,6 @@ package activity
 import (
 	"context"
 	"fmt"
-	"regexp"
-	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -23,32 +21,7 @@ type doc struct {
 	Action         string        `bson:"action"`
 	Type           string        `bson:"type"`
 	Target         string        `bson:"target"`
-	Search         string        `bson:"search"`
 	CreatedAt      time.Time     `bson:"created_at"`
-}
-
-func (d doc) toModel() Entry {
-	return Entry{
-		ID:             d.ID.Hex(),
-		OrganizationID: d.OrganizationID.Hex(),
-		Actor: Actor{
-			ID:    d.ActorID.Hex(),
-			Name:  d.ActorName,
-			Email: d.ActorEmail,
-		},
-		Action:    d.Action,
-		Type:      Type(d.Type),
-		Target:    d.Target,
-		CreatedAt: d.CreatedAt,
-	}
-}
-
-func skipFor(page, perPage int) int64 {
-	skip := (int64(page) - 1) * int64(perPage)
-	if skip < 0 {
-		return 0
-	}
-	return skip
 }
 
 type Store struct {
@@ -91,59 +64,9 @@ func (s *Store) Create(ctx context.Context, entry Entry) error {
 		Action:         entry.Action,
 		Type:           string(entry.Type),
 		Target:         entry.Target,
-		Search:         searchText(entry),
 		CreatedAt:      entry.CreatedAt,
 	}); err != nil {
 		return fmt.Errorf("activity: create: %w", err)
 	}
 	return nil
-}
-
-func (s *Store) List(ctx context.Context, params ListParams) ([]Entry, int64, error) {
-	orgID, err := storage.ObjectID(params.OrganizationID)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	filter := bson.M{"organization_id": orgID}
-	if params.Type != "" {
-		filter["type"] = string(params.Type)
-	}
-	if params.Query != "" {
-		filter["search"] = bson.Regex{Pattern: regexp.QuoteMeta(strings.ToLower(params.Query))}
-	}
-
-	total, err := s.col.CountDocuments(ctx, filter)
-	if err != nil {
-		return nil, 0, fmt.Errorf("activity: count: %w", err)
-	}
-
-	cur, err := s.col.Find(ctx, filter,
-		options.Find().
-			SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}).
-			SetSkip(skipFor(params.Page, params.PerPage)).
-			SetLimit(int64(params.PerPage)))
-	if err != nil {
-		return nil, 0, fmt.Errorf("activity: list: %w", err)
-	}
-
-	var docs []doc
-	if err := cur.All(ctx, &docs); err != nil {
-		return nil, 0, fmt.Errorf("activity: list: %w", err)
-	}
-
-	entries := make([]Entry, 0, len(docs))
-	for _, d := range docs {
-		entries = append(entries, d.toModel())
-	}
-	return entries, total, nil
-}
-
-func searchText(entry Entry) string {
-	return strings.ToLower(strings.Join([]string{
-		entry.Action,
-		entry.Target,
-		entry.Actor.Name,
-		entry.Actor.Email,
-	}, " "))
 }

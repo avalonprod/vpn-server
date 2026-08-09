@@ -8,7 +8,6 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 
-	"github.com/spaceszone/vpn-server/internal/activity"
 	"github.com/spaceszone/vpn-server/internal/server"
 	"github.com/spaceszone/vpn-server/internal/user"
 )
@@ -38,13 +37,11 @@ var (
 type API struct {
 	users        *user.Service
 	servers      *server.Service
-	activity     *activity.Service
 	cfg          Config
 	loginByEmail *limiter
 }
 
-func New(users *user.Service, servers *server.Service,
-	activityLog *activity.Service, cfg Config) *API {
+func New(users *user.Service, servers *server.Service, cfg Config) *API {
 	if len(cfg.AllowedOrigins) == 0 {
 		cfg.AllowedOrigins = []string{"*"}
 	}
@@ -58,7 +55,6 @@ func New(users *user.Service, servers *server.Service,
 	return &API{
 		users:        users,
 		servers:      servers,
-		activity:     activityLog,
 		cfg:          cfg,
 		loginByEmail: newLimiter(10, 30*time.Second),
 	}
@@ -124,7 +120,6 @@ func (a *API) Router() http.Handler {
 			r.Get("/me/sessions", a.listSessions)
 			r.Delete("/me/sessions", a.revokeSessions)
 			r.Patch("/organization", a.updateOrganization)
-			r.Get("/activity", a.listActivity)
 			r.Get("/servers", a.listServers)
 
 			r.Get("/vpn/status", a.vpnStatus)

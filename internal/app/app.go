@@ -187,7 +187,7 @@ func Run() error {
 		start("health-checker", checker.Run)
 	}
 
-	handler := api.New(userService, serverService, activityService, api.Config{
+	handler := api.New(userService, serverService, api.Config{
 		AllowedOrigins:   cfg.HTTP.AllowedOrigins,
 		RequestTimeout:   cfg.HTTP.RequestTimeout,
 		MaxBodyBytes:     cfg.HTTP.MaxBodyBytes,
