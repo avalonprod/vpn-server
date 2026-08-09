@@ -41,9 +41,18 @@ func writeError(w http.ResponseWriter, err error) {
 	var (
 		validationErr *apperr.ValidationError
 		tooManyErr    *apperr.TooManyRequestsError
+		rowsErr       *apperr.RowsError
+		seatsErr      *apperr.SeatsError
 	)
 
 	switch {
+	case errors.As(err, &rowsErr):
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error": rowsErr.Message,
+			"rows":  rowsErr.Rows,
+		})
+	case errors.As(err, &seatsErr):
+		writeJSON(w, http.StatusConflict, errorResponse{Error: seatsErr.Error()})
 	case errors.As(err, &validationErr):
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: validationErr.Message})
 	case errors.As(err, &tooManyErr):

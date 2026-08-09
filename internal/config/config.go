@@ -76,23 +76,22 @@ type Workers struct {
 	ProbeTTL       time.Duration
 }
 
-type SMTP struct {
-	Host     string
-	Port     int
-	Username string
-	Password string
-	From     string
-	FromName string
-	Timeout  time.Duration
-	TLS      string
+type Email struct {
+	APIKey        string
+	From          string
+	FromName      string
+	Timeout       time.Duration
+	MaxConcurrent int
 }
+
+func (e Email) Enabled() bool { return e.APIKey != "" }
 
 type Config struct {
 	Env             string
 	HTTP            HTTP
 	Mongo           Mongo
 	JWT             JWT
-	SMTP            SMTP
+	Email           Email
 	Remnawave       Remnawave
 	Workers         Workers
 	PublicURL       string
@@ -161,15 +160,12 @@ func Load() (*Config, error) {
 			HealthInterval: envDuration("HEALTH_INTERVAL", time.Minute, fail),
 			ProbeTTL:       envDuration("PROBE_TTL", 5*time.Minute, fail),
 		},
-		SMTP: SMTP{
-			Host:     env("SMTP_HOST", ""),
-			Port:     envInt("SMTP_PORT", 587, fail),
-			Username: env("SMTP_USERNAME", ""),
-			Password: env("SMTP_PASSWORD", ""),
-			From:     env("SMTP_FROM", ""),
-			FromName: env("SMTP_FROM_NAME", "VPN"),
-			Timeout:  envDuration("SMTP_TIMEOUT", 10*time.Second, fail),
-			TLS:      smtpTLS(env("SMTP_TLS", "auto"), fail),
+		Email: Email{
+			APIKey:        env("RESEND_API_KEY", ""),
+			From:          env("EMAIL_FROM", ""),
+			FromName:      env("EMAIL_FROM_NAME", "VPN"),
+			Timeout:       envDuration("EMAIL_TIMEOUT", 15*time.Second, fail),
+			MaxConcurrent: envInt("EMAIL_MAX_CONCURRENT", 4, fail),
 		},
 		PublicURL:       strings.TrimRight(env("APP_PUBLIC_URL", "http://localhost:8080"), "/"),
 		FrontendURL:     strings.TrimRight(env("FRONTEND_URL", "http://localhost:3000"), "/"),
@@ -188,10 +184,7 @@ func Load() (*Config, error) {
 	}
 
 	if cfg.SupportEmail == "" {
-		cfg.SupportEmail = normalizeEmail(cfg.SMTP.From)
-	}
-	if cfg.SupportEmail == "" {
-		cfg.SupportEmail = normalizeEmail(cfg.SMTP.Username)
+		cfg.SupportEmail = normalizeEmail(cfg.Email.From)
 	}
 
 	cfg.validate(fail)
@@ -259,17 +252,6 @@ func (c *Config) validate(fail *loadError) {
 	if c.IsProduction() && !c.HTTP.RateLimit {
 		fail.add("RATE_LIMIT_ENABLED must not be disabled in production")
 	}
-}
-
-func smtpTLS(raw string, fail *loadError) string {
-	mode := strings.ToLower(strings.TrimSpace(raw))
-	switch mode {
-	case "auto", "starttls", "tls", "none":
-		return mode
-	}
-
-	fail.add("SMTP_TLS must be one of auto, starttls, tls, none, got %q", raw)
-	return "auto"
 }
 
 func validateURL(raw, key string) error {

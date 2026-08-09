@@ -39,6 +39,7 @@ type doc struct {
 	LastCounterBytes   int64      `bson:"last_counter_bytes"`
 	LastSampledAt      *time.Time `bson:"last_sampled_at,omitempty"`
 	WelcomeSentAt      *time.Time `bson:"welcome_sent_at,omitempty"`
+	WelcomeAttemptAt   *time.Time `bson:"welcome_attempt_at,omitempty"`
 
 	Dirty     bool       `bson:"dirty"`
 	DirtyAt   *time.Time `bson:"dirty_at,omitempty"`
@@ -227,6 +228,32 @@ func (s *Store) GetByID(ctx context.Context, id string) (*User, error) {
 		return nil, err
 	}
 	return s.findOne(ctx, bson.M{"_id": parsed})
+}
+
+func (s *Store) ExistingEmails(ctx context.Context, emails []string) (map[string]bool, error) {
+	if len(emails) == 0 {
+		return map[string]bool{}, nil
+	}
+
+	cur, err := s.users.Find(ctx,
+		bson.M{"email_lc": bson.M{"$in": emails}},
+		options.Find().SetProjection(bson.M{"email_lc": 1}))
+	if err != nil {
+		return nil, fmt.Errorf("user: existing emails: %w", err)
+	}
+
+	var docs []struct {
+		EmailLC string `bson:"email_lc"`
+	}
+	if err := cur.All(ctx, &docs); err != nil {
+		return nil, fmt.Errorf("user: existing emails: %w", err)
+	}
+
+	taken := make(map[string]bool, len(docs))
+	for _, d := range docs {
+		taken[d.EmailLC] = true
+	}
+	return taken, nil
 }
 
 func (s *Store) GetByEmail(ctx context.Context, email string) (*User, error) {
@@ -462,8 +489,35 @@ func (s *Store) Activate(ctx context.Context, id, name, passwordHash string, now
 	}})
 }
 
+func (s *Store) ClaimWelcome(ctx context.Context, retryAfter time.Duration, now time.Time) (*User, error) {
+	var d doc
+	err := s.users.FindOneAndUpdate(ctx,
+		bson.M{
+			"role":            string(RoleUser),
+			"status":          string(StatusActive),
+			"rw_uuid":         bson.M{"$exists": true, "$ne": ""},
+			"welcome_sent_at": bson.M{"$exists": false},
+			"$or": []bson.M{
+				{"welcome_attempt_at": bson.M{"$exists": false}},
+				{"welcome_attempt_at": bson.M{"$lt": now.Add(-retryAfter)}},
+			},
+		},
+		bson.M{"$set": bson.M{"welcome_attempt_at": now}},
+		options.FindOneAndUpdate().
+			SetSort(bson.D{{Key: "created_at", Value: 1}}).
+			SetReturnDocument(options.After),
+	).Decode(&d)
+	if err != nil {
+		return nil, storage.Decoded(err, "claim welcome")
+	}
+	return d.toModel(), nil
+}
+
 func (s *Store) MarkWelcomeSent(ctx context.Context, id string, now time.Time) error {
-	return s.patch(ctx, id, bson.M{"$set": bson.M{"welcome_sent_at": now}})
+	return s.patch(ctx, id, bson.M{
+		"$set":   bson.M{"welcome_sent_at": now},
+		"$unset": bson.M{"welcome_attempt_at": ""},
+	})
 }
 
 func (s *Store) GetInviteByTokenHash(ctx context.Context, tokenHash string, now time.Time) (*Invite, error) {

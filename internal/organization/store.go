@@ -141,6 +141,48 @@ func (s *Store) TakeSeat(ctx context.Context, id string, now time.Time) (*Organi
 	return d.toModel(), nil
 }
 
+func (s *Store) TakeSeats(ctx context.Context, id string, count int, now time.Time) (*Organization, error) {
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return nil, err
+	}
+	if count < 1 {
+		return nil, storage.ErrNotFound
+	}
+
+	var d doc
+	err = s.col.FindOneAndUpdate(ctx,
+		bson.M{
+			"_id":    parsed,
+			"status": string(StatusActive),
+			"$expr":  bson.M{"$lte": bson.A{bson.M{"$add": bson.A{"$seats_used", count}}, "$seats_limit"}},
+		},
+		bson.M{"$inc": bson.M{"seats_used": count}, "$set": bson.M{"updated_at": now}},
+		options.FindOneAndUpdate().SetReturnDocument(options.After),
+	).Decode(&d)
+	if err != nil {
+		return nil, storage.Decoded(err, "take seats")
+	}
+	return d.toModel(), nil
+}
+
+func (s *Store) ReleaseSeats(ctx context.Context, id string, count int, now time.Time) error {
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return err
+	}
+	if count < 1 {
+		return nil
+	}
+
+	if _, err := s.col.UpdateOne(ctx,
+		bson.M{"_id": parsed, "seats_used": bson.M{"$gte": count}},
+		bson.M{"$inc": bson.M{"seats_used": -count}, "$set": bson.M{"updated_at": now}}); err != nil {
+		return fmt.Errorf("organization: release seats: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) ReleaseSeat(ctx context.Context, id string, now time.Time) error {
 	parsed, err := storage.ObjectID(id)
 	if err != nil {
@@ -153,6 +195,13 @@ func (s *Store) ReleaseSeat(ctx context.Context, id string, now time.Time) error
 		return fmt.Errorf("organization: release seat: %w", err)
 	}
 	return nil
+}
+
+func (s *Store) SetSeatsLimit(ctx context.Context, id string, limit int, now time.Time) error {
+	return s.update(ctx, id, bson.M{"$set": bson.M{
+		"seats_limit": limit,
+		"updated_at":  now,
+	}})
 }
 
 func (s *Store) SetSeatsUsed(ctx context.Context, id string, used int, now time.Time) error {

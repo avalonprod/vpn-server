@@ -51,6 +51,21 @@ func (a *API) createUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"user": created.Response()})
 }
 
+func (a *API) importUsers(w http.ResponseWriter, r *http.Request) {
+	var in user.ImportReq
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+
+	result, err := a.users.Import(r.Context(), userFromContext(r.Context()), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, result)
+}
+
 func (a *API) getUser(w http.ResponseWriter, r *http.Request) {
 	found, err := a.users.Get(r.Context(), userFromContext(r.Context()), idParam(r))
 	if err != nil {

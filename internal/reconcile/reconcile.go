@@ -26,11 +26,14 @@ const (
 	batchSize           = 200
 	staleEvery          = 20
 	maxReportedFailures = 5
+	welcomeBatch        = 50
+	defaultWelcomeRetry = 5 * time.Minute
 )
 
 type Config struct {
-	Interval time.Duration
-	Squad    string
+	Interval          time.Duration
+	Squad             string
+	WelcomeRetryAfter time.Duration
 }
 
 type Notifier interface {
@@ -57,6 +60,9 @@ func New(orgs *organization.Store, users *user.Store,
 	state *StateStore, provider vpn.Provider, notify Notifier, cfg Config) *Reconciler {
 	if cfg.Interval <= 0 {
 		cfg.Interval = defaultInterval
+	}
+	if cfg.WelcomeRetryAfter <= 0 {
+		cfg.WelcomeRetryAfter = defaultWelcomeRetry
 	}
 
 	return &Reconciler{
@@ -127,6 +133,9 @@ func (r *Reconciler) RunOnce(ctx context.Context) error {
 	if err := r.reconcileMembers(ctx); err != nil {
 		failures = append(failures, err)
 	}
+	if err := r.deliverWelcome(ctx); err != nil {
+		failures = append(failures, err)
+	}
 
 	if r.round%staleEvery == 0 {
 		if err := r.reconcileStale(ctx); err != nil {
@@ -181,6 +190,32 @@ func firstErrors(failures []error) error {
 	return errors.Join(reported...)
 }
 
+func (r *Reconciler) deliverWelcome(ctx context.Context) error {
+	if r.notify == nil {
+		return nil
+	}
+
+	var failures []error
+	for range welcomeBatch {
+		m, err := r.users.ClaimWelcome(ctx, r.cfg.WelcomeRetryAfter, time.Now().UTC())
+		if errors.Is(err, storage.ErrNotFound) {
+			break
+		}
+		if err != nil {
+			failures = append(failures, err)
+			break
+		}
+
+		if err := r.notify.UserProvisioned(ctx, m.ID); err != nil {
+			failures = append(failures, fmt.Errorf("welcome for %s: %w", m.ID, err))
+			if ctx.Err() != nil {
+				break
+			}
+		}
+	}
+	return firstErrors(failures)
+}
+
 func (r *Reconciler) applyMember(ctx context.Context, m *user.User) error {
 	org, err := r.orgs.GetByID(ctx, m.OrganizationID)
 	if err != nil {
@@ -212,30 +247,11 @@ func (r *Reconciler) applyMember(ctx context.Context, m *user.User) error {
 	if account.UUID == m.RemnawaveUUID &&
 		account.ShortUUID == m.RemnawaveShortUUID &&
 		username == m.RemnawaveUsername {
-		if err := r.users.TouchSynced(ctx, m.ID, time.Now().UTC()); err != nil {
-			return err
-		}
-		r.notifyProvisioned(ctx, m)
-		return nil
+		return r.users.TouchSynced(ctx, m.ID, time.Now().UTC())
 	}
 
 	slog.Info("user provisioned", "user_id", m.ID, "username", username)
-	if err := r.users.SetProvisioned(ctx, m.ID, account.UUID, account.ShortUUID, username, time.Now().UTC()); err != nil {
-		return err
-	}
-
-	r.notifyProvisioned(ctx, m)
-	return nil
-}
-
-func (r *Reconciler) notifyProvisioned(ctx context.Context, m *user.User) {
-	if r.notify == nil || m.WelcomeSentAt != nil {
-		return
-	}
-
-	if err := r.notify.UserProvisioned(ctx, m.ID); err != nil {
-		slog.Error("notify provisioned failed", "user_id", m.ID, "error", err)
-	}
+	return r.users.SetProvisioned(ctx, m.ID, account.UUID, account.ShortUUID, username, time.Now().UTC())
 }
 
 func (r *Reconciler) removeMember(ctx context.Context, m *user.User) error {

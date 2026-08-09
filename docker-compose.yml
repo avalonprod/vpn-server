@@ -19,6 +19,11 @@ services:
       # Внутри сети compose база доступна по имени сервиса
       MONGO_URI: ${MONGO_URI:-mongodb://mongo:27017/?replicaSet=rs0}
       MONGO_DB: ${MONGO_DB:-vpn}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-VPN}
+      EMAIL_TIMEOUT: ${EMAIL_TIMEOUT:-15s}
+      EMAIL_MAX_CONCURRENT: ${EMAIL_MAX_CONCURRENT:-4}
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:8080}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required, see .env.example}
@@ -30,14 +35,6 @@ services:
       DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-USD}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-*}
       HTTP_REQUEST_TIMEOUT: ${HTTP_REQUEST_TIMEOUT:-20s}
-      SMTP_TLS: ${SMTP_TLS:-auto}
-      SMTP_TIMEOUT: ${SMTP_TIMEOUT:-10s}
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_USERNAME: ${SMTP_USERNAME:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      SMTP_FROM: ${SMTP_FROM:-}
-      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-VPN}
       SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
       # --- Remnawave ---
       REMNAWAVE_URL: ${REMNAWAVE_URL:-}

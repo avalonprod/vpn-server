@@ -577,12 +577,10 @@ func (s *Service) sendSubscription(ctx context.Context, target *User, organizati
 		return err
 	}
 
-	s.sendAsync(target.Email, "Доступ к VPN компании", body)
-
-	if err := s.store.MarkWelcomeSent(ctx, target.ID, time.Now().UTC()); err != nil {
+	if err := s.send(ctx, target.Email, "Доступ к VPN компании", body); err != nil {
 		return err
 	}
-	return nil
+	return s.store.MarkWelcomeSent(ctx, target.ID, time.Now().UTC())
 }
 
 func requireVerifiedEmail(actor *User) error {

@@ -28,6 +28,13 @@ import (
 
 const shutdownTimeout = 15 * time.Second
 
+func emailProvider(enabled bool) string {
+	if enabled {
+		return "resend"
+	}
+	return "log"
+}
+
 type indexer interface {
 	EnsureIndexes(context.Context) error
 }
@@ -47,8 +54,8 @@ func Run() error {
 		"frontend_url", cfg.FrontendURL,
 		"cors_allowed_origins", cfg.HTTP.AllowedOrigins,
 		"mongo_db", cfg.Mongo.Database,
-		"smtp_host", cfg.SMTP.Host,
-		"smtp_port", cfg.SMTP.Port,
+		"email_from", cfg.Email.From,
+		"email_provider", emailProvider(cfg.Email.Enabled()),
 		"rate_limit", cfg.HTTP.RateLimit,
 		"trust_proxy", cfg.HTTP.TrustProxy,
 		"expose_docs", cfg.HTTP.ExposeDocs,
@@ -95,17 +102,13 @@ func Run() error {
 	}
 
 	mail := mailer.New(mailer.Config{
-		Host:     cfg.SMTP.Host,
-		Port:     cfg.SMTP.Port,
-		Username: cfg.SMTP.Username,
-		Password: cfg.SMTP.Password,
-		From:     cfg.SMTP.From,
-		FromName: cfg.SMTP.FromName,
-		Timeout:  cfg.SMTP.Timeout,
-		TLS:      cfg.SMTP.TLS,
+		APIKey:   cfg.Email.APIKey,
+		From:     cfg.Email.From,
+		FromName: cfg.Email.FromName,
+		Timeout:  cfg.Email.Timeout,
 	})
-	if cfg.SMTP.Host == "" {
-		log.Warn("smtp is not configured, verification emails will be written to the log")
+	if !cfg.Email.Enabled() {
+		log.Warn("resend is not configured, emails will only be written to the log")
 	}
 
 	tokens, err := jwt.NewManager(cfg.JWT.Secret)
@@ -144,6 +147,7 @@ func Run() error {
 			SupportEmail:    cfg.SupportEmail,
 			SubscriptionURL: cfg.SubscriptionURL,
 			PublicURL:       cfg.PublicURL,
+			MailConcurrency: cfg.Email.MaxConcurrent,
 			Squad:           cfg.Remnawave.Squad,
 		})
 

@@ -68,6 +68,7 @@ type signup struct {
 	service *user.Service
 	mail    *letterbox
 	store   *user.Store
+	orgs    *organization.Store
 	db      *mongo.Database
 }
 
@@ -100,7 +101,7 @@ func newSignup(t *testing.T, ttl, cooldown time.Duration) *signup {
 			FrontendURL:     "http://localhost:3000",
 		})
 
-	return &signup{service: service, mail: box, store: users, db: db}
+	return &signup{service: service, mail: box, store: users, orgs: orgs, db: db}
 }
 
 func (s *signup) register(t *testing.T, email string) {

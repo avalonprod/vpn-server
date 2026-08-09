@@ -32,6 +32,7 @@ var (
 	limitAccept       = rateLimit{burst: 10, per: time.Minute}
 	limitSubscription = rateLimit{burst: 60, per: 10 * time.Second}
 	limitProbe        = rateLimit{burst: 60, per: 10 * time.Second}
+	limitImport       = rateLimit{burst: 5, per: time.Minute}
 )
 
 type API struct {
@@ -138,6 +139,7 @@ func (a *API) Router() http.Handler {
 			r.Route("/users", func(r chi.Router) {
 				r.Get("/", a.listUsers)
 				r.Post("/", a.limit("user-create", limitInvite, a.createUser))
+				r.Post("/import", a.limit("user-import", limitImport, a.importUsers))
 				r.Get("/{id}", a.getUser)
 				r.Patch("/{id}", a.updateUser)
 				r.Delete("/{id}", a.deleteUser)

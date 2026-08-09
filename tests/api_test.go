@@ -111,6 +111,7 @@ func TestOnlyExpectedRoutesExist(t *testing.T) {
 		"DELETE /api/v1/vpn/servers/{code}":           true,
 		"GET /api/v1/users":                           true,
 		"POST /api/v1/users":                          true,
+		"POST /api/v1/users/import":                   true,
 		"GET /api/v1/users/{id}":                      true,
 		"PATCH /api/v1/users/{id}":                    true,
 		"DELETE /api/v1/users/{id}":                   true,

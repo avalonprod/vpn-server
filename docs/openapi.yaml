@@ -699,6 +699,44 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /api/v1/users/import:
+    post:
+      tags: [users]
+      summary: Массовый импорт людей
+      description: |
+        От 1 до 70 человек за раз. У каждого имя, адрес и роль — `admin`
+        или `user` (по умолчанию `user`). Лимит устройств здесь не задаётся:
+        всем ставится значение по умолчанию, поменять его можно потом через
+        `PATCH /api/v1/users/{id}`.
+
+        **Импорт всё или ничего.** Сначала проверяется весь список, и если
+        хоть одна строка плохая, не создаётся никто — приходит 400 с разбором
+        по строкам. Это удобнее частичного успеха: вы правите файл и шлёте
+        его заново, не разбираясь, кто уже завёлся.
+
+        Больше свободных мест, чем есть у организации, импортировать нельзя:
+        ответ 409 с числами. Места резервируются одной атомарной операцией,
+        поэтому два одновременных импорта не пробьют лимит вдвоём.
+
+        Администраторам уходит приглашение задать пароль, сотрудникам —
+        письмо с конфигурацией после того, как сверка заведёт доступ.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ImportRequest" }
+      responses:
+        "201":
+          description: Все добавлены
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportResult" }
+        "400": { $ref: "#/components/responses/ImportRowsInvalid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/NoSeats" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
   /api/v1/users/{id}:
     parameters:
       - name: id
@@ -1200,6 +1238,26 @@ components:
           example:
             error: subscription is not ready yet, try again in a minute
 
+    ImportRowsInvalid:
+      description: Часть строк не прошла проверку — не создан никто
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: { type: string, example: 2 of 70 rows are invalid }
+              rows:
+                type: array
+                items: { $ref: "#/components/schemas/ImportRowError" }
+
+    NoSeats:
+      description: В организации не хватает свободных мест
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            error: "no seats left: 18 of 20 taken, requested 5"
+
     InviteInvalid:
       description: Приглашение не найдено, просрочено или уже использовано
       content:
@@ -1497,6 +1555,49 @@ components:
           pattern: "^[0-9]{6}$"
           description: Шесть цифр из письма.
           example: "418302"
+
+    ImportRequest:
+      type: object
+      required: [users]
+      properties:
+        users:
+          type: array
+          minItems: 1
+          maxItems: 70
+          items:
+            type: object
+            required: [email, name]
+            properties:
+              email: { type: string, format: email, example: bob@acme.com }
+              name: { type: string, maxLength: 200, example: Боб Петров }
+              role:
+                type: string
+                enum: [admin, user]
+                default: user
+
+    ImportRowError:
+      type: object
+      properties:
+        index:
+          type: integer
+          description: Номер строки в присланном списке, считая с нуля.
+          example: 4
+        email: { type: string, example: bob@acme.com }
+        error: { type: string, example: a user with this email already exists }
+
+    ImportResult:
+      type: object
+      properties:
+        created:
+          type: array
+          items: { $ref: "#/components/schemas/User" }
+        count: { type: integer, example: 70 }
+        seats:
+          type: object
+          description: Места организации после импорта.
+          properties:
+            used: { type: integer, example: 71 }
+            limit: { type: integer, example: 100 }
 
     LoginRequest:
       type: object

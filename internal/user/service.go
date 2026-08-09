@@ -25,7 +25,9 @@ const (
 	codeDigits       = 6
 	codeAttempts     = 8
 	maxCodeAttempts  = 5
-	answerFloor      = 150 * time.Millisecond
+
+	defaultMailConcurrency = 4
+	answerFloor            = 150 * time.Millisecond
 )
 
 type Mailer interface {
@@ -36,6 +38,7 @@ type Config struct {
 	SubscriptionURL string
 	PublicURL       string
 	Squad           string
+	MailConcurrency int
 	AccessTokenTTL  time.Duration
 	RefreshTokenTTL time.Duration
 	VerificationTTL time.Duration
@@ -55,6 +58,7 @@ type Service struct {
 	jwtManager    jwt.TokenManager
 	cfg           Config
 	background    *sync.WaitGroup
+	mailSlots     chan struct{}
 }
 
 func NewService(store *Store, sessions *SessionStore, organizations *organization.Store,
@@ -75,6 +79,9 @@ func NewService(store *Store, sessions *SessionStore, organizations *organizatio
 	if cfg.ResendCooldown <= 0 {
 		cfg.ResendCooldown = 2 * time.Minute
 	}
+	if cfg.MailConcurrency < 1 {
+		cfg.MailConcurrency = defaultMailConcurrency
+	}
 
 	return &Service{
 		store:         store,
@@ -86,6 +93,7 @@ func NewService(store *Store, sessions *SessionStore, organizations *organizatio
 		jwtManager:    jwtManager,
 		cfg:           cfg,
 		background:    &sync.WaitGroup{},
+		mailSlots:     make(chan struct{}, cfg.MailConcurrency),
 	}
 }
 
@@ -324,15 +332,26 @@ func (s *Service) UpdatePassword(ctx context.Context, actor *User, inp UpdatePas
 	return nil
 }
 
+func (s *Service) send(ctx context.Context, to, subject, body string) error {
+	select {
+	case s.mailSlots <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-s.mailSlots }()
+
+	sendCtx, cancel := context.WithTimeout(ctx, emailSendTimeout)
+	defer cancel()
+
+	return s.mailer.Send(sendCtx, to, subject, body)
+}
+
 func (s *Service) sendAsync(to, subject, body string) {
 	s.background.Add(1)
 	go func() {
 		defer s.background.Done()
 
-		ctx, cancel := context.WithTimeout(context.Background(), emailSendTimeout)
-		defer cancel()
-
-		if err := s.mailer.Send(ctx, to, subject, body); err != nil {
+		if err := s.send(context.Background(), to, subject, body); err != nil {
 			slog.Error("email failed", "to", to, "subject", subject, "error", err)
 		}
 	}()

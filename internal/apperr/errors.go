@@ -22,6 +22,32 @@ var (
 	ErrProbesDisabled       = errors.New("health probe reporting is disabled: set PROBE_TOKEN")
 )
 
+type RowError struct {
+	Index int    `json:"index"`
+	Email string `json:"email,omitempty"`
+	Error string `json:"error"`
+}
+
+type RowsError struct {
+	Message string
+	Rows    []RowError
+}
+
+func (e *RowsError) Error() string { return e.Message }
+
+type SeatsError struct {
+	Limit     int
+	Used      int
+	Requested int
+}
+
+func (e *SeatsError) Error() string {
+	return fmt.Sprintf("no seats left: %d of %d taken, requested %d",
+		e.Used, e.Limit, e.Requested)
+}
+
+func (e *SeatsError) Is(target error) bool { return target == ErrNoSeats }
+
 type ValidationError struct {
 	Message string
 }
