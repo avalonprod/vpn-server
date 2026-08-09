@@ -697,6 +697,10 @@ func (s *Store) Update(ctx context.Context, id string, fields bson.M, now time.T
 }
 
 func (s *Store) SetProvisioned(ctx context.Context, id, rwUUID, rwShortUUID, rwUsername string, now time.Time) error {
+	if rwUUID == "" || rwShortUUID == "" {
+		return fmt.Errorf("user: refusing to store an empty panel id for %s", id)
+	}
+
 	return s.patch(ctx, id, bson.M{"$set": bson.M{
 		"rw_uuid":       rwUUID,
 		"rw_short_uuid": rwShortUUID,

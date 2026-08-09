@@ -510,3 +510,36 @@ func TestVPNReportsWhenPanelHidesExistingUser(t *testing.T) {
 		t.Fatalf("ошибка должна объяснять противоречие: %v", err)
 	}
 }
+
+func TestVPNRefusesUserWithoutUUID(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"без uuid", `{"response":{"shortUuid":"s-1","username":"acme-1","status":"ACTIVE"}}`},
+		{"без shortUuid", `{"response":{"uuid":"u-1","username":"acme-1","status":"ACTIVE"}}`},
+		{"чужая форма ответа", `{"response":{"user":{"uuid":"u-1","shortUuid":"s-1"}}}`},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			stub := newPanelStub(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost {
+					writeJSON(w, 201, c.body)
+					return
+				}
+				writeJSON(w, 404, `{"message":"Not Found"}`)
+			})
+
+			_, err := newProvider(t, stub).EnsureUser(context.Background(), vpn.UserSpec{
+				Username: "acme-1", Enabled: true, ExpiresAt: time.Now().Add(time.Hour),
+			})
+			if err == nil {
+				t.Fatal("пользователь без uuid не должен считаться заведённым")
+			}
+			if !strings.Contains(err.Error(), "without uuid or shortUuid") {
+				t.Fatalf("ошибка должна называть причину: %v", err)
+			}
+		})
+	}
+}

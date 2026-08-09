@@ -266,8 +266,14 @@ func (r *Reconciler) applyMember(ctx context.Context, m *user.User) error {
 		return r.users.TouchSynced(ctx, m.ID, time.Now().UTC())
 	}
 
-	slog.Info("user provisioned", "user_id", m.ID, "username", username)
-	return r.users.SetProvisioned(ctx, m.ID, account.UUID, account.ShortUUID, username, time.Now().UTC())
+	if err := r.users.SetProvisioned(ctx, m.ID,
+		account.UUID, account.ShortUUID, username, time.Now().UTC()); err != nil {
+		return err
+	}
+
+	slog.Info("user provisioned",
+		"user_id", m.ID, "username", username, "rw_uuid", account.UUID)
+	return nil
 }
 
 func (r *Reconciler) removeMember(ctx context.Context, m *user.User) error {

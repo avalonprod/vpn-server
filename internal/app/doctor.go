@@ -86,9 +86,12 @@ func Doctor(ctx context.Context, out io.Writer) error {
 	p("")
 	p("=== Панель ===")
 
-	var provider vpn.Provider
+	var (
+		provider  vpn.Provider
+		remnawave *vpn.Remnawave
+	)
 	if cfg.Remnawave.Enabled() {
-		remnawave, err := vpn.New(vpn.Config{
+		client, err := vpn.New(vpn.Config{
 			BaseURL: cfg.Remnawave.URL,
 			Token:   cfg.Remnawave.Token,
 			Timeout: cfg.Remnawave.Timeout,
@@ -97,7 +100,7 @@ func Doctor(ctx context.Context, out io.Writer) error {
 		if err != nil {
 			p("  ОШИБКА клиента: %v", err)
 		} else {
-			provider = remnawave
+			provider, remnawave = client, client
 		}
 	}
 
@@ -112,6 +115,8 @@ func Doctor(ctx context.Context, out io.Writer) error {
 		} else {
 			p("  сквад %q -> %s", cfg.Remnawave.Squad, uuid)
 		}
+
+		reportUserShape(checkCtx, p, remnawave)
 
 		inbounds, err := provider.ListInbounds(checkCtx)
 		if err != nil {
@@ -198,6 +203,32 @@ func Doctor(ctx context.Context, out io.Writer) error {
 	}
 
 	return nil
+}
+
+func reportUserShape(ctx context.Context, p func(string, ...any), client *vpn.Remnawave) {
+	if client == nil {
+		return
+	}
+
+	probe, err := client.ProbeUsers(ctx)
+	if err != nil {
+		p("  ФОРМА ОТВЕТА не проверена: %v", err)
+		return
+	}
+	if probe.Users == 0 {
+		p("  пользователей в панели нет, форму ответа проверить не на чем")
+		return
+	}
+
+	if probe.HasUUID && probe.HasShort {
+		p("  форма ответа понятна: uuid и shortUuid на месте")
+		return
+	}
+
+	p("  ФОРМА ОТВЕТА НЕ ПОНЯТНА: uuid=%v shortUuid=%v", probe.HasUUID, probe.HasShort)
+	p("    поля пользователя: %v", probe.Keys)
+	p("    ответ панели: %s", probe.RawSample)
+	p("    Пришлите эти строки: по ним разбор подстраивается под вашу версию панели.")
 }
 
 func diagnose(org *organization.Organization, provider vpn.Provider, total, provisioned int64) string {

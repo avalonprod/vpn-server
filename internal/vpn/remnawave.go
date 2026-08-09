@@ -127,6 +127,15 @@ func (r *Remnawave) ResolveSquad(ctx context.Context, ref string) (string, error
 	return "", fmt.Errorf("vpn: panel has no squad %q, available: %s", ref, strings.Join(names, ", "))
 }
 
+func accountOf(user *userDTO, path string) (User, error) {
+	if user.UUID == "" || user.ShortUUID == "" {
+		return User{}, fmt.Errorf(
+			"vpn: %s returned user %q without uuid or shortUuid — the panel answers in a shape this client does not understand",
+			path, user.Username)
+	}
+	return User{UUID: user.UUID, ShortUUID: user.ShortUUID}, nil
+}
+
 func (r *Remnawave) EnsureUser(ctx context.Context, spec UserSpec) (User, error) {
 	existing, err := r.findUser(ctx, spec.Username)
 	if errors.Is(err, ErrNotFound) {
@@ -137,7 +146,7 @@ func (r *Remnawave) EnsureUser(ctx context.Context, spec UserSpec) (User, error)
 	}
 
 	if userMatches(existing, spec) {
-		return User{UUID: existing.UUID, ShortUUID: existing.ShortUUID}, nil
+		return accountOf(existing, "GET /api/users/by-username")
 	}
 
 	var updated userDTO
@@ -152,7 +161,7 @@ func (r *Remnawave) EnsureUser(ctx context.Context, spec UserSpec) (User, error)
 	if err != nil {
 		return User{}, err
 	}
-	return User{UUID: updated.UUID, ShortUUID: updated.ShortUUID}, nil
+	return accountOf(&updated, "PATCH /api/users")
 }
 
 func (r *Remnawave) createUser(ctx context.Context, spec UserSpec) (User, error) {
@@ -173,12 +182,12 @@ func (r *Remnawave) createUser(ctx context.Context, spec UserSpec) (User, error)
 			return User{}, fmt.Errorf(
 				"vpn: panel says user %s already exists but does not return it: %w", spec.Username, findErr)
 		}
-		return User{UUID: existing.UUID, ShortUUID: existing.ShortUUID}, nil
+		return accountOf(existing, "lookup after conflict")
 	}
 	if err != nil {
 		return User{}, err
 	}
-	return User{UUID: created.UUID, ShortUUID: created.ShortUUID}, nil
+	return accountOf(&created, "POST /api/users")
 }
 
 func (r *Remnawave) lookupUser(ctx context.Context, username string) (*userDTO, error) {
@@ -202,7 +211,7 @@ func (r *Remnawave) scanUsers(ctx context.Context, username string) (*userDTO, e
 		}
 
 		for i := range payload.Users {
-			if strings.EqualFold(payload.Users[i].Username, username) {
+			if strings.EqualFold(payload.Users[i].Username, username) && payload.Users[i].UUID != "" {
 				return &payload.Users[i], nil
 			}
 		}

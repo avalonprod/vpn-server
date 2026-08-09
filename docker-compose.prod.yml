@@ -78,3 +78,5 @@ services:
         max-size: "10m"
         max-file: "5"
 
+
+docker run --rm --network host  curlimages/curl:latest   -sS -w '\nHTTP %{http_code}\n' -H "Authorization: Bearer  eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1dWlkIjoiZDQzNDc2NTItNDNhYi00ZmM2LTk3YWItM2YyNmVjMGUyYzlmIiwidXNlcm5hbWUiOm51bGwsInJvbGUiOiJBUEkiLCJpYXQiOjE3ODU5OTI5MzEsImV4cCI6MTg1NTExMjkzMX0.3wO8lCQ45KnyDCKtaQ4oGVl8KWw2sFmz_PnZkJGVePs"   "http://10.0.0.2:8081/api/users?size=1&start=0" | head -c 800
