@@ -91,7 +91,14 @@ func (r *Reconciler) Run(ctx context.Context) {
 		}
 
 		if err != nil {
+			select {
+			case <-ctx.Done():
+				slog.Info("reconciler stopped")
+				return
+			case <-ticker.C:
+			}
 			r.drainWake()
+			continue
 		}
 
 		select {

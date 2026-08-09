@@ -67,6 +67,10 @@ type userDTO struct {
 	Traffic           userTrafficDTO `json:"userTraffic"`
 }
 
+type userListDTO struct {
+	Users []userDTO `json:"users"`
+}
+
 type createUserReq struct {
 	Username     string   `json:"username"`
 	Status       string   `json:"status"`

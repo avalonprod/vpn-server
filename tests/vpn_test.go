@@ -457,3 +457,56 @@ func TestVPNStopsOnContextCancel(t *testing.T) {
 		t.Fatal("при отменённом контексте вызов должен завершаться ошибкой")
 	}
 }
+
+func TestVPNTreatsBadRequestAlreadyExistsAsConflict(t *testing.T) {
+	var created atomic.Bool
+
+	stub := newPanelStub(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/users"):
+			created.Store(true)
+			writeJSON(w, 400, `{"message":"User username already exists","errorCode":"A019"}`)
+		case strings.Contains(r.URL.Path, "/users/by-username/"):
+			writeJSON(w, 404, `{"message":"Not Found"}`)
+		default:
+			writeJSON(w, 200, `{"response":{"total":1,"users":[
+				{"uuid":"u-1","shortUuid":"s-1","username":"acme-1","status":"ACTIVE"}]}}`)
+		}
+	})
+
+	account, err := newProvider(t, stub).EnsureUser(context.Background(), vpn.UserSpec{
+		Username: "acme-1", Enabled: true, ExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("панель ответила 400 «already exists» — это конфликт, а не отказ: %v", err)
+	}
+	if account.UUID != "u-1" || account.ShortUUID != "s-1" {
+		t.Fatalf("должны были подобрать существующего пользователя, получили %+v", account)
+	}
+	if !created.Load() {
+		t.Fatal("подготовка: создание не вызывалось")
+	}
+}
+
+func TestVPNReportsWhenPanelHidesExistingUser(t *testing.T) {
+	stub := newPanelStub(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/users"):
+			writeJSON(w, 400, `{"message":"User username already exists","errorCode":"A019"}`)
+		case strings.Contains(r.URL.Path, "/users/by-username/"):
+			writeJSON(w, 404, `{"message":"Not Found"}`)
+		default:
+			writeJSON(w, 200, `{"response":{"total":0,"users":[]}}`)
+		}
+	})
+
+	_, err := newProvider(t, stub).EnsureUser(context.Background(), vpn.UserSpec{
+		Username: "acme-1", Enabled: true, ExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err == nil {
+		t.Fatal("если панель и не отдаёт, и не создаёт — это ошибка")
+	}
+	if !strings.Contains(err.Error(), "already exists but does not return it") {
+		t.Fatalf("ошибка должна объяснять противоречие: %v", err)
+	}
+}

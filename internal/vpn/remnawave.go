@@ -12,6 +12,9 @@ import (
 const (
 	defaultTimeout = 15 * time.Second
 	defaultRetries = 3
+
+	userScanPageSize = 500
+	maxUserScanPages = 20
 )
 
 type Config struct {
@@ -165,9 +168,10 @@ func (r *Remnawave) createUser(ctx context.Context, spec UserSpec) (User, error)
 	}, &created)
 
 	if isConflict(err) {
-		existing, findErr := r.findUser(ctx, spec.Username)
+		existing, findErr := r.lookupUser(ctx, spec.Username)
 		if findErr != nil {
-			return User{}, findErr
+			return User{}, fmt.Errorf(
+				"vpn: panel says user %s already exists but does not return it: %w", spec.Username, findErr)
 		}
 		return User{UUID: existing.UUID, ShortUUID: existing.ShortUUID}, nil
 	}
@@ -175,6 +179,38 @@ func (r *Remnawave) createUser(ctx context.Context, spec UserSpec) (User, error)
 		return User{}, err
 	}
 	return User{UUID: created.UUID, ShortUUID: created.ShortUUID}, nil
+}
+
+func (r *Remnawave) lookupUser(ctx context.Context, username string) (*userDTO, error) {
+	found, err := r.findUser(ctx, username)
+	if err == nil {
+		return found, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	return r.scanUsers(ctx, username)
+}
+
+func (r *Remnawave) scanUsers(ctx context.Context, username string) (*userDTO, error) {
+	for page := range maxUserScanPages {
+		path := fmt.Sprintf("/api/users?size=%d&start=%d", userScanPageSize, page*userScanPageSize)
+
+		var payload userListDTO
+		if err := r.api.get(ctx, path, &payload); err != nil {
+			return nil, fmt.Errorf("vpn: scan users: %w", err)
+		}
+
+		for i := range payload.Users {
+			if strings.EqualFold(payload.Users[i].Username, username) {
+				return &payload.Users[i], nil
+			}
+		}
+		if len(payload.Users) < userScanPageSize {
+			break
+		}
+	}
+	return nil, ErrNotFound
 }
 
 func (r *Remnawave) findUser(ctx context.Context, username string) (*userDTO, error) {
@@ -267,7 +303,17 @@ func deviceLimit(value int) *int {
 
 func isConflict(err error) bool {
 	var apiErr *apiError
-	return errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	if apiErr.Status == http.StatusConflict {
+		return true
+	}
+	return apiErr.Status == http.StatusBadRequest && alreadyExists(apiErr.Message)
+}
+
+func alreadyExists(message string) bool {
+	return strings.Contains(strings.ToLower(message), "already exists")
 }
 
 func sameSet(a, b []string) bool {
