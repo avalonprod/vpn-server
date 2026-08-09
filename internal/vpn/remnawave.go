@@ -2,9 +2,11 @@ package vpn
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 )
@@ -127,17 +129,31 @@ func (r *Remnawave) ResolveSquad(ctx context.Context, ref string) (string, error
 	return "", fmt.Errorf("vpn: panel has no squad %q, available: %s", ref, strings.Join(names, ", "))
 }
 
-func accountOf(user *userDTO, path string) (User, error) {
+func accountOf(user *userDTO, path string, raw []byte) (User, error) {
 	if user.UUID == "" || user.ShortUUID == "" {
 		return User{}, fmt.Errorf(
-			"vpn: %s returned user %q without uuid or shortUuid — the panel answers in a shape this client does not understand",
-			path, user.Username)
+			"vpn: %s returned user %q without uuid or shortUuid, fields: %s, answer: %s",
+			path, user.Username, fieldNames(raw), truncate(string(raw)))
 	}
 	return User{UUID: user.UUID, ShortUUID: user.ShortUUID}, nil
 }
 
+func fieldNames(raw []byte) string {
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return "(не разобрать)"
+	}
+
+	names := make([]string, 0, len(fields))
+	for name := range fields {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return strings.Join(names, " ")
+}
+
 func (r *Remnawave) EnsureUser(ctx context.Context, spec UserSpec) (User, error) {
-	existing, err := r.findUser(ctx, spec.Username)
+	existing, existingRaw, err := r.findUser(ctx, spec.Username)
 	if errors.Is(err, ErrNotFound) {
 		return r.createUser(ctx, spec)
 	}
@@ -146,10 +162,10 @@ func (r *Remnawave) EnsureUser(ctx context.Context, spec UserSpec) (User, error)
 	}
 
 	if userMatches(existing, spec) {
-		return accountOf(existing, "GET /api/users/by-username")
+		return accountOf(existing, "GET /api/users/by-username", existingRaw)
 	}
 
-	var updated userDTO
+	var updatedRaw json.RawMessage
 	err = r.api.patch(ctx, "/api/users", updateUserReq{
 		UUID:         existing.UUID,
 		Status:       statusFor(spec.Enabled),
@@ -157,15 +173,20 @@ func (r *Remnawave) EnsureUser(ctx context.Context, spec UserSpec) (User, error)
 		ExpireAt:     formatTime(spec.ExpiresAt),
 		DeviceLimit:  deviceLimit(spec.DeviceLimit),
 		Squads:       spec.SquadUUIDs,
-	}, &updated)
+	}, &updatedRaw)
 	if err != nil {
 		return User{}, err
 	}
-	return accountOf(&updated, "PATCH /api/users")
+
+	var updated userDTO
+	if err := json.Unmarshal(updatedRaw, &updated); err != nil {
+		return User{}, fmt.Errorf("vpn: PATCH /api/users: decode: %w", err)
+	}
+	return accountOf(&updated, "PATCH /api/users", updatedRaw)
 }
 
 func (r *Remnawave) createUser(ctx context.Context, spec UserSpec) (User, error) {
-	var created userDTO
+	var raw json.RawMessage
 
 	err := r.api.post(ctx, "/api/users", createUserReq{
 		Username:     spec.Username,
@@ -174,7 +195,7 @@ func (r *Remnawave) createUser(ctx context.Context, spec UserSpec) (User, error)
 		ExpireAt:     formatTime(spec.ExpiresAt),
 		DeviceLimit:  deviceLimit(spec.DeviceLimit),
 		Squads:       spec.SquadUUIDs,
-	}, &created)
+	}, &raw)
 
 	if isConflict(err) {
 		existing, findErr := r.lookupUser(ctx, spec.Username)
@@ -182,18 +203,28 @@ func (r *Remnawave) createUser(ctx context.Context, spec UserSpec) (User, error)
 			return User{}, fmt.Errorf(
 				"vpn: panel says user %s already exists but does not return it: %w", spec.Username, findErr)
 		}
-		return accountOf(existing, "lookup after conflict")
+		return accountOf(existing.dto, "lookup after conflict", existing.raw)
 	}
 	if err != nil {
 		return User{}, err
 	}
-	return accountOf(&created, "POST /api/users")
+
+	var created userDTO
+	if err := json.Unmarshal(raw, &created); err != nil {
+		return User{}, fmt.Errorf("vpn: POST /api/users: decode: %w", err)
+	}
+	return accountOf(&created, "POST /api/users", raw)
 }
 
-func (r *Remnawave) lookupUser(ctx context.Context, username string) (*userDTO, error) {
-	found, err := r.findUser(ctx, username)
+type foundUser struct {
+	dto *userDTO
+	raw []byte
+}
+
+func (r *Remnawave) lookupUser(ctx context.Context, username string) (*foundUser, error) {
+	found, raw, err := r.findUser(ctx, username)
 	if err == nil {
-		return found, nil
+		return &foundUser{dto: found, raw: raw}, nil
 	}
 	if !errors.Is(err, ErrNotFound) {
 		return nil, err
@@ -201,18 +232,23 @@ func (r *Remnawave) lookupUser(ctx context.Context, username string) (*userDTO, 
 	return r.scanUsers(ctx, username)
 }
 
-func (r *Remnawave) scanUsers(ctx context.Context, username string) (*userDTO, error) {
+func (r *Remnawave) scanUsers(ctx context.Context, username string) (*foundUser, error) {
 	for page := range maxUserScanPages {
 		path := fmt.Sprintf("/api/users?size=%d&start=%d", userScanPageSize, page*userScanPageSize)
 
-		var payload userListDTO
-		if err := r.api.get(ctx, path, &payload); err != nil {
+		var raw json.RawMessage
+		if err := r.api.get(ctx, path, &raw); err != nil {
 			return nil, fmt.Errorf("vpn: scan users: %w", err)
+		}
+
+		var payload userListDTO
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return nil, fmt.Errorf("vpn: scan users: decode: %w", err)
 		}
 
 		for i := range payload.Users {
 			if strings.EqualFold(payload.Users[i].Username, username) && payload.Users[i].UUID != "" {
-				return &payload.Users[i], nil
+				return &foundUser{dto: &payload.Users[i], raw: raw}, nil
 			}
 		}
 		if len(payload.Users) < userScanPageSize {
@@ -222,15 +258,20 @@ func (r *Remnawave) scanUsers(ctx context.Context, username string) (*userDTO, e
 	return nil, ErrNotFound
 }
 
-func (r *Remnawave) findUser(ctx context.Context, username string) (*userDTO, error) {
+func (r *Remnawave) findUser(ctx context.Context, username string) (*userDTO, []byte, error) {
+	var raw json.RawMessage
+	if err := r.api.get(ctx, "/api/users/by-username/"+pathEscape(username), &raw); err != nil {
+		return nil, nil, err
+	}
+
 	var user userDTO
-	if err := r.api.get(ctx, "/api/users/by-username/"+pathEscape(username), &user); err != nil {
-		return nil, err
+	if err := json.Unmarshal(raw, &user); err != nil {
+		return nil, raw, fmt.Errorf("vpn: by-username: decode: %w", err)
 	}
 	if user.UUID == "" {
-		return nil, ErrNotFound
+		return nil, raw, ErrNotFound
 	}
-	return &user, nil
+	return &user, raw, nil
 }
 
 func (r *Remnawave) DeleteUser(ctx context.Context, uuid string) error {

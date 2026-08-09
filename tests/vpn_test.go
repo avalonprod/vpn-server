@@ -540,6 +540,9 @@ func TestVPNRefusesUserWithoutUUID(t *testing.T) {
 			if !strings.Contains(err.Error(), "without uuid or shortUuid") {
 				t.Fatalf("ошибка должна называть причину: %v", err)
 			}
+			if !strings.Contains(err.Error(), "fields:") || !strings.Contains(err.Error(), "answer:") {
+				t.Fatalf("ошибка должна показывать поля и сырой ответ: %v", err)
+			}
 		})
 	}
 }
