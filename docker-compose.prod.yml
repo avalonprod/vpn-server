@@ -39,6 +39,7 @@ services:
       VERIFICATION_TTL: ${VERIFICATION_TTL:-2m}
       INVITE_TTL: ${INVITE_TTL:-72h}
       VERIFICATION_RESEND_COOLDOWN: ${VERIFICATION_RESEND_COOLDOWN:-2m}
+      PASSWORD_RESET_TTL: ${PASSWORD_RESET_TTL:-30m}
       # Явный список источников обязателен: в проде значения по умолчанию нет.
       BILLING_REQUIRED: ${BILLING_REQUIRED:-false}
       BILLING_INTERVAL: ${BILLING_INTERVAL:-1h}

@@ -37,18 +37,19 @@ type Mailer interface {
 }
 
 type Config struct {
-	SubscriptionURL string
-	PublicURL       string
-	Squad           string
-	MailConcurrency int
-	AccessTokenTTL  time.Duration
-	RefreshTokenTTL time.Duration
-	VerificationTTL time.Duration
-	InviteTTL       time.Duration
-	ResendCooldown  time.Duration
-	FrontendURL     string
-	SupportEmail    string
-	BillingRequired bool
+	SubscriptionURL  string
+	PublicURL        string
+	Squad            string
+	MailConcurrency  int
+	AccessTokenTTL   time.Duration
+	RefreshTokenTTL  time.Duration
+	VerificationTTL  time.Duration
+	InviteTTL        time.Duration
+	PasswordResetTTL time.Duration
+	ResendCooldown   time.Duration
+	FrontendURL      string
+	SupportEmail     string
+	BillingRequired  bool
 }
 
 type Service struct {
@@ -78,6 +79,9 @@ func NewService(store *Store, sessions *SessionStore, organizations *organizatio
 	}
 	if cfg.InviteTTL <= 0 {
 		cfg.InviteTTL = 72 * time.Hour
+	}
+	if cfg.PasswordResetTTL <= 0 {
+		cfg.PasswordResetTTL = 30 * time.Minute
 	}
 	if cfg.ResendCooldown <= 0 {
 		cfg.ResendCooldown = 2 * time.Minute
@@ -343,6 +347,9 @@ func (s *Service) UpdatePassword(ctx context.Context, actor *User, inp UpdatePas
 
 	if err := s.sessions.DeleteByUser(ctx, actor.ID); err != nil {
 		return err
+	}
+	if err := s.store.DeletePasswordResets(ctx, actor.ID); err != nil {
+		slog.Error("delete password resets failed", "user_id", actor.ID, "error", err)
 	}
 
 	s.sendPasswordChangedEmail(actor)

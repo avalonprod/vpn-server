@@ -81,6 +81,8 @@ func writeError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusForbidden, errorResponse{Error: apperr.ErrEmailNotVerified.Error()})
 	case errors.Is(err, apperr.ErrInviteInvalid):
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: apperr.ErrInviteInvalid.Error()})
+	case errors.Is(err, apperr.ErrPasswordResetInvalid):
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: apperr.ErrPasswordResetInvalid.Error()})
 	case errors.Is(err, apperr.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, errorResponse{Error: apperr.ErrNotFound.Error()})
 	case errors.Is(err, apperr.ErrEmailExists):

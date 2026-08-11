@@ -39,6 +39,9 @@ func (s *Service) Run(ctx context.Context, interval time.Duration) {
 func (s *Service) RunOnce(ctx context.Context) error {
 	var failures []error
 
+	if err := s.CheckCatalog(ctx); err != nil {
+		failures = append(failures, err)
+	}
 	if err := s.settleOpenInvoices(ctx); err != nil {
 		failures = append(failures, err)
 	}
@@ -128,9 +131,9 @@ func (s *Service) issueRenewal(ctx context.Context, sub *Subscription) error {
 	if sub.NextPlanID != "" {
 		planID = sub.NextPlanID
 	}
-	plan, ok := PlanByID(planID)
-	if !ok {
-		return fmt.Errorf("billing: unknown plan %s", planID)
+	plan, err := s.renewalPlan(ctx, planID)
+	if err != nil {
+		return err
 	}
 
 	invoice, err := s.issueInvoice(ctx, sub, plan,

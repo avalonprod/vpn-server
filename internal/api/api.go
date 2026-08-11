@@ -28,6 +28,8 @@ var (
 	limitLogin        = rateLimit{burst: 10, per: 20 * time.Second}
 	limitRegister     = rateLimit{burst: 5, per: 2 * time.Minute}
 	limitResend       = rateLimit{burst: 5, per: time.Minute}
+	limitForgot       = rateLimit{burst: 5, per: 2 * time.Minute}
+	limitReset        = rateLimit{burst: 10, per: time.Minute}
 	limitVerify       = rateLimit{burst: 10, per: time.Minute}
 	limitInvite       = rateLimit{burst: 20, per: 30 * time.Second}
 	limitAccept       = rateLimit{burst: 10, per: time.Minute}
@@ -39,11 +41,12 @@ var (
 )
 
 type API struct {
-	users        *user.Service
-	servers      *server.Service
-	billing      *billing.Service
-	cfg          Config
-	loginByEmail *limiter
+	users         *user.Service
+	servers       *server.Service
+	billing       *billing.Service
+	cfg           Config
+	loginByEmail  *limiter
+	forgotByEmail *limiter
 }
 
 func New(users *user.Service, servers *server.Service,
@@ -59,11 +62,12 @@ func New(users *user.Service, servers *server.Service,
 	}
 
 	return &API{
-		users:        users,
-		servers:      servers,
-		billing:      billingService,
-		cfg:          cfg,
-		loginByEmail: newLimiter(10, 30*time.Second),
+		users:         users,
+		servers:       servers,
+		billing:       billingService,
+		cfg:           cfg,
+		loginByEmail:  newLimiter(10, 30*time.Second),
+		forgotByEmail: newLimiter(3, 2*time.Minute),
 	}
 }
 
@@ -113,6 +117,10 @@ func (a *API) Router() http.Handler {
 			r.Post("/register", a.limit("register", limitRegister, a.register))
 			r.Post("/verify", a.limit("verify", limitVerify, a.verifyEmail))
 			r.Post("/verify/resend", a.limit("resend", limitResend, a.resendVerification))
+			r.Post("/password/forgot", a.limit("password-forgot", limitForgot, a.forgotPassword))
+			r.Get("/password/reset/{token}",
+				a.limit("password-reset-info", limitReset, a.passwordResetInfo))
+			r.Post("/password/reset", a.limit("password-reset", limitReset, a.resetPassword))
 			r.Post("/login", a.limit("login", limitLogin, a.login))
 			r.Post("/refresh", a.limit("refresh", limitLogin, a.refresh))
 			r.Post("/logout", a.logout)

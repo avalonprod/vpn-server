@@ -143,9 +143,12 @@ func Run() error {
 			"set NOWPAYMENTS_API_KEY and NOWPAYMENTS_IPN_SECRET")
 	}
 
-	billingService, err := billing.NewService(billingStore, organizations, activityService,
+	billingService := billing.NewService(billingStore, organizations, activityService,
 		crypto, billing.Config{CallbackURL: cfg.PublicURL + api.CallbackPath})
-	if err != nil {
+
+	catalogCtx, cancelCatalog := context.WithTimeout(ctx, cfg.Mongo.Timeout)
+	defer cancelCatalog()
+	if err := billingService.CheckCatalog(catalogCtx); err != nil {
 		return err
 	}
 	if cfg.Billing.Required {
@@ -175,18 +178,19 @@ func Run() error {
 
 	userService := user.NewService(users, sessions, organizations,
 		activityService, provider, mail, tokens, user.Config{
-			AccessTokenTTL:  cfg.JWT.AccessTokenTTL,
-			RefreshTokenTTL: cfg.JWT.RefreshTTL,
-			VerificationTTL: cfg.VerificationTTL,
-			InviteTTL:       cfg.InviteTTL,
-			ResendCooldown:  cfg.ResendCooldown,
-			FrontendURL:     cfg.FrontendURL,
-			SupportEmail:    cfg.SupportEmail,
-			SubscriptionURL: cfg.SubscriptionURL,
-			PublicURL:       cfg.PublicURL,
-			BillingRequired: cfg.Billing.Required,
-			MailConcurrency: cfg.Email.MaxConcurrent,
-			Squad:           cfg.Remnawave.Squad,
+			AccessTokenTTL:   cfg.JWT.AccessTokenTTL,
+			RefreshTokenTTL:  cfg.JWT.RefreshTTL,
+			VerificationTTL:  cfg.VerificationTTL,
+			InviteTTL:        cfg.InviteTTL,
+			PasswordResetTTL: cfg.PasswordResetTTL,
+			ResendCooldown:   cfg.ResendCooldown,
+			FrontendURL:      cfg.FrontendURL,
+			SupportEmail:     cfg.SupportEmail,
+			SubscriptionURL:  cfg.SubscriptionURL,
+			PublicURL:        cfg.PublicURL,
+			BillingRequired:  cfg.Billing.Required,
+			MailConcurrency:  cfg.Email.MaxConcurrent,
+			Squad:            cfg.Remnawave.Squad,
 		})
 
 	workerCtx, stopWorkers := context.WithCancel(ctx)

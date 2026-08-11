@@ -50,11 +50,10 @@ func newBillingRig(t *testing.T) *billingRig {
 	}
 
 	crypto := cryptopay.NewFake(testIPNSecret)
-	service, err := billing.NewService(store, orgs, activity.NewService(logs), crypto,
+	service := billing.NewService(store, orgs, activity.NewService(logs), crypto,
 		billing.Config{CallbackURL: "https://vpn.example.com" + api.CallbackPath})
-	if err != nil {
-		t.Fatalf("service: %v", err)
-	}
+
+	seedPlans(t, db)
 
 	now := time.Now().UTC()
 	org := &organization.Organization{
@@ -70,6 +69,45 @@ func newBillingRig(t *testing.T) *billingRig {
 		db: db, store: store, service: service, orgs: orgs, org: org, crypto: crypto,
 		actor: activity.Actor{ID: org.OwnerID, Name: "Владелец", Email: "own@acme.com"},
 	}
+}
+
+func seedPlans(t *testing.T, db *mongo.Database) {
+	t.Helper()
+
+	now := time.Now().UTC()
+	catalog := []struct {
+		id    string
+		name  string
+		seats int
+		cents int64
+	}{
+		{"team-10", "Старт", 10, 4900},
+		{"team-15", "Команда", 15, 6900},
+		{"team-20", "Рост", 20, 8900},
+		{"team-30", "Бизнес", 30, 12900},
+	}
+
+	docs := make([]any, 0, len(catalog))
+	for _, plan := range catalog {
+		docs = append(docs, bson.M{
+			"_id": plan.id, "name": plan.name, "seats": plan.seats,
+			"price_cents": plan.cents, "currency": "USD", "interval": "month",
+			"created_at": now, "updated_at": now,
+		})
+	}
+	if _, err := db.Collection("plans").InsertMany(context.Background(), docs); err != nil {
+		t.Fatalf("тарифы: %v", err)
+	}
+}
+
+func (r *billingRig) plan(t *testing.T, id string) billing.Plan {
+	t.Helper()
+
+	plan, err := r.store.Plan(context.Background(), id)
+	if err != nil {
+		t.Fatalf("тариф %s: %v", id, err)
+	}
+	return plan
 }
 
 func (r *billingRig) subscribe(t *testing.T, planID string, method billing.PaymentMethod) (*billing.Subscription, *billing.Invoice) {
@@ -111,23 +149,202 @@ func (r *billingRig) shift(t *testing.T, field string, to time.Time) {
 	}
 }
 
-func TestPlanCatalogIsSane(t *testing.T) {
-	plans := billing.Plans()
+func TestCatalogComesFromTheDatabase(t *testing.T) {
+	ctx := context.Background()
+	r := newBillingRig(t)
+
+	plans, err := r.service.Plans(ctx)
+	if err != nil {
+		t.Fatalf("тарифы: %v", err)
+	}
 	if len(plans) != 4 {
-		t.Fatalf("тарифов %d, ждали 4", len(plans))
+		t.Fatalf("тарифов %d, ждали 4 вставленных в коллекцию plans", len(plans))
 	}
 
 	wantSeats := []int{10, 15, 20, 30}
-	for i, plan := range plans {
-		if plan.Seats != wantSeats[i] {
-			t.Fatalf("тариф %s: %d мест, ждали %d", plan.ID, plan.Seats, wantSeats[i])
+	for i := range plans {
+		if plans[i].Seats != wantSeats[i] {
+			t.Fatalf("тариф %s: %d мест, ждали %d: каталог сортируется по местам",
+				plans[i].ID, plans[i].Seats, wantSeats[i])
 		}
-		if plan.PriceCents <= 0 || plan.Currency == "" {
-			t.Fatalf("тариф %s без цены или валюты", plan.ID)
+	}
+
+	if _, err := r.db.Collection("plans").InsertOne(ctx, bson.M{
+		"_id": "team-50", "name": "Корпорация", "seats": 50,
+		"price_cents": int64(19900), "currency": "USD", "interval": "month",
+	}); err != nil {
+		t.Fatalf("вставка тарифа: %v", err)
+	}
+
+	plans, err = r.service.Plans(ctx)
+	if err != nil {
+		t.Fatalf("тарифы: %v", err)
+	}
+	if len(plans) != 5 || plans[4].ID != "team-50" {
+		t.Fatal("новый тариф обязан появиться без перезапуска: каталог живёт в базе")
+	}
+
+	sub, invoice, err := r.service.Subscribe(ctx, r.org.ID, r.actor,
+		billing.SubscribeReq{PlanID: "team-50", PaymentMethod: billing.MethodCrypto})
+	if err != nil {
+		t.Fatalf("подписка на новый тариф: %v", err)
+	}
+	if sub.PlanID != "team-50" || invoice.AmountCents != 19900 || invoice.Seats != 50 {
+		t.Fatalf("счёт %d центов на %d мест, ждали 19900 и 50", invoice.AmountCents, invoice.Seats)
+	}
+}
+
+func TestBrokenPlanDocumentIsNotSold(t *testing.T) {
+	ctx := context.Background()
+	r := newBillingRig(t)
+
+	broken := []bson.M{
+		{"_id": "no-price", "name": "Без цены", "seats": 10, "price_cents": int64(0),
+			"currency": "USD", "interval": "month"},
+		{"_id": "no-seats", "name": "Без мест", "seats": 0, "price_cents": int64(4900),
+			"currency": "USD", "interval": "month"},
+		{"_id": "bad-currency", "name": "Валюта", "seats": 10, "price_cents": int64(4900),
+			"currency": "доллар", "interval": "month"},
+		{"_id": "bad-interval", "name": "Интервал", "seats": 10, "price_cents": int64(4900),
+			"currency": "USD", "interval": "year"},
+		{"_id": "fractional", "name": "Дробная цена", "seats": 10, "price_cents": 49.5,
+			"currency": "USD", "interval": "month"},
+		{"_id": "ЗАГЛАВНЫЙ", "name": "Идентификатор", "seats": 10, "price_cents": int64(4900),
+			"currency": "USD", "interval": "month"},
+	}
+	for _, doc := range broken {
+		if _, err := r.db.Collection("plans").InsertOne(ctx, doc); err != nil {
+			t.Fatalf("вставка: %v", err)
 		}
-		if _, ok := billing.PlanByID(plan.ID); !ok {
-			t.Fatalf("тариф %s не находится по id", plan.ID)
+	}
+
+	plans, err := r.service.Plans(ctx)
+	if err != nil {
+		t.Fatalf("тарифы: %v", err)
+	}
+	if len(plans) != 4 {
+		t.Fatalf("в продаже %d тарифов, ждали 4: сломанный документ продаваться не должен", len(plans))
+	}
+
+	for _, doc := range broken {
+		id := doc["_id"].(string)
+		_, _, err := r.service.Subscribe(ctx, r.org.ID, r.actor,
+			billing.SubscribeReq{PlanID: id, PaymentMethod: billing.MethodCrypto})
+
+		var invalid *apperr.ValidationError
+		if !errors.As(err, &invalid) {
+			t.Fatalf("тариф %s: ошибка %v, ждали отказ 400", id, err)
 		}
+	}
+}
+
+func TestArchivedPlanIsHiddenButKeepsRenewing(t *testing.T) {
+	ctx := context.Background()
+	r := newBillingRig(t)
+
+	_, invoice := r.subscribe(t, "team-10", billing.MethodCard)
+	r.pay(t, invoice.ID, "pay-1", invoice.AmountCents)
+
+	if _, err := r.db.Collection("plans").UpdateOne(ctx,
+		bson.M{"_id": "team-10"}, bson.M{"$set": bson.M{"archived": true}}); err != nil {
+		t.Fatalf("архивация: %v", err)
+	}
+
+	plans, err := r.service.Plans(ctx)
+	if err != nil {
+		t.Fatalf("тарифы: %v", err)
+	}
+	for i := range plans {
+		if plans[i].ID == "team-10" {
+			t.Fatal("архивный тариф не должен предлагаться новым подписчикам")
+		}
+	}
+
+	sub, _, err := r.service.Overview(ctx, r.org.ID)
+	if err != nil {
+		t.Fatalf("состояние: %v", err)
+	}
+	r.shift(t, "current_period_end", sub.CurrentPeriodEnd.Add(-30*24*time.Hour))
+
+	if err := r.service.RunOnce(ctx); err != nil {
+		t.Fatalf("проход: %v", err)
+	}
+
+	_, renewal, err := r.service.Overview(ctx, r.org.ID)
+	if err != nil {
+		t.Fatalf("состояние: %v", err)
+	}
+	if renewal == nil || renewal.PlanID != "team-10" {
+		t.Fatal("архив снимает тариф с витрины, но не отбирает его у тех, кто уже платит")
+	}
+}
+
+func TestPlanEditDoesNotTouchThePaidPeriod(t *testing.T) {
+	ctx := context.Background()
+	r := newBillingRig(t)
+
+	_, invoice := r.subscribe(t, "team-10", billing.MethodCard)
+	r.pay(t, invoice.ID, "pay-1", invoice.AmountCents)
+
+	if _, err := r.db.Collection("plans").UpdateOne(ctx, bson.M{"_id": "team-10"},
+		bson.M{"$set": bson.M{"seats": 3, "price_cents": int64(9900)}}); err != nil {
+		t.Fatalf("правка тарифа: %v", err)
+	}
+	if err := r.service.RunOnce(ctx); err != nil {
+		t.Fatalf("проход: %v", err)
+	}
+
+	org, err := r.orgs.GetByID(ctx, r.org.ID)
+	if err != nil {
+		t.Fatalf("организация: %v", err)
+	}
+	if org.SeatsLimit != 10 {
+		t.Fatalf("мест %d, ждали 10: оплаченный период держит места, записанные в счёте", org.SeatsLimit)
+	}
+
+	paid, err := r.store.GetInvoice(ctx, invoice.ID)
+	if err != nil {
+		t.Fatalf("счёт: %v", err)
+	}
+	if paid.AmountCents != 4900 {
+		t.Fatalf("сумма счёта %d, ждали 4900: выставленный счёт не переписывается", paid.AmountCents)
+	}
+}
+
+func TestDeletedPlanKeepsSeatsAndIsLoud(t *testing.T) {
+	ctx := context.Background()
+	r := newBillingRig(t)
+
+	_, invoice := r.subscribe(t, "team-20", billing.MethodCard)
+	r.pay(t, invoice.ID, "pay-1", invoice.AmountCents)
+
+	if _, err := r.db.Collection("plans").DeleteOne(ctx, bson.M{"_id": "team-20"}); err != nil {
+		t.Fatalf("удаление тарифа: %v", err)
+	}
+
+	if err := r.service.CheckCatalog(ctx); err != nil {
+		t.Fatalf("проверка каталога: %v", err)
+	}
+
+	sub, _, err := r.service.Overview(ctx, r.org.ID)
+	if err != nil {
+		t.Fatalf("состояние: %v", err)
+	}
+	if sub.Seats != 20 {
+		t.Fatalf("мест в подписке %d, ждали 20: они записаны при активации", sub.Seats)
+	}
+
+	r.shift(t, "current_period_end", sub.CurrentPeriodEnd.Add(-30*24*time.Hour))
+	if err := r.service.RunOnce(ctx); err == nil {
+		t.Fatal("пропавший тариф обязан кричать: счёт продления выставить не из чего")
+	}
+
+	org, err := r.orgs.GetByID(ctx, r.org.ID)
+	if err != nil {
+		t.Fatalf("организация: %v", err)
+	}
+	if org.SeatsLimit != 20 {
+		t.Fatalf("мест %d, ждали 20: удаление тарифа не отбирает оплаченное", org.SeatsLimit)
 	}
 }
 
@@ -145,7 +362,7 @@ func TestSubscribeCreatesPendingWithOpenInvoice(t *testing.T) {
 	if invoice.Status != billing.InvoiceOpen {
 		t.Fatalf("счёт %s, ждали open", invoice.Status)
 	}
-	plan, _ := billing.PlanByID("team-10")
+	plan := r.plan(t, "team-10")
 	if invoice.AmountCents != plan.PriceCents || invoice.Currency != plan.Currency {
 		t.Fatalf("счёт на %d %s, ждали %d %s: сумма снимается с тарифа в момент выставления",
 			invoice.AmountCents, invoice.Currency, plan.PriceCents, plan.Currency)
@@ -261,8 +478,6 @@ func TestConcurrentPaymentsExtendOnce(t *testing.T) {
 		t.Fatalf("статус %s", sub.Status)
 	}
 
-	plan, _ := billing.PlanByID("team-10")
-	_ = plan
 	payments, err := r.store.ListPayments(ctx, invoice.ID)
 	if err != nil {
 		t.Fatalf("платежи: %v", err)
@@ -535,7 +750,7 @@ func TestChangePlanOnPendingReissuesInvoice(t *testing.T) {
 	if err != nil {
 		t.Fatalf("состояние: %v", err)
 	}
-	plan, _ := billing.PlanByID("team-30")
+	plan := r.plan(t, "team-30")
 	if invoice == nil || invoice.AmountCents != plan.PriceCents {
 		t.Fatal("новый счёт должен быть на цену нового тарифа")
 	}
@@ -566,7 +781,7 @@ func TestChangePlanOnActiveAppliesNextPeriod(t *testing.T) {
 	if err != nil {
 		t.Fatalf("состояние: %v", err)
 	}
-	plan, _ := billing.PlanByID("team-20")
+	plan := r.plan(t, "team-20")
 	if renewal == nil || renewal.PlanID != "team-20" || renewal.AmountCents != plan.PriceCents {
 		t.Fatal("счёт продления должен быть на новый тариф")
 	}

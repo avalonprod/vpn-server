@@ -216,6 +216,102 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
 
+  /api/v1/auth/password/forgot:
+    post:
+      tags: [auth]
+      summary: Запросить письмо для смены забытого пароля
+      description: |
+        Первый шаг восстановления доступа. На почту уходит ссылка на форму
+        нового пароля; сама ссылка живёт `PASSWORD_RESET_TTL` (по умолчанию
+        30 минут) и срабатывает один раз.
+
+        Ответ всегда одинаковый — 200 с паузой до следующей попытки — и всегда
+        занимает одинаковое время, независимо от того, есть ли такой аккаунт,
+        может ли он входить в панель и не рано ли пришёл повтор. Иначе перебором
+        адресов читался бы список зарегистрированных.
+
+        Письмо уходит только тому, кто вообще может войти в панель: владельцу
+        или администратору со статусом `active` и заданным паролем. Сотруднику
+        без доступа в панель, заблокированному, удалённому и приглашённому,
+        который ещё не принял приглашение, письмо не отправляется — ответ при
+        этом не меняется.
+
+        Каждое письмо отменяет предыдущую ссылку. Между письмами выдерживается
+        пауза `VERIFICATION_RESEND_COOLDOWN`; запрос, пришедший раньше, ответ
+        получает тот же, но письма не будет.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  description: Адрес, на который заведён вход в панель.
+      responses:
+        "200":
+          description: |
+            Запрос принят. Пришло ли письмо на самом деле, ответ не сообщает.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ForgotPasswordStatus" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/v1/auth/password/reset/{token}:
+    get:
+      tags: [auth]
+      summary: Проверить ссылку восстановления
+      description: |
+        Форма нового пароля вызывает с токеном из письма, чтобы показать, чей
+        это аккаунт, и не заставлять человека дважды вводить пароль в ссылку,
+        которая уже просрочена. Ссылку не расходует.
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Ссылка действительна
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasswordResetInfo" }
+        "400": { $ref: "#/components/responses/PasswordResetInvalid" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/v1/auth/password/reset:
+    post:
+      tags: [auth]
+      summary: Задать новый пароль по ссылке из письма
+      description: |
+        Второй шаг восстановления. Ссылка одноразовая: после успеха она гаснет,
+        повтор с тем же токеном даёт 400. Ошибка в пароле (короткий, не совпал
+        с подтверждением) ссылку не сжигает — форму можно отправить снова.
+
+        Успех обрывает доступ везде: все сессии удаляются, ранее выданные
+        access-токены перестают действовать. Токенов в ответ не выдаётся —
+        после смены пароля фронтенд ведёт на форму входа. На почту уходит
+        письмо о смене пароля.
+
+        Просроченная ссылка, чужой токен, аккаунт, который успели заблокировать
+        или удалить, отвечают одинаково — 400 с одним и тем же текстом.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResetPasswordRequest" }
+      responses:
+        "204": { description: Пароль изменён, все сессии завершены }
+        "400": { $ref: "#/components/responses/PasswordResetInvalid" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
   /api/v1/auth/login:
     post:
       tags: [auth]
@@ -851,10 +947,12 @@ paths:
       tags: [billing]
       summary: Каталог тарифов
       description: |
-        Четыре тарифа, различаются только числом мест: 10, 15, 20 и 30 человек.
-        Каталог статический и живёт в коде — цен и состава наружу, кроме этой
-        ручки, не отдаёт ничего. Цены в центах (`price_cents`), интервал
-        биллинга пока один — месяц.
+        Тарифы различаются числом мест. Каталог хранится в базе и правится
+        оператором, поэтому состав и цены могут меняться без выката: считайте
+        ответ этой ручки единственным источником правды и не зашивайте
+        идентификаторы тарифов в интерфейс. Отдаются только те тарифы, что
+        сейчас в продаже. Цены в центах (`price_cents`), интервал биллинга
+        пока один — месяц.
       responses:
         "200":
           description: Список тарифов
@@ -1456,6 +1554,12 @@ components:
           example:
             error: "no seats left: 18 of 20 taken, requested 5"
 
+    PasswordResetInvalid:
+      description: Ссылка восстановления не найдена, просрочена или уже использована
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: password reset link is invalid, expired or already used }
     InviteInvalid:
       description: Приглашение не найдено, просрочено или уже использовано
       content:
@@ -1532,6 +1636,12 @@ components:
       properties:
         id: { type: string }
         plan_id: { type: string, example: team-10 }
+        seats:
+          type: integer
+          example: 10
+          description: |
+            Места, обещанные этим счётом. Записаны в момент выставления:
+            правка тарифа в каталоге не меняет уже выставленный счёт.
         amount_cents: { type: integer, example: 4900 }
         currency: { type: string, example: USD }
         status:
@@ -1810,6 +1920,39 @@ components:
         last_visit_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+
+    PasswordResetInfo:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          description: Аккаунт, которому меняют пароль.
+        expires_at: { type: string, format: date-time }
+
+    ResetPasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [token, password, password_confirm]
+      properties:
+        token: { type: string, description: Токен из ссылки в письме. }
+        password: { type: string, format: password, minLength: 8, maxLength: 72 }
+        password_confirm: { type: string, format: password }
+
+    ForgotPasswordStatus:
+      type: object
+      description: |
+        Пауза до следующего письма. Значения не зависят от того, существует ли
+        аккаунт: они всегда отсчитываются от текущего момента.
+      properties:
+        resend_available_at:
+          type: string
+          format: date-time
+          description: Момент, начиная с которого можно запросить письмо повторно.
+        resend_available_in_seconds:
+          type: integer
+          description: Столько же в секундах — для таймера на кнопке.
+          example: 120
 
     VerificationStatus:
       type: object

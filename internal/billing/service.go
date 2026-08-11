@@ -34,12 +34,71 @@ type Service struct {
 }
 
 func NewService(store *Store, orgs *organization.Store, activityLog *activity.Service,
-	crypto cryptopay.Provider, cfg Config) (*Service, error) {
+	crypto cryptopay.Provider, cfg Config) *Service {
 
-	if err := validateCatalog(); err != nil {
+	return &Service{store: store, orgs: orgs, activity: activityLog, crypto: crypto, cfg: cfg}
+}
+
+func (s *Service) Plans(ctx context.Context) ([]Plan, error) {
+	plans, err := s.store.ListPlans(ctx)
+	if err != nil {
 		return nil, err
 	}
-	return &Service{store: store, orgs: orgs, activity: activityLog, crypto: crypto, cfg: cfg}, nil
+
+	sellable := make([]Plan, 0, len(plans))
+	for i := range plans {
+		if plans[i].Sellable() {
+			sellable = append(sellable, plans[i])
+		}
+	}
+	return sellable, nil
+}
+
+func (s *Service) PlanOf(ctx context.Context, planID string) (*Plan, error) {
+	plan, err := s.store.Plan(ctx, planID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &plan, nil
+}
+
+func (s *Service) CheckCatalog(ctx context.Context) error {
+	plans, err := s.store.ListPlans(ctx)
+	if err != nil {
+		return err
+	}
+
+	known := make(map[string]bool, len(plans))
+	sellable := 0
+	for i := range plans {
+		known[plans[i].ID] = true
+		if plans[i].Sellable() {
+			sellable++
+		}
+		for _, problem := range plans[i].Problems() {
+			slog.Error("plan document is broken, the plan is not sold",
+				"plan", plans[i].ID, "problem", problem)
+		}
+	}
+	if sellable == 0 {
+		slog.Error("no plan can be sold: fill the plans collection, " +
+			"nobody can subscribe until then")
+	}
+
+	inUse, err := s.store.PlanIDsInUse(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range inUse {
+		if !known[id] {
+			slog.Error("subscriptions reference a plan that is not in the catalog: "+
+				"their renewal invoices cannot be issued", "plan", id)
+		}
+	}
+	return nil
 }
 
 type SubscribeReq struct {
@@ -126,6 +185,7 @@ func (s *Service) issueInvoice(ctx context.Context, sub *Subscription, plan Plan
 		OrganizationID: sub.OrganizationID,
 		SubscriptionID: sub.ID,
 		PlanID:         plan.ID,
+		Seats:          plan.Seats,
 		AmountCents:    plan.PriceCents,
 		Currency:       plan.Currency,
 		Status:         InvoiceOpen,
@@ -246,9 +306,9 @@ func (s *Service) abandonInvoices(ctx context.Context, subID string, now time.Ti
 }
 
 func (s *Service) planFor(ctx context.Context, orgID, planID string) (Plan, error) {
-	plan, ok := PlanByID(strings.TrimSpace(planID))
-	if !ok {
-		return Plan{}, apperr.Invalid("unknown plan_id, see GET /api/v1/plans")
+	plan, err := s.sellablePlan(ctx, planID)
+	if err != nil {
+		return Plan{}, err
 	}
 
 	org, err := s.orgs.GetByID(ctx, orgID)
@@ -260,6 +320,51 @@ func (s *Service) planFor(ctx context.Context, orgID, planID string) (Plan, erro
 			plan.Seats, org.SeatsUsed)
 	}
 	return plan, nil
+}
+
+func (s *Service) sellablePlan(ctx context.Context, planID string) (Plan, error) {
+	plan, err := s.store.Plan(ctx, strings.TrimSpace(planID))
+	if errors.Is(err, storage.ErrNotFound) {
+		return Plan{}, apperr.Invalid("unknown plan_id, see GET /api/v1/plans")
+	}
+	if err != nil {
+		return Plan{}, err
+	}
+	if !plan.Sellable() {
+		return Plan{}, apperr.Invalid("plan %s is not on sale, see GET /api/v1/plans", plan.ID)
+	}
+	return plan, nil
+}
+
+func (s *Service) renewalPlan(ctx context.Context, planID string) (Plan, error) {
+	plan, err := s.store.Plan(ctx, planID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return Plan{}, fmt.Errorf("billing: plan %s is gone from the catalog, "+
+			"the renewal invoice cannot be issued", planID)
+	}
+	if err != nil {
+		return Plan{}, err
+	}
+	if problems := plan.Problems(); len(problems) > 0 {
+		return Plan{}, fmt.Errorf("billing: plan %s is broken (%s), "+
+			"the renewal invoice cannot be issued", planID, strings.Join(problems, "; "))
+	}
+	return plan, nil
+}
+
+func (s *Service) seatsFor(ctx context.Context, planID string, recorded int) (int, error) {
+	if recorded > 0 {
+		return recorded, nil
+	}
+
+	plan, err := s.store.Plan(ctx, planID)
+	if err != nil {
+		return 0, fmt.Errorf("billing: seats of plan %s: %w", planID, err)
+	}
+	if plan.Seats <= 0 {
+		return 0, fmt.Errorf("billing: plan %s has no seats", planID)
+	}
+	return plan.Seats, nil
 }
 
 func (s *Service) Cancel(ctx context.Context, orgID string, actor activity.Actor) (*Subscription, error) {
@@ -477,13 +582,13 @@ func (s *Service) applyPaidInvoice(ctx context.Context, invoice *Invoice, now ti
 		return err
 	}
 
-	plan, ok := PlanByID(invoice.PlanID)
-	if !ok {
-		return fmt.Errorf("billing: invoice %s references unknown plan %s", invoice.ID, invoice.PlanID)
+	seats, err := s.seatsFor(ctx, invoice.PlanID, invoice.Seats)
+	if err != nil {
+		return fmt.Errorf("billing: invoice %s: %w", invoice.ID, err)
 	}
 
 	accessUntil := invoice.PeriodEnd.Add(GraceFor(sub.PaymentMethod))
-	extended, err := s.store.Activate(ctx, sub.ID, plan.ID,
+	extended, err := s.store.Activate(ctx, sub.ID, invoice.PlanID, seats,
 		invoice.PeriodStart, invoice.PeriodEnd, accessUntil, now)
 	if err != nil {
 		return err
@@ -498,7 +603,8 @@ func (s *Service) applyPaidInvoice(ctx context.Context, invoice *Invoice, now ti
 
 	if extended {
 		slog.Info("subscription extended", "organization_id", invoice.OrganizationID,
-			"plan", plan.ID, "period_end", invoice.PeriodEnd, "access_until", accessUntil)
+			"plan", invoice.PlanID, "seats", seats,
+			"period_end", invoice.PeriodEnd, "access_until", accessUntil)
 	}
 	return nil
 }
@@ -508,15 +614,15 @@ func (s *Service) syncOrganization(ctx context.Context, subID string) error {
 	if err != nil {
 		return err
 	}
-
-	plan, ok := PlanByID(sub.PlanID)
-	if !ok {
-		return fmt.Errorf("billing: subscription %s references unknown plan %s", sub.ID, sub.PlanID)
-	}
 	if sub.AccessUntil.IsZero() {
 		return nil
 	}
-	return s.orgs.SetEntitlement(ctx, sub.OrganizationID, plan.Seats, sub.AccessUntil, nowUTC())
+
+	seats, err := s.seatsFor(ctx, sub.PlanID, sub.Seats)
+	if err != nil {
+		return fmt.Errorf("billing: subscription %s: %w", sub.ID, err)
+	}
+	return s.orgs.SetEntitlement(ctx, sub.OrganizationID, seats, sub.AccessUntil, nowUTC())
 }
 
 func staleStateOr(err error) error {

@@ -32,10 +32,7 @@ func testRouter() http.Handler {
 
 	activityLog := activity.NewService(nil)
 	users := user.NewService(nil, nil, nil, activityLog, nil, nil, tokens, user.Config{})
-	billingService, err := billing.NewService(nil, nil, activityLog, nil, billing.Config{})
-	if err != nil {
-		panic(err)
-	}
+	billingService := billing.NewService(nil, nil, activityLog, nil, billing.Config{})
 	return api.New(users, server.NewService(nil), billingService, api.Config{
 		ExposeDocs: true,
 	}).Router()
@@ -83,18 +80,23 @@ func TestEveryRouteIsDocumented(t *testing.T) {
 
 func TestOnlyExpectedRoutesExist(t *testing.T) {
 	expected := map[string]bool{
-		"GET /health":                      true,
-		"GET /docs":                        true,
-		"GET /openapi.yaml":                true,
-		"GET /s/{token}":                   true,
-		"GET /connect/{token}":             true,
-		"GET /api/v1/connection/{token}":   true,
-		"GET /api/v1/probes/targets":       true,
-		"POST /api/v1/probes/report":       true,
-		"POST /api/v1/auth/register":       true,
-		"POST /api/v1/auth/verify":         true,
-		"POST /api/v1/auth/verify/resend":  true,
-		"POST /api/v1/auth/login":          true,
+		"GET /health":                     true,
+		"GET /docs":                       true,
+		"GET /openapi.yaml":               true,
+		"GET /s/{token}":                  true,
+		"GET /connect/{token}":            true,
+		"GET /api/v1/connection/{token}":  true,
+		"GET /api/v1/probes/targets":      true,
+		"POST /api/v1/probes/report":      true,
+		"POST /api/v1/auth/register":      true,
+		"POST /api/v1/auth/verify":        true,
+		"POST /api/v1/auth/verify/resend": true,
+		"POST /api/v1/auth/login":         true,
+
+		"POST /api/v1/auth/password/forgot":       true,
+		"GET /api/v1/auth/password/reset/{token}": true,
+		"POST /api/v1/auth/password/reset":        true,
+
 		"POST /api/v1/auth/refresh":        true,
 		"POST /api/v1/auth/logout":         true,
 		"GET /api/v1/auth/invites/{token}": true,

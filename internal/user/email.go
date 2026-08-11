@@ -61,6 +61,32 @@ func RenderInviteEmail(data InviteEmailData) (string, error) {
 	return buf.String(), nil
 }
 
+type PasswordResetEmailData struct {
+	Name         string
+	Login        string
+	ResetURL     string
+	ExpiresIn    string
+	SupportEmail string
+}
+
+var passwordResetTemplate = template.Must(template.New("password_reset").Parse(templates.PasswordReset))
+
+func RenderPasswordResetEmail(data PasswordResetEmailData) (string, error) {
+	escaped := PasswordResetEmailData{
+		Name:         html.EscapeString(data.Name),
+		Login:        html.EscapeString(data.Login),
+		ResetURL:     html.EscapeString(data.ResetURL),
+		ExpiresIn:    html.EscapeString(data.ExpiresIn),
+		SupportEmail: html.EscapeString(data.SupportEmail),
+	}
+
+	var buf bytes.Buffer
+	if err := passwordResetTemplate.Execute(&buf, escaped); err != nil {
+		return "", fmt.Errorf("user: render password reset email: %w", err)
+	}
+	return buf.String(), nil
+}
+
 type PasswordChangedEmailData struct {
 	Name         string
 	Login        string

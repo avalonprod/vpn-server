@@ -16,6 +16,7 @@ var (
 	ErrForbidden            = errors.New("not enough permissions")
 	ErrEmailNotVerified     = errors.New("email is not verified, confirm it via the link we sent you")
 	ErrInviteInvalid        = errors.New("invite is invalid or expired")
+	ErrPasswordResetInvalid = errors.New("password reset link is invalid, expired or already used")
 	ErrNoSeats              = errors.New("no seats left in the organization or it is not active")
 	ErrSubscriptionNotReady = errors.New("subscription is not ready yet, try again in a minute")
 	ErrIntegrationDisabled  = errors.New("vpn integration is disabled: set REMNAWAVE_URL and REMNAWAVE_TOKEN")

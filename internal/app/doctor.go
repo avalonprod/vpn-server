@@ -179,6 +179,10 @@ func Doctor(ctx context.Context, out io.Writer) error {
 	}
 
 	p("")
+	p("=== Тарифы ===")
+	reportPlans(ctx, p, billing.NewStore(db))
+
+	p("")
 	p("=== Криптоплатежи ===")
 	reportCrypto(ctx, p, cfg, billing.NewStore(db))
 
@@ -315,7 +319,7 @@ func reportCrypto(ctx context.Context, p func(string, ...any), cfg *config.Confi
 		p("  минимальная сумма   не узнать: %v", err)
 	} else {
 		p("  минимальная сумма   %s %s (~%s USD)", limits.MinAmount, cryptopay.Currency, limits.FiatEquivalent)
-		reportPlansBelowMinimum(p, limits.FiatEquivalent)
+		reportPlansBelowMinimum(ctx, p, store, limits.FiatEquivalent)
 	}
 
 	charges, err := store.ListActiveCharges(ctx, 200)
@@ -366,18 +370,75 @@ func lastCheck(at time.Time) string {
 	return fmt.Sprintf("проверялся %s назад", age(at))
 }
 
-func reportPlansBelowMinimum(p func(string, ...any), fiatMinimum string) {
+func reportPlans(ctx context.Context, p func(string, ...any), store *billing.Store) {
+	plans, err := store.ListPlans(ctx)
+	if err != nil {
+		p("  ОШИБКА: %v", err)
+		return
+	}
+	if len(plans) == 0 {
+		p("  ПУСТО — каталог наполняется вставкой в коллекцию plans,")
+		p("  до этого подписаться не может никто")
+	}
+
+	known := make(map[string]bool, len(plans))
+	onSale := 0
+	for i := range plans {
+		plan := &plans[i]
+		known[plan.ID] = true
+
+		state := "продаётся"
+		switch {
+		case len(plan.Problems()) > 0:
+			state = "НЕ ПРОДАЁТСЯ (документ сломан)"
+		case plan.Archived:
+			state = "архив (продлевается, новым не предлагается)"
+		default:
+			onSale++
+		}
+
+		p("  %-14s %-24s %3d мест  %8d %-4s %s",
+			plan.ID, plan.Name, plan.Seats, plan.PriceCents, plan.Currency, state)
+		for _, problem := range plan.Problems() {
+			p("      ДОКУМЕНТ         %s", problem)
+		}
+	}
+	if len(plans) > 0 && onSale == 0 {
+		p("  НИ ОДНОГО ТАРИФА В ПРОДАЖЕ — подписаться нельзя")
+	}
+
+	inUse, err := store.PlanIDsInUse(ctx)
+	if err != nil {
+		p("  ОШИБКА: %v", err)
+		return
+	}
+	for _, id := range inUse {
+		if !known[id] {
+			p("  ТАРИФА %s НЕТ В КАТАЛОГЕ, а подписки на него есть:", id)
+			p("      счета продления по ним не выставляются")
+		}
+	}
+}
+
+func reportPlansBelowMinimum(ctx context.Context, p func(string, ...any),
+	store *billing.Store, fiatMinimum string) {
+
 	minimum, ok := new(big.Rat).SetString(strings.TrimSpace(fiatMinimum))
 	if !ok || minimum.Sign() <= 0 {
 		return
 	}
 	minimum.Mul(minimum, new(big.Rat).SetInt64(100))
 
-	for _, plan := range billing.Plans() {
-		price := new(big.Rat).SetInt64(plan.PriceCents)
+	plans, err := store.ListPlans(ctx)
+	if err != nil {
+		p("    ОШИБКА: %v", err)
+		return
+	}
+	for i := range plans {
+		price := new(big.Rat).SetInt64(plans[i].PriceCents)
 		if price.Cmp(minimum) < 0 {
 			p("    ТАРИФ %s (%d центов) ДЕШЕВЛЕ МИНИМУМА — его счета оплатить нельзя",
-				plan.ID, plan.PriceCents)
+				plans[i].ID, plans[i].PriceCents)
 		}
 	}
 }

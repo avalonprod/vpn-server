@@ -167,6 +167,30 @@ type AcceptInviteReq struct {
 	PasswordConfirm string `json:"password_confirm"`
 }
 
+type PasswordReset struct {
+	UserID    string
+	TokenHash string
+	ExpiresAt time.Time
+	SentAt    time.Time
+	CreatedAt time.Time
+}
+
+type PasswordResetInfo struct {
+	Email     string    `json:"email"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type ResetPasswordReq struct {
+	Token           string `json:"token"`
+	Password        string `json:"password"`
+	PasswordConfirm string `json:"password_confirm"`
+}
+
+type ForgotPasswordStatus struct {
+	ResendAvailableAt        time.Time `json:"resend_available_at"`
+	ResendAvailableInSeconds int       `json:"resend_available_in_seconds"`
+}
+
 type UpdateOrganizationReq struct {
 	Name string `json:"name"`
 }

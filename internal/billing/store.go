@@ -18,6 +18,7 @@ type subscriptionDoc struct {
 	OrganizationID bson.ObjectID `bson:"organization_id"`
 	PlanID         string        `bson:"plan_id"`
 	NextPlanID     string        `bson:"next_plan_id,omitempty"`
+	Seats          int           `bson:"seats,omitempty"`
 	PaymentMethod  string        `bson:"payment_method"`
 	Status         string        `bson:"status"`
 
@@ -36,6 +37,7 @@ func (d subscriptionDoc) toModel() *Subscription {
 		OrganizationID:    d.OrganizationID.Hex(),
 		PlanID:            d.PlanID,
 		NextPlanID:        d.NextPlanID,
+		Seats:             d.Seats,
 		PaymentMethod:     PaymentMethod(d.PaymentMethod),
 		Status:            SubscriptionStatus(d.Status),
 		CancelAtPeriodEnd: d.CancelAtPeriodEnd,
@@ -59,6 +61,7 @@ type invoiceDoc struct {
 	OrganizationID bson.ObjectID `bson:"organization_id"`
 	SubscriptionID bson.ObjectID `bson:"subscription_id"`
 	PlanID         string        `bson:"plan_id"`
+	Seats          int           `bson:"seats,omitempty"`
 	AmountCents    int64         `bson:"amount_cents"`
 	Currency       string        `bson:"currency"`
 	Status         string        `bson:"status"`
@@ -78,6 +81,7 @@ func (d invoiceDoc) toModel() *Invoice {
 		OrganizationID: d.OrganizationID.Hex(),
 		SubscriptionID: d.SubscriptionID.Hex(),
 		PlanID:         d.PlanID,
+		Seats:          d.Seats,
 		AmountCents:    d.AmountCents,
 		Currency:       d.Currency,
 		Status:         InvoiceStatus(d.Status),
@@ -120,6 +124,7 @@ func (d paymentDoc) toModel() *Payment {
 }
 
 type Store struct {
+	plans         *mongo.Collection
 	subscriptions *mongo.Collection
 	invoices      *mongo.Collection
 	payments      *mongo.Collection
@@ -128,6 +133,7 @@ type Store struct {
 
 func NewStore(db *mongo.Database) *Store {
 	return &Store{
+		plans:         db.Collection("plans"),
 		subscriptions: db.Collection("subscriptions"),
 		invoices:      db.Collection("invoices"),
 		payments:      db.Collection("payments"),
@@ -306,7 +312,7 @@ func (s *Store) SetPaymentMethod(ctx context.Context, subID string, method Payme
 	return nil
 }
 
-func (s *Store) Activate(ctx context.Context, subID, planID string,
+func (s *Store) Activate(ctx context.Context, subID, planID string, seats int,
 	periodStart, periodEnd, accessUntil, now time.Time) (bool, error) {
 
 	parsed, err := storage.ObjectID(subID)
@@ -323,6 +329,7 @@ func (s *Store) Activate(ctx context.Context, subID, planID string,
 			"$set": bson.M{
 				"status":               string(StatusActive),
 				"plan_id":              planID,
+				"seats":                seats,
 				"current_period_start": periodStart,
 				"current_period_end":   periodEnd,
 				"access_until":         accessUntil,
@@ -464,6 +471,7 @@ func (s *Store) CreateInvoice(ctx context.Context, inv *Invoice) error {
 		OrganizationID: orgID,
 		SubscriptionID: subID,
 		PlanID:         inv.PlanID,
+		Seats:          inv.Seats,
 		AmountCents:    inv.AmountCents,
 		Currency:       inv.Currency,
 		Status:         string(inv.Status),

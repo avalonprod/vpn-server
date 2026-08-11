@@ -98,12 +98,8 @@ func (r *billingRig) reloadCharge(t *testing.T, paymentID string) *billing.Charg
 func (r *billingRig) withoutCrypto(t *testing.T) *billing.Service {
 	t.Helper()
 
-	service, err := billing.NewService(r.store, r.orgs,
+	return billing.NewService(r.store, r.orgs,
 		activity.NewService(activity.NewStore(r.db, time.Hour)), nil, billing.Config{})
-	if err != nil {
-		t.Fatalf("сервис без крипты: %v", err)
-	}
-	return service
 }
 
 func TestPaidCryptoInvoiceTurnsTheSubscriptionOn(t *testing.T) {

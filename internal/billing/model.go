@@ -1,13 +1,6 @@
 package billing
 
-import (
-	"fmt"
-	"time"
-)
-
-type Interval string
-
-const IntervalMonth Interval = "month"
+import "time"
 
 type PaymentMethod string
 
@@ -41,61 +34,6 @@ func GraceFor(method PaymentMethod) time.Duration {
 	return graceCard
 }
 
-type Plan struct {
-	ID         string
-	Name       string
-	Seats      int
-	PriceCents int64
-	Currency   string
-	Interval   Interval
-}
-
-var catalog = []Plan{
-	{ID: "team-10", Name: "Старт", Seats: 10, PriceCents: 4900, Currency: "USD", Interval: IntervalMonth},
-	{ID: "team-15", Name: "Команда", Seats: 15, PriceCents: 6900, Currency: "USD", Interval: IntervalMonth},
-	{ID: "team-20", Name: "Рост", Seats: 20, PriceCents: 8900, Currency: "USD", Interval: IntervalMonth},
-	{ID: "team-30", Name: "Бизнес", Seats: 30, PriceCents: 12900, Currency: "USD", Interval: IntervalMonth},
-}
-
-func Plans() []Plan { return append([]Plan(nil), catalog...) }
-
-func PlanByID(id string) (Plan, bool) {
-	for _, plan := range catalog {
-		if plan.ID == id {
-			return plan, true
-		}
-	}
-	return Plan{}, false
-}
-
-func validateCatalog() error {
-	if len(catalog) == 0 {
-		return fmt.Errorf("billing: plan catalog is empty")
-	}
-
-	seen := map[string]bool{}
-	previousSeats := 0
-	for _, plan := range catalog {
-		switch {
-		case plan.ID == "" || seen[plan.ID]:
-			return fmt.Errorf("billing: plan id %q is empty or duplicated", plan.ID)
-		case plan.Name == "":
-			return fmt.Errorf("billing: plan %s has no name", plan.ID)
-		case plan.Seats <= previousSeats:
-			return fmt.Errorf("billing: plan %s: seats must grow along the catalog", plan.ID)
-		case plan.PriceCents <= 0:
-			return fmt.Errorf("billing: plan %s: price must be positive", plan.ID)
-		case plan.Currency == "":
-			return fmt.Errorf("billing: plan %s has no currency", plan.ID)
-		case plan.Interval != IntervalMonth:
-			return fmt.Errorf("billing: plan %s: unsupported interval %q", plan.ID, plan.Interval)
-		}
-		seen[plan.ID] = true
-		previousSeats = plan.Seats
-	}
-	return nil
-}
-
 func addPeriod(from time.Time, interval Interval) time.Time {
 	_ = interval
 	return addMonths(from, 1)
@@ -127,6 +65,7 @@ type Subscription struct {
 	OrganizationID string
 	PlanID         string
 	NextPlanID     string
+	Seats          int
 	PaymentMethod  PaymentMethod
 	Status         SubscriptionStatus
 
@@ -159,6 +98,7 @@ type Invoice struct {
 	OrganizationID string
 	SubscriptionID string
 	PlanID         string
+	Seats          int
 	AmountCents    int64
 	Currency       string
 	Status         InvoiceStatus
@@ -191,26 +131,6 @@ type Payment struct {
 
 	CreatedAt time.Time
 	PaidAt    *time.Time
-}
-
-type PlanResponse struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Seats      int      `json:"seats"`
-	PriceCents int64    `json:"price_cents"`
-	Currency   string   `json:"currency"`
-	Interval   Interval `json:"interval"`
-}
-
-func (p Plan) Response() PlanResponse {
-	return PlanResponse{
-		ID:         p.ID,
-		Name:       p.Name,
-		Seats:      p.Seats,
-		PriceCents: p.PriceCents,
-		Currency:   p.Currency,
-		Interval:   p.Interval,
-	}
 }
 
 type SubscriptionResponse struct {
@@ -268,6 +188,7 @@ func (p *Payment) Response() PaymentResponse {
 type InvoiceResponse struct {
 	ID          string            `json:"id"`
 	PlanID      string            `json:"plan_id"`
+	Seats       int               `json:"seats"`
 	AmountCents int64             `json:"amount_cents"`
 	Currency    string            `json:"currency"`
 	Status      InvoiceStatus     `json:"status"`
@@ -283,6 +204,7 @@ func (i *Invoice) Response(payments []Payment) InvoiceResponse {
 	res := InvoiceResponse{
 		ID:          i.ID,
 		PlanID:      i.PlanID,
+		Seats:       i.Seats,
 		AmountCents: i.AmountCents,
 		Currency:    i.Currency,
 		Status:      i.Status,

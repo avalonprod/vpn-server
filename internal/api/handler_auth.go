@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/spaceszone/vpn-server/internal/apperr"
 	"github.com/spaceszone/vpn-server/internal/user"
 )
@@ -20,6 +22,10 @@ type resendVerificationRequest struct {
 
 type refreshRequest struct {
 	RefreshToken string `json:"refresh_token"`
+}
+
+type forgotPasswordRequest struct {
+	Email string `json:"email"`
 }
 
 func (a *API) register(w http.ResponseWriter, r *http.Request) {
@@ -67,6 +73,49 @@ func (a *API) resendVerification(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, status)
+}
+
+func (a *API) forgotPassword(w http.ResponseWriter, r *http.Request) {
+	var in forgotPasswordRequest
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+
+	if ok, retryAfter := a.limitKey(a.forgotByEmail, limiterKey(in.Email)); !ok {
+		writeTooManyRequests(w, retryAfter)
+		return
+	}
+
+	status, err := a.users.ForgotPassword(r.Context(), in.Email)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (a *API) passwordResetInfo(w http.ResponseWriter, r *http.Request) {
+	info, err := a.users.PasswordResetInfo(r.Context(), chi.URLParam(r, "token"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (a *API) resetPassword(w http.ResponseWriter, r *http.Request) {
+	var in user.ResetPasswordReq
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+
+	if err := a.users.ResetPassword(r.Context(), in); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusNoContent, nil)
 }
 
 func (a *API) login(w http.ResponseWriter, r *http.Request) {

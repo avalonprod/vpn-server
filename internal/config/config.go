@@ -17,6 +17,7 @@ const (
 	minJWTSecretProduction = 32
 	envDevelopment         = "development"
 	envProduction          = "production"
+	maxPasswordResetTTL    = 24 * time.Hour
 )
 
 type loadError struct {
@@ -104,24 +105,25 @@ type Email struct {
 func (e Email) Enabled() bool { return e.APIKey != "" }
 
 type Config struct {
-	Env             string
-	HTTP            HTTP
-	Billing         Billing
-	NowPayments     NowPayments
-	Mongo           Mongo
-	JWT             JWT
-	Email           Email
-	Remnawave       Remnawave
-	Workers         Workers
-	PublicURL       string
-	FrontendURL     string
-	SupportEmail    string
-	VerificationTTL time.Duration
-	InviteTTL       time.Duration
-	SubscriptionURL string
-	ResendCooldown  time.Duration
-	ActivityTTL     time.Duration
-	ProbeToken      string
+	Env              string
+	HTTP             HTTP
+	Billing          Billing
+	NowPayments      NowPayments
+	Mongo            Mongo
+	JWT              JWT
+	Email            Email
+	Remnawave        Remnawave
+	Workers          Workers
+	PublicURL        string
+	FrontendURL      string
+	SupportEmail     string
+	VerificationTTL  time.Duration
+	InviteTTL        time.Duration
+	PasswordResetTTL time.Duration
+	SubscriptionURL  string
+	ResendCooldown   time.Duration
+	ActivityTTL      time.Duration
+	ProbeToken       string
 }
 
 func (c *Config) IsProduction() bool { return c.Env == envProduction }
@@ -185,15 +187,16 @@ func Load() (*Config, error) {
 			Timeout:       envDuration("EMAIL_TIMEOUT", 15*time.Second, fail),
 			MaxConcurrent: envInt("EMAIL_MAX_CONCURRENT", 4, fail),
 		},
-		PublicURL:       strings.TrimRight(env("APP_PUBLIC_URL", "http://localhost:8080"), "/"),
-		FrontendURL:     strings.TrimRight(env("FRONTEND_URL", "http://localhost:3000"), "/"),
-		SupportEmail:    normalizeEmail(env("SUPPORT_EMAIL", "")),
-		VerificationTTL: envDuration("VERIFICATION_TTL", 2*time.Minute, fail),
-		InviteTTL:       envDuration("INVITE_TTL", 72*time.Hour, fail),
-		SubscriptionURL: strings.TrimRight(env("SUBSCRIPTION_PUBLIC_URL", ""), "/"),
-		ResendCooldown:  envDuration("VERIFICATION_RESEND_COOLDOWN", 2*time.Minute, fail),
-		ActivityTTL:     envDuration("ACTIVITY_TTL", 180*24*time.Hour, fail),
-		ProbeToken:      strings.TrimSpace(env("PROBE_TOKEN", "")),
+		PublicURL:        strings.TrimRight(env("APP_PUBLIC_URL", "http://localhost:8080"), "/"),
+		FrontendURL:      strings.TrimRight(env("FRONTEND_URL", "http://localhost:3000"), "/"),
+		SupportEmail:     normalizeEmail(env("SUPPORT_EMAIL", "")),
+		VerificationTTL:  envDuration("VERIFICATION_TTL", 2*time.Minute, fail),
+		InviteTTL:        envDuration("INVITE_TTL", 72*time.Hour, fail),
+		PasswordResetTTL: envDuration("PASSWORD_RESET_TTL", 30*time.Minute, fail),
+		SubscriptionURL:  strings.TrimRight(env("SUBSCRIPTION_PUBLIC_URL", ""), "/"),
+		ResendCooldown:   envDuration("VERIFICATION_RESEND_COOLDOWN", 2*time.Minute, fail),
+		ActivityTTL:      envDuration("ACTIVITY_TTL", 180*24*time.Hour, fail),
+		ProbeToken:       strings.TrimSpace(env("PROBE_TOKEN", "")),
 		Billing: Billing{
 			Required: envBool("BILLING_REQUIRED", false, fail),
 			Interval: envDuration("BILLING_INTERVAL", time.Hour, fail),
@@ -238,6 +241,10 @@ func (c *Config) validate(fail *loadError) {
 
 	if c.JWT.RefreshTTL <= c.JWT.AccessTokenTTL {
 		fail.add("REFRESH_TOKEN_TTL must be longer than ACCESS_TOKEN_TTL")
+	}
+	if c.PasswordResetTTL > maxPasswordResetTTL {
+		fail.add("PASSWORD_RESET_TTL must be at most %s: a reset link is a password, "+
+			"it must not outlive the person's attention", maxPasswordResetTTL)
 	}
 	if c.Mongo.URI == "" || c.Mongo.Database == "" {
 		fail.add("MONGO_URI and MONGO_DB are required")

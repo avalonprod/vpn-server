@@ -14,11 +14,15 @@ import (
 )
 
 func (a *API) listPlans(w http.ResponseWriter, r *http.Request) {
-	plans := billing.Plans()
+	plans, err := a.billing.Plans(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 
 	out := make([]billing.PlanResponse, 0, len(plans))
-	for _, plan := range plans {
-		out = append(out, plan.Response())
+	for i := range plans {
+		out = append(out, plans[i].Response())
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"plans": out})
 }
@@ -44,7 +48,13 @@ func (a *API) getBilling(w http.ResponseWriter, r *http.Request) {
 	if sub != nil {
 		res["entitled"] = sub.Entitled(time.Now().UTC())
 		res["subscription"] = sub.Response()
-		if plan, ok := billing.PlanByID(sub.PlanID); ok {
+
+		plan, err := a.billing.PlanOf(r.Context(), sub.PlanID)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if plan != nil {
 			res["plan"] = plan.Response()
 		}
 	}

@@ -83,7 +83,7 @@ func (s *Service) CreateCharge(ctx context.Context, orgID, invoiceID string,
 
 	created, err := s.crypto.CreateCharge(ctx, cryptopay.ChargeRequest{
 		OrderID:     invoice.ID,
-		Description: chargeDescription(invoice),
+		Description: s.chargeDescription(ctx, invoice),
 		AmountCents: remainder,
 		CallbackURL: s.cfg.CallbackURL,
 	})
@@ -458,11 +458,12 @@ func centsOf(amount string) (int64, error) {
 	return roundRat(value), nil
 }
 
-func chargeDescription(invoice *Invoice) string {
-	if plan, ok := PlanByID(invoice.PlanID); ok {
-		return fmt.Sprintf("%s, %s", plan.Name, invoice.PeriodStart.Format("2006-01-02"))
+func (s *Service) chargeDescription(ctx context.Context, invoice *Invoice) string {
+	plan, err := s.store.Plan(ctx, invoice.PlanID)
+	if err != nil || plan.Name == "" {
+		return invoice.PlanID
 	}
-	return invoice.PlanID
+	return fmt.Sprintf("%s, %s", plan.Name, invoice.PeriodStart.Format("2006-01-02"))
 }
 
 func providerError(err error) error {

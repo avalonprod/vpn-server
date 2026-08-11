@@ -123,6 +123,7 @@ type Store struct {
 	users         *mongo.Collection
 	verifications *mongo.Collection
 	invites       *mongo.Collection
+	resets        *mongo.Collection
 }
 
 func NewStore(db *mongo.Database) *Store {
@@ -130,6 +131,7 @@ func NewStore(db *mongo.Database) *Store {
 		users:         db.Collection("users"),
 		verifications: db.Collection("verifications"),
 		invites:       db.Collection("invites"),
+		resets:        db.Collection("password_resets"),
 	}
 }
 
@@ -174,7 +176,24 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		return err
 	}
 
-	return storage.EnsureIndexes(ctx, s.invites, "invite", []mongo.IndexModel{
+	if err := storage.EnsureIndexes(ctx, s.invites, "invite", []mongo.IndexModel{
+		{
+			Keys:    bson.D{{Key: "token_hash", Value: 1}},
+			Options: options.Index().SetUnique(true),
+		},
+		{
+			Keys:    bson.D{{Key: "expires_at", Value: 1}},
+			Options: options.Index().SetExpireAfterSeconds(0),
+		},
+	}); err != nil {
+		return err
+	}
+
+	return storage.EnsureIndexes(ctx, s.resets, "password reset", []mongo.IndexModel{
+		{
+			Keys:    bson.D{{Key: "user_id", Value: 1}},
+			Options: options.Index().SetUnique(true),
+		},
 		{
 			Keys:    bson.D{{Key: "token_hash", Value: 1}},
 			Options: options.Index().SetUnique(true),

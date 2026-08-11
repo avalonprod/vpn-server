@@ -11,6 +11,9 @@ var Invite string
 //go:embed password_changed.html
 var PasswordChanged string
 
+//go:embed password_reset.html
+var PasswordReset string
+
 //go:embed subscription.html
 var Subscription string
 
