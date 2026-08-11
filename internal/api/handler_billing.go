@@ -1,8 +1,11 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/spaceszone/vpn-server/internal/activity"
 	"github.com/spaceszone/vpn-server/internal/apperr"
@@ -30,11 +33,13 @@ func (a *API) getBilling(w http.ResponseWriter, r *http.Request) {
 	}
 
 	res := map[string]any{
-		"required":     a.cfg.BillingRequired,
-		"entitled":     false,
-		"subscription": nil,
-		"plan":         nil,
-		"open_invoice": nil,
+		"required":        a.cfg.BillingRequired,
+		"entitled":        false,
+		"subscription":    nil,
+		"plan":            nil,
+		"open_invoice":    nil,
+		"payment":         nil,
+		"payment_methods": a.billing.Methods(),
 	}
 	if sub != nil {
 		res["entitled"] = sub.Entitled(time.Now().UTC())
@@ -45,8 +50,51 @@ func (a *API) getBilling(w http.ResponseWriter, r *http.Request) {
 	}
 	if invoice != nil {
 		res["open_invoice"] = invoice.Response(nil)
+
+		charge, err := a.billing.ChargeFor(r.Context(), account.OrganizationID, invoice.ID)
+		if err != nil && !errors.Is(err, apperr.ErrNotFound) {
+			writeError(w, err)
+			return
+		}
+		if charge != nil {
+			res["payment"] = charge.Response()
+		}
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (a *API) createInvoicePayment(w http.ResponseWriter, r *http.Request) {
+	account, ok := a.billingOwner(w, r)
+	if !ok {
+		return
+	}
+
+	var in struct {
+		Method billing.PaymentMethod `json:"method"`
+	}
+	if err := decodeOptionalJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+
+	charge, err := a.billing.CreateCharge(r.Context(), account.OrganizationID,
+		chi.URLParam(r, "id"), in.Method, actorOf(account))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"payment": charge.Response()})
+}
+
+func (a *API) getInvoicePayment(w http.ResponseWriter, r *http.Request) {
+	account := userFromContext(r.Context())
+
+	charge, err := a.billing.ChargeFor(r.Context(), account.OrganizationID, chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"payment": charge.Response()})
 }
 
 func (a *API) createSubscription(w http.ResponseWriter, r *http.Request) {

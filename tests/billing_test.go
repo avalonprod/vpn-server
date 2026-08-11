@@ -12,13 +12,17 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/spaceszone/vpn-server/internal/activity"
+	"github.com/spaceszone/vpn-server/internal/api"
 	"github.com/spaceszone/vpn-server/internal/apperr"
 	"github.com/spaceszone/vpn-server/internal/billing"
+	"github.com/spaceszone/vpn-server/internal/cryptopay"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/storage"
 	"github.com/spaceszone/vpn-server/internal/user"
 	"github.com/spaceszone/vpn-server/pkg/jwt"
 )
+
+const testIPNSecret = "ipn-secret-for-tests"
 
 type billingRig struct {
 	db      *mongo.Database
@@ -27,6 +31,7 @@ type billingRig struct {
 	orgs    *organization.Store
 	org     *organization.Organization
 	actor   activity.Actor
+	crypto  *cryptopay.Fake
 }
 
 func newBillingRig(t *testing.T) *billingRig {
@@ -44,7 +49,9 @@ func newBillingRig(t *testing.T) *billingRig {
 		}
 	}
 
-	service, err := billing.NewService(store, orgs, activity.NewService(logs))
+	crypto := cryptopay.NewFake(testIPNSecret)
+	service, err := billing.NewService(store, orgs, activity.NewService(logs), crypto,
+		billing.Config{CallbackURL: "https://vpn.example.com" + api.CallbackPath})
 	if err != nil {
 		t.Fatalf("service: %v", err)
 	}
@@ -60,7 +67,7 @@ func newBillingRig(t *testing.T) *billingRig {
 	}
 
 	return &billingRig{
-		db: db, store: store, service: service, orgs: orgs, org: org,
+		db: db, store: store, service: service, orgs: orgs, org: org, crypto: crypto,
 		actor: activity.Actor{ID: org.OwnerID, Name: "Владелец", Email: "own@acme.com"},
 	}
 }

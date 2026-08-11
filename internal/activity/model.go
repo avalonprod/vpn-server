@@ -19,10 +19,11 @@ const (
 	ActionUserJoined  = "user.joined"
 	ActionUserDeleted = "user.deleted"
 
-	ActionBillingSubscribed  = "billing.subscribed"
-	ActionBillingPlanChanged = "billing.plan_changed"
-	ActionBillingCanceled    = "billing.canceled"
-	ActionBillingResumed     = "billing.resumed"
+	ActionBillingSubscribed     = "billing.subscribed"
+	ActionBillingPlanChanged    = "billing.plan_changed"
+	ActionBillingCanceled       = "billing.canceled"
+	ActionBillingResumed        = "billing.resumed"
+	ActionBillingPaymentCreated = "billing.payment_created"
 )
 
 type Actor struct {

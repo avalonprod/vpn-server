@@ -4,13 +4,16 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math/big"
 	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 
+	"github.com/spaceszone/vpn-server/internal/api"
 	"github.com/spaceszone/vpn-server/internal/billing"
 	"github.com/spaceszone/vpn-server/internal/config"
+	"github.com/spaceszone/vpn-server/internal/cryptopay"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/server"
 	"github.com/spaceszone/vpn-server/internal/user"
@@ -176,6 +179,10 @@ func Doctor(ctx context.Context, out io.Writer) error {
 	}
 
 	p("")
+	p("=== Криптоплатежи ===")
+	reportCrypto(ctx, p, cfg, billing.NewStore(db))
+
+	p("")
 	p("=== Деньги без услуги ===")
 	reportStrandedMoney(ctx, p, billing.NewStore(db))
 
@@ -266,6 +273,112 @@ func diagnose(org *organization.Organization, provider vpn.Provider,
 		return fmt.Sprintf("%d из %d ещё не заведены, сверка их подхватит", total-provisioned, total)
 	default:
 		return "всё в порядке"
+	}
+}
+
+func reportCrypto(ctx context.Context, p func(string, ...any), cfg *config.Config, store *billing.Store) {
+	p("  NOWPAYMENTS_URL      %s", orNotSet(cfg.NowPayments.URL))
+	p("  NOWPAYMENTS_API_KEY  %s", secretState(cfg.NowPayments.APIKey))
+	p("  IPN_SECRET           %s", secretState(cfg.NowPayments.IPNSecret))
+	p("  валюта               %s (%s)", cryptopay.Currency, cryptopay.CurrencyName)
+	p("  адрес обратного вызова %s", cfg.PublicURL+api.CallbackPath)
+
+	if !cfg.NowPayments.Enabled() {
+		p("")
+		p("  ВЫВОД: приём оплаты выключен — нет ключа или IPN-секрета.")
+		p("  Счета выставляются, но оплатить их нечем: подписка не активируется никогда.")
+		return
+	}
+
+	remote, err := cryptopay.New(cryptopay.Config{
+		BaseURL:   cfg.NowPayments.URL,
+		APIKey:    cfg.NowPayments.APIKey,
+		IPNSecret: cfg.NowPayments.IPNSecret,
+		Timeout:   cfg.NowPayments.Timeout,
+		Retries:   1,
+	})
+	if err != nil {
+		p("  ОШИБКА клиента: %v", err)
+		return
+	}
+
+	checkCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	if err := remote.Ping(checkCtx); err != nil {
+		p("  НЕДОСТУПЕН: %v", err)
+	} else {
+		p("  доступен            ок")
+	}
+
+	if limits, err := remote.Limits(checkCtx); err != nil {
+		p("  минимальная сумма   не узнать: %v", err)
+	} else {
+		p("  минимальная сумма   %s %s (~%s USD)", limits.MinAmount, cryptopay.Currency, limits.FiatEquivalent)
+		reportPlansBelowMinimum(p, limits.FiatEquivalent)
+	}
+
+	charges, err := store.ListActiveCharges(ctx, 200)
+	if err != nil {
+		p("  ОШИБКА: %v", err)
+		return
+	}
+	p("  платежей в работе   %d", len(charges))
+	for i := range charges {
+		charge := &charges[i]
+
+		p("    %-12s %-14s счёт %s, получено %s из %s", charge.ProviderPaymentID, charge.Status,
+			charge.InvoiceID, charge.ActuallyPaid, charge.Amount)
+		p("        заведён %s назад, %s", age(charge.CreatedAt), lastCheck(charge.CheckedAt))
+		if charge.Expired(time.Now().UTC()) {
+			p("        СРОК ВЫШЕЛ — платить по этому адресу уже нельзя")
+		}
+	}
+
+	review, err := store.ListChargesForReview(ctx, 200)
+	if err != nil {
+		p("  ОШИБКА: %v", err)
+		return
+	}
+	if len(review) == 0 {
+		p("  разбора не требует  ни один платёж")
+		return
+	}
+	for i := range review {
+		charge := &review[i]
+		p("  РАЗБОР ВРУЧНУЮ      платёж %s по счёту %s: %s (получено %s %s)",
+			charge.ProviderPaymentID, charge.InvoiceID, charge.ReviewReason,
+			charge.ActuallyPaid, charge.Currency)
+	}
+}
+
+func age(at time.Time) string {
+	if at.IsZero() {
+		return "неизвестно сколько"
+	}
+	return time.Since(at).Truncate(time.Second).String()
+}
+
+func lastCheck(at time.Time) string {
+	if at.IsZero() {
+		return "НИ РАЗУ НЕ ПРОВЕРЕН у провайдера"
+	}
+	return fmt.Sprintf("проверялся %s назад", age(at))
+}
+
+func reportPlansBelowMinimum(p func(string, ...any), fiatMinimum string) {
+	minimum, ok := new(big.Rat).SetString(strings.TrimSpace(fiatMinimum))
+	if !ok || minimum.Sign() <= 0 {
+		return
+	}
+	minimum.Mul(minimum, new(big.Rat).SetInt64(100))
+
+	for _, plan := range billing.Plans() {
+		price := new(big.Rat).SetInt64(plan.PriceCents)
+		if price.Cmp(minimum) < 0 {
+			p("    ТАРИФ %s (%d центов) ДЕШЕВЛЕ МИНИМУМА — его счета оплатить нельзя",
+				plan.ID, plan.PriceCents)
+		}
 	}
 }
 

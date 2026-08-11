@@ -16,6 +16,7 @@ import (
 	"github.com/spaceszone/vpn-server/internal/api"
 	"github.com/spaceszone/vpn-server/internal/billing"
 	"github.com/spaceszone/vpn-server/internal/config"
+	"github.com/spaceszone/vpn-server/internal/cryptopay"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/reconcile"
 	"github.com/spaceszone/vpn-server/internal/server"
@@ -122,12 +123,37 @@ func Run() error {
 	activityService := activity.NewService(activityLogs)
 	serverService := server.NewService(servers)
 
-	billingService, err := billing.NewService(billingStore, organizations, activityService)
+	var crypto cryptopay.Provider
+	if cfg.NowPayments.Enabled() {
+		nowpayments, err := cryptopay.New(cryptopay.Config{
+			BaseURL:   cfg.NowPayments.URL,
+			APIKey:    cfg.NowPayments.APIKey,
+			IPNSecret: cfg.NowPayments.IPNSecret,
+			Timeout:   cfg.NowPayments.Timeout,
+			Retries:   cfg.NowPayments.Retries,
+		})
+		if err != nil {
+			return err
+		}
+		crypto = nowpayments
+		log.Info("crypto payments enabled", "url", cfg.NowPayments.URL,
+			"currency", cryptopay.Currency, "callback", cfg.PublicURL+api.CallbackPath)
+	} else {
+		log.Warn("crypto payments are disabled: invoices can be issued but not paid, " +
+			"set NOWPAYMENTS_API_KEY and NOWPAYMENTS_IPN_SECRET")
+	}
+
+	billingService, err := billing.NewService(billingStore, organizations, activityService,
+		crypto, billing.Config{CallbackURL: cfg.PublicURL + api.CallbackPath})
 	if err != nil {
 		return err
 	}
 	if cfg.Billing.Required {
 		log.Info("billing is required: team changes need an active subscription")
+		if crypto == nil {
+			log.Warn("billing is required but crypto payments are disabled: " +
+				"nobody can pay an invoice, teams stay blocked")
+		}
 	}
 
 	var provider vpn.Provider
@@ -178,6 +204,12 @@ func Run() error {
 
 	start("seats-recount", userService.RunSeatsRecount)
 	start("billing", func(ctx context.Context) { billingService.Run(ctx, cfg.Billing.Interval) })
+
+	if crypto != nil {
+		start("crypto-payments", func(ctx context.Context) {
+			billingService.RunCharges(ctx, cfg.NowPayments.PollInterval)
+		})
+	}
 
 	if provider != nil {
 		reconciler := reconcile.New(organizations, users,

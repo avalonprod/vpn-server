@@ -24,7 +24,7 @@ func limitedRouter(t *testing.T) http.Handler {
 
 	activityLog := activity.NewService(nil)
 	users := user.NewService(nil, nil, nil, activityLog, nil, nil, tokens, user.Config{})
-	billingService, err := billing.NewService(nil, nil, activityLog)
+	billingService, err := billing.NewService(nil, nil, activityLog, nil, billing.Config{})
 	if err != nil {
 		panic(err)
 	}

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -62,6 +63,8 @@ func writeError(w http.ResponseWriter, err error) {
 			"error":       tooManyErr.Message,
 			"retry_after": retryAfter,
 		})
+	case errors.Is(err, apperr.ErrBadSignature):
+		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: apperr.ErrBadSignature.Error()})
 	case errors.Is(err, apperr.ErrUnauthorized):
 		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: apperr.ErrUnauthorized.Error()})
 	case errors.Is(err, apperr.ErrRefreshInvalid):
@@ -82,6 +85,17 @@ func writeError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusNotFound, errorResponse{Error: apperr.ErrNotFound.Error()})
 	case errors.Is(err, apperr.ErrEmailExists):
 		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrEmailExists.Error()})
+	case errors.Is(err, apperr.ErrPaymentInProgress):
+		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrPaymentInProgress.Error()})
+	case errors.Is(err, apperr.ErrPaymentUnderReview):
+		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrPaymentUnderReview.Error()})
+	case errors.Is(err, apperr.ErrCardUnavailable):
+		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: apperr.ErrCardUnavailable.Error()})
+	case errors.Is(err, apperr.ErrCryptoDisabled):
+		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: apperr.ErrCryptoDisabled.Error()})
+	case errors.Is(err, apperr.ErrPaymentProviderDown):
+		w.Header().Set("Retry-After", "60")
+		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: apperr.ErrPaymentProviderDown.Error()})
 	case errors.Is(err, apperr.ErrIntegrationDisabled):
 		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: apperr.ErrIntegrationDisabled.Error()})
 	case errors.Is(err, apperr.ErrProbesDisabled):
@@ -108,6 +122,16 @@ func decodeJSON(r *http.Request, dst any) error {
 	dec.DisallowUnknownFields()
 
 	if err := dec.Decode(dst); err != nil {
+		return &apperr.ValidationError{Message: "invalid json body: " + err.Error()}
+	}
+	return nil
+}
+
+func decodeOptionalJSON(r *http.Request, dst any) error {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+
+	if err := dec.Decode(dst); err != nil && !errors.Is(err, io.EOF) {
 		return &apperr.ValidationError{Message: "invalid json body: " + err.Error()}
 	}
 	return nil

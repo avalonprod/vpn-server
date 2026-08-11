@@ -10,6 +10,7 @@ import (
 
 	"github.com/spaceszone/vpn-server/internal/activity"
 	"github.com/spaceszone/vpn-server/internal/apperr"
+	"github.com/spaceszone/vpn-server/internal/cryptopay"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/storage"
 )
@@ -20,17 +21,25 @@ const (
 	repairBatch      = 500
 )
 
+type Config struct {
+	CallbackURL string
+}
+
 type Service struct {
 	store    *Store
 	orgs     *organization.Store
 	activity *activity.Service
+	crypto   cryptopay.Provider
+	cfg      Config
 }
 
-func NewService(store *Store, orgs *organization.Store, activityLog *activity.Service) (*Service, error) {
+func NewService(store *Store, orgs *organization.Store, activityLog *activity.Service,
+	crypto cryptopay.Provider, cfg Config) (*Service, error) {
+
 	if err := validateCatalog(); err != nil {
 		return nil, err
 	}
-	return &Service{store: store, orgs: orgs, activity: activityLog}, nil
+	return &Service{store: store, orgs: orgs, activity: activityLog, crypto: crypto, cfg: cfg}, nil
 }
 
 type SubscribeReq struct {
@@ -205,7 +214,15 @@ func (s *Service) replaceOpenInvoice(ctx context.Context, subID string, now time
 		return apperr.Invalid("the current invoice already has a payment of %d cents: "+
 			"pay the rest or wait for it to settle", paid)
 	}
-	return s.store.VoidOpenInvoices(ctx, subID, now)
+	return s.voidInvoices(ctx, subID, now)
+}
+
+func (s *Service) voidInvoices(ctx context.Context, subID string, now time.Time) error {
+	voided, err := s.store.VoidOpenInvoices(ctx, subID, now)
+	if err != nil {
+		return err
+	}
+	return s.store.DeactivateCharges(ctx, voided, now)
 }
 
 func (s *Service) abandonInvoices(ctx context.Context, subID string, now time.Time) error {
@@ -225,7 +242,7 @@ func (s *Service) abandonInvoices(ctx context.Context, subID string, now time.Ti
 		slog.Error("voiding an invoice that already has payments, a refund is needed",
 			"invoice_id", invoice.ID, "organization_id", invoice.OrganizationID, "paid_cents", paid)
 	}
-	return s.store.VoidOpenInvoices(ctx, subID, now)
+	return s.voidInvoices(ctx, subID, now)
 }
 
 func (s *Service) planFor(ctx context.Context, orgID, planID string) (Plan, error) {
@@ -370,7 +387,7 @@ func (s *Service) ApplyPayment(ctx context.Context, ev PaymentEvent) error {
 
 	now := nowUTC()
 
-	err = s.store.CreatePayment(ctx, &Payment{
+	recorded, err := s.store.UpsertPayment(ctx, &Payment{
 		ID:                storage.NewID(),
 		InvoiceID:         invoice.ID,
 		OrganizationID:    invoice.OrganizationID,
@@ -382,14 +399,15 @@ func (s *Service) ApplyPayment(ctx context.Context, ev PaymentEvent) error {
 		CreatedAt:         now,
 		PaidAt:            &now,
 	})
-	if errors.Is(err, storage.ErrDuplicate) {
-		slog.Info("payment already recorded, converging",
-			"provider", ev.Provider, "provider_payment_id", ev.ProviderPaymentID)
-	} else if err != nil {
+	if err != nil {
 		return err
-	} else {
+	}
+	if recorded {
 		slog.Info("payment recorded", "invoice_id", invoice.ID,
 			"provider", ev.Provider, "amount_cents", ev.AmountCents)
+	} else {
+		slog.Info("payment already recorded, converging",
+			"provider", ev.Provider, "provider_payment_id", ev.ProviderPaymentID)
 	}
 
 	return s.settle(ctx, invoice.ID)
@@ -422,6 +440,9 @@ func (s *Service) settle(ctx context.Context, invoiceID string) error {
 		}
 		if paid {
 			slog.Info("invoice paid", "invoice_id", invoice.ID, "amount_cents", invoice.AmountCents)
+			if err := s.store.DeactivateCharges(ctx, []string{invoice.ID}, now); err != nil {
+				return err
+			}
 		}
 
 		invoice, err = s.store.GetInvoice(ctx, invoice.ID)

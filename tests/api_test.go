@@ -32,7 +32,7 @@ func testRouter() http.Handler {
 
 	activityLog := activity.NewService(nil)
 	users := user.NewService(nil, nil, nil, activityLog, nil, nil, tokens, user.Config{})
-	billingService, err := billing.NewService(nil, nil, activityLog)
+	billingService, err := billing.NewService(nil, nil, activityLog, nil, billing.Config{})
 	if err != nil {
 		panic(err)
 	}
@@ -83,34 +83,39 @@ func TestEveryRouteIsDocumented(t *testing.T) {
 
 func TestOnlyExpectedRoutesExist(t *testing.T) {
 	expected := map[string]bool{
-		"GET /health":                       true,
-		"GET /docs":                         true,
-		"GET /openapi.yaml":                 true,
-		"GET /s/{token}":                    true,
-		"GET /connect/{token}":              true,
-		"GET /api/v1/connection/{token}":    true,
-		"GET /api/v1/probes/targets":        true,
-		"POST /api/v1/probes/report":        true,
-		"POST /api/v1/auth/register":        true,
-		"POST /api/v1/auth/verify":          true,
-		"POST /api/v1/auth/verify/resend":   true,
-		"POST /api/v1/auth/login":           true,
-		"POST /api/v1/auth/refresh":         true,
-		"POST /api/v1/auth/logout":          true,
-		"GET /api/v1/auth/invites/{token}":  true,
-		"POST /api/v1/auth/invites/accept":  true,
-		"GET /api/v1/me":                    true,
-		"PATCH /api/v1/me":                  true,
-		"POST /api/v1/me/password":          true,
-		"GET /api/v1/me/connection":         true,
-		"GET /api/v1/me/sessions":           true,
-		"DELETE /api/v1/me/sessions":        true,
-		"PATCH /api/v1/organization":        true,
-		"GET /api/v1/servers":               true,
-		"GET /api/v1/vpn/status":            true,
-		"GET /api/v1/plans":                 true,
-		"GET /api/v1/billing":               true,
-		"GET /api/v1/billing/invoices":      true,
+		"GET /health":                      true,
+		"GET /docs":                        true,
+		"GET /openapi.yaml":                true,
+		"GET /s/{token}":                   true,
+		"GET /connect/{token}":             true,
+		"GET /api/v1/connection/{token}":   true,
+		"GET /api/v1/probes/targets":       true,
+		"POST /api/v1/probes/report":       true,
+		"POST /api/v1/auth/register":       true,
+		"POST /api/v1/auth/verify":         true,
+		"POST /api/v1/auth/verify/resend":  true,
+		"POST /api/v1/auth/login":          true,
+		"POST /api/v1/auth/refresh":        true,
+		"POST /api/v1/auth/logout":         true,
+		"GET /api/v1/auth/invites/{token}": true,
+		"POST /api/v1/auth/invites/accept": true,
+		"GET /api/v1/me":                   true,
+		"PATCH /api/v1/me":                 true,
+		"POST /api/v1/me/password":         true,
+		"GET /api/v1/me/connection":        true,
+		"GET /api/v1/me/sessions":          true,
+		"DELETE /api/v1/me/sessions":       true,
+		"PATCH /api/v1/organization":       true,
+		"GET /api/v1/servers":              true,
+		"GET /api/v1/vpn/status":           true,
+		"GET /api/v1/plans":                true,
+		"GET /api/v1/billing":              true,
+		"GET /api/v1/billing/invoices":     true,
+
+		"GET /api/v1/billing/invoices/{id}/payment":  true,
+		"POST /api/v1/billing/invoices/{id}/payment": true,
+		"POST /api/v1/webhooks/nowpayments":          true,
+
 		"POST /api/v1/billing/subscription": true,
 		"PUT /api/v1/billing/plan":          true,
 		"POST /api/v1/billing/cancel":       true,

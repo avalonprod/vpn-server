@@ -22,6 +22,12 @@ var (
 	ErrProbesDisabled       = errors.New("health probe reporting is disabled: set PROBE_TOKEN")
 	ErrSubscriptionRequired = errors.New("an active subscription is required, choose a plan first")
 	ErrAlreadySubscribed    = errors.New("subscription is already active, change the plan instead")
+	ErrCryptoDisabled       = errors.New("crypto payments are disabled: set NOWPAYMENTS_API_KEY and NOWPAYMENTS_IPN_SECRET")
+	ErrCardUnavailable      = errors.New("paying by card is not connected yet, pay this invoice with crypto")
+	ErrPaymentProviderDown  = errors.New("payment provider is unavailable, try again in a minute")
+	ErrPaymentInProgress    = errors.New("another payment for this invoice is being created, refresh in a moment")
+	ErrPaymentUnderReview   = errors.New("your payment is being checked by us, do not send money again: we will finish it by hand")
+	ErrBadSignature         = errors.New("callback signature does not match")
 )
 
 type RowError struct {

@@ -74,6 +74,17 @@ type Billing struct {
 	Interval time.Duration
 }
 
+type NowPayments struct {
+	URL          string
+	APIKey       string
+	IPNSecret    string
+	Timeout      time.Duration
+	Retries      int
+	PollInterval time.Duration
+}
+
+func (n NowPayments) Enabled() bool { return n.APIKey != "" && n.IPNSecret != "" }
+
 type Workers struct {
 	SyncInterval   time.Duration
 	UsageInterval  time.Duration
@@ -96,6 +107,7 @@ type Config struct {
 	Env             string
 	HTTP            HTTP
 	Billing         Billing
+	NowPayments     NowPayments
 	Mongo           Mongo
 	JWT             JWT
 	Email           Email
@@ -186,6 +198,14 @@ func Load() (*Config, error) {
 			Required: envBool("BILLING_REQUIRED", false, fail),
 			Interval: envDuration("BILLING_INTERVAL", time.Hour, fail),
 		},
+		NowPayments: NowPayments{
+			URL:          strings.TrimRight(env("NOWPAYMENTS_URL", "https://api.nowpayments.io/v1"), "/"),
+			APIKey:       env("NOWPAYMENTS_API_KEY", ""),
+			IPNSecret:    env("NOWPAYMENTS_IPN_SECRET", ""),
+			Timeout:      envDuration("NOWPAYMENTS_TIMEOUT", 20*time.Second, fail),
+			Retries:      envInt("NOWPAYMENTS_RETRIES", 3, fail),
+			PollInterval: envDuration("NOWPAYMENTS_POLL_INTERVAL", time.Minute, fail),
+		},
 	}
 
 	if cfg.SubscriptionURL == "" {
@@ -251,6 +271,8 @@ func (c *Config) validate(fail *loadError) {
 		}
 	}
 
+	c.validateNowPayments(fail)
+
 	if len(c.HTTP.AllowedOrigins) == 0 {
 		if c.IsProduction() {
 			fail.add("CORS_ALLOWED_ORIGINS is required in production (list of origins or * to allow any)")
@@ -268,6 +290,28 @@ func (c *Config) validate(fail *loadError) {
 		} else if _, err := mail.ParseAddress(c.Email.From); err != nil {
 			fail.add("EMAIL_FROM must be an email address, got %q", c.Email.From)
 		}
+	}
+}
+
+func (c *Config) validateNowPayments(fail *loadError) {
+	np := c.NowPayments
+
+	if np.APIKey != "" && np.IPNSecret == "" {
+		fail.add("NOWPAYMENTS_IPN_SECRET is required when NOWPAYMENTS_API_KEY is set: " +
+			"without it callbacks cannot be verified and payments would be forgeable")
+	}
+	if np.IPNSecret != "" && np.APIKey == "" {
+		fail.add("NOWPAYMENTS_API_KEY is required when NOWPAYMENTS_IPN_SECRET is set")
+	}
+	if err := validateURL(np.URL, "NOWPAYMENTS_URL"); err != nil {
+		fail.add("%s", err)
+	}
+	if np.Enabled() && np.URL == "" {
+		fail.add("NOWPAYMENTS_URL must not be empty when crypto payments are enabled")
+	}
+	if np.Enabled() && c.IsProduction() && !strings.HasPrefix(c.PublicURL, "https://") {
+		fail.add("APP_PUBLIC_URL must be https in production: it is the address "+
+			"NOWPayments posts payment callbacks to, got %q", c.PublicURL)
 	}
 }
 

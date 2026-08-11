@@ -1046,6 +1046,128 @@ paths:
                     items: { $ref: "#/components/schemas/Invoice" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /api/v1/billing/invoices/{id}/payment:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+        description: Идентификатор счёта. Чужой счёт отвечает 404, а не 403.
+    get:
+      tags: [billing]
+      summary: Текущий крипто-платёж по счёту
+      description: |
+        Адрес, сумма и состояние платежа, который сейчас ждёт денег.
+        Отвечает 404, пока платёж не создан ручкой ниже. Видно
+        администраторам и владельцу.
+      responses:
+        "200":
+          description: Платёж
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  payment: { $ref: "#/components/schemas/CryptoPayment" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [billing]
+      summary: Создать платёж по счёту
+      description: |
+        Заводит платёж и возвращает то, чем платить. Только владелец.
+
+        Способ оплаты выбирается **на каждый платёж**: `{"method": "crypto"}`
+        или `{"method": "card"}`. Пустое тело означает способ, выбранный при
+        оформлении подписки. Выбранный способ запоминается на подписке —
+        от него зависит льготный срок после конца периода (72 часа у карты,
+        120 у крипты).
+
+        Сейчас работает только `crypto`: он возвращает адрес USDT TRC20 и сумму.
+        `card` отвечает 503 — карточный провайдер ещё не подключён. Что именно
+        доступно, видно заранее в `GET /billing` в поле `payment_methods`,
+        чтобы интерфейс не показывал нерабочую кнопку.
+
+        Ручка идемпотентна: пока действующий платёж по счёту жив, повторный
+        запрос возвращает **тот же** адрес, а не заводит второй. Новый платёж
+        создаётся, только когда прежний истёк или закончился.
+
+        Сумма платежа — это **остаток** счёта: если по нему уже прошла
+        частичная оплата, платить нужно только разницу.
+
+        Ответы: 402 не бывает; 400 — счёт уже оплачен, погашен либо метод
+        неизвестен; 409 — второй платёж создаётся прямо сейчас или прежний ждёт
+        разбора; 503 — выбран `card`, приём крипты выключен или NOWPayments
+        недоступен.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                method:
+                  type: string
+                  enum: [crypto, card]
+                  description: Пусто — способ, выбранный при оформлении подписки.
+      responses:
+        "201":
+          description: Платёж создан или уже существовал
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  payment: { $ref: "#/components/schemas/CryptoPayment" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503":
+          description: Приём крипты выключен или провайдер недоступен
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/v1/webhooks/nowpayments:
+    post:
+      tags: [billing]
+      summary: Обратный вызов NOWPayments (IPN)
+      description: |
+        Адрес, который указывается в `ipn_callback_url` при создании платежа.
+        Авторизации нет: подлинность доказывает заголовок `x-nowpayments-sig` —
+        HMAC-SHA512 от тела с рекурсивно отсортированными ключами, подписанный
+        `NOWPAYMENTS_IPN_SECRET`. Неверная подпись — 401, и ничего не меняется.
+
+        Вызов идемпотентен: повторы с тем же телом безвредны. Ручка ускоряет
+        зачисление, но не является единственным путём — воркер сам опрашивает
+        состояние платежей, поэтому потерянный вызов ничего не ломает.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Тело в точности такое же, как ответ NOWPayments «Get payment status».
+      responses:
+        "200": { description: Принято }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401":
+          description: Подпись не совпала
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { description: Тело больше 64 КБ }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { description: Не смогли обработать, провайдер повторит }
+        "503":
+          description: Приём крипты выключен
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /api/v1/vpn/status:
     get:
       tags: [vpn]
@@ -1296,6 +1418,13 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: not found }
+    Conflict:
+      description: Состояние изменилось параллельным запросом
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            error: "another payment for this invoice is being created, refresh in a moment"
     SubscriptionNotReady:
       description: Доступ ещё не заведён в панели — сверка доводит это за несколько секунд
       headers:
@@ -1432,6 +1561,47 @@ components:
         paid_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
 
+    CryptoPayment:
+      type: object
+      description: |
+        Крипто-платёж по счёту. Суммы в крипте — строки: в деньгах не бывает
+        плавающей точки. `amount_cents` — сколько этот платёж закрывает в USD.
+      properties:
+        id: { type: string }
+        status:
+          type: string
+          enum: [waiting, confirming, confirmed, sending, partially_paid, finished, failed, refunded, expired]
+          description: |
+            Состояние на стороне NOWPayments. `waiting` — ждём перевода.
+            `partially_paid` — прислали меньше: счёт остаётся неоплаченным,
+            зачтётся только присланная доля. `finished` — деньги дошли.
+        pay_address: { type: string, example: TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t }
+        pay_amount: { type: string, example: "49.02" }
+        pay_currency: { type: string, example: usdttrc20 }
+        pay_currency_name: { type: string, example: USDT (TRC20) }
+        network: { type: string, example: trx }
+        amount_cents:
+          type: integer
+          example: 4900
+          description: Сколько этот платёж закрывает — остаток счёта на момент создания.
+        currency: { type: string, example: USD }
+        actually_paid:
+          type: string
+          example: "0"
+          description: Сколько реально пришло в крипте.
+        credited_cents:
+          type: integer
+          example: 0
+          description: Сколько уже зачтено в счёт.
+        needs_review:
+          type: boolean
+          description: |
+            Платёж требует разбора человеком и **ничего не зачтено**: повторный
+            перевод на тот же адрес, чужая монета или неизвестное состояние.
+            Виден в `api -doctor`.
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+
     BillingStatus:
       type: object
       properties:
@@ -1444,6 +1614,25 @@ components:
         subscription: { $ref: "#/components/schemas/Subscription" }
         plan: { $ref: "#/components/schemas/Plan" }
         open_invoice: { $ref: "#/components/schemas/Invoice" }
+        payment: { $ref: "#/components/schemas/CryptoPayment" }
+        payment_methods:
+          type: array
+          description: |
+            Способы оплаты и их доступность. Интерфейс показывает оба, но
+            кнопку недоступного либо гасит, либо объясняет причиной из
+            `unavailable_reason`.
+          items:
+            type: object
+            properties:
+              method: { type: string, enum: [crypto, card] }
+              available: { type: boolean }
+              unavailable_reason:
+                type: string
+                description: Почему способом нельзя заплатить прямо сейчас.
+                example: "paying by card is not connected yet, pay this invoice with crypto"
+              currency: { type: string, example: usdttrc20 }
+              currency_name: { type: string, example: USDT (TRC20) }
+              network: { type: string, example: trx }
 
     VPNStatus:
       type: object

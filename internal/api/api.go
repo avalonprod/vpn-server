@@ -35,6 +35,7 @@ var (
 	limitProbe        = rateLimit{burst: 60, per: 10 * time.Second}
 	limitImport       = rateLimit{burst: 5, per: time.Minute}
 	limitBilling      = rateLimit{burst: 10, per: time.Minute}
+	limitCallback     = rateLimit{burst: 240, per: time.Minute}
 )
 
 type API struct {
@@ -101,6 +102,8 @@ func (a *API) Router() http.Handler {
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Get("/connection/{token}", a.limit("connection", limitSubscription, a.connection))
 
+		r.Post("/webhooks/nowpayments", a.limit("callback", limitCallback, a.nowpaymentsCallback))
+
 		r.Route("/probes", func(r chi.Router) {
 			r.Get("/targets", a.limit("probe-targets", limitProbe, a.probeTargets))
 			r.Post("/report", a.limit("probe-report", limitProbe, a.probeReport))
@@ -134,6 +137,9 @@ func (a *API) Router() http.Handler {
 			r.Route("/billing", func(r chi.Router) {
 				r.Get("/", a.getBilling)
 				r.Get("/invoices", a.listBillingInvoices)
+				r.Get("/invoices/{id}/payment", a.getInvoicePayment)
+				r.Post("/invoices/{id}/payment",
+					a.limit("billing-payment", limitBilling, a.createInvoicePayment))
 				r.Post("/subscription", a.limit("billing", limitBilling, a.createSubscription))
 				r.Put("/plan", a.limit("billing", limitBilling, a.changePlan))
 				r.Post("/cancel", a.limit("billing", limitBilling, a.cancelSubscription))

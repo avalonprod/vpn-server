@@ -123,6 +123,7 @@ type Store struct {
 	subscriptions *mongo.Collection
 	invoices      *mongo.Collection
 	payments      *mongo.Collection
+	charges       *mongo.Collection
 }
 
 func NewStore(db *mongo.Database) *Store {
@@ -130,6 +131,7 @@ func NewStore(db *mongo.Database) *Store {
 		subscriptions: db.Collection("subscriptions"),
 		invoices:      db.Collection("invoices"),
 		payments:      db.Collection("payments"),
+		charges:       db.Collection("charges"),
 	}
 }
 
@@ -156,12 +158,16 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		return err
 	}
 
-	return storage.EnsureIndexes(ctx, s.payments, "payment", []mongo.IndexModel{
+	if err := storage.EnsureIndexes(ctx, s.payments, "payment", []mongo.IndexModel{
 		{
 			Keys:    bson.D{{Key: "provider", Value: 1}, {Key: "provider_payment_id", Value: 1}},
 			Options: options.Index().SetUnique(true),
 		},
-	})
+	}); err != nil {
+		return err
+	}
+
+	return s.ensureChargeIndexes(ctx)
 }
 
 func (s *Store) CreateSubscription(ctx context.Context, sub *Subscription) error {
@@ -284,6 +290,20 @@ func (s *Store) Restart(ctx context.Context, subID, planID string, method Paymen
 		return nil, storage.Decoded(err, "restart subscription")
 	}
 	return d.toModel(), nil
+}
+
+func (s *Store) SetPaymentMethod(ctx context.Context, subID string, method PaymentMethod, now time.Time) error {
+	parsed, err := storage.ObjectID(subID)
+	if err != nil {
+		return err
+	}
+
+	if _, err := s.subscriptions.UpdateOne(ctx,
+		bson.M{"_id": parsed, "payment_method": bson.M{"$ne": string(method)}},
+		bson.M{"$set": bson.M{"payment_method": string(method), "updated_at": now}}); err != nil {
+		return fmt.Errorf("billing: set payment method: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) Activate(ctx context.Context, subID, planID string,
@@ -538,18 +558,36 @@ func (s *Store) MarkInvoiceApplied(ctx context.Context, id string, now time.Time
 	return nil
 }
 
-func (s *Store) VoidOpenInvoices(ctx context.Context, subID string, now time.Time) error {
+func (s *Store) VoidOpenInvoices(ctx context.Context, subID string, now time.Time) ([]string, error) {
 	parsed, err := storage.ObjectID(subID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	if _, err := s.invoices.UpdateMany(ctx,
-		bson.M{"subscription_id": parsed, "status": string(InvoiceOpen)},
-		bson.M{"$set": bson.M{"status": string(InvoiceVoid)}}); err != nil {
-		return fmt.Errorf("billing: void invoices: %w", err)
+	filter := bson.M{"subscription_id": parsed, "status": string(InvoiceOpen)}
+
+	cur, err := s.invoices.Find(ctx, filter, options.Find().SetProjection(bson.M{"_id": 1}))
+	if err != nil {
+		return nil, fmt.Errorf("billing: void invoices: %w", err)
 	}
-	return nil
+
+	var found []struct {
+		ID bson.ObjectID `bson:"_id"`
+	}
+	if err := cur.All(ctx, &found); err != nil {
+		return nil, fmt.Errorf("billing: void invoices: %w", err)
+	}
+
+	if _, err := s.invoices.UpdateMany(ctx, filter,
+		bson.M{"$set": bson.M{"status": string(InvoiceVoid)}}); err != nil {
+		return nil, fmt.Errorf("billing: void invoices: %w", err)
+	}
+
+	voided := make([]string, 0, len(found))
+	for _, item := range found {
+		voided = append(voided, item.ID.Hex())
+	}
+	return voided, nil
 }
 
 func (s *Store) ListOpenInvoices(ctx context.Context, limit int) ([]Invoice, error) {
@@ -612,18 +650,18 @@ func decodeInvoices(ctx context.Context, cur *mongo.Cursor) ([]Invoice, error) {
 	return invoices, nil
 }
 
-func (s *Store) CreatePayment(ctx context.Context, p *Payment) error {
+func (s *Store) UpsertPayment(ctx context.Context, p *Payment) (bool, error) {
 	id, err := storage.ObjectID(p.ID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	invoiceID, err := storage.ObjectID(p.InvoiceID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	orgID, err := storage.ObjectID(p.OrganizationID)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	_, err = s.payments.InsertOne(ctx, paymentDoc{
@@ -638,13 +676,25 @@ func (s *Store) CreatePayment(ctx context.Context, p *Payment) error {
 		CreatedAt:         p.CreatedAt,
 		PaidAt:            p.PaidAt,
 	})
-	if storage.IsDuplicate(err) {
-		return storage.ErrDuplicate
+	if err == nil {
+		return true, nil
 	}
+	if !storage.IsDuplicate(err) {
+		return false, fmt.Errorf("billing: create payment: %w", err)
+	}
+
+	res, err := s.payments.UpdateOne(ctx,
+		bson.M{
+			"provider":            p.Provider,
+			"provider_payment_id": p.ProviderPaymentID,
+			"invoice_id":          invoiceID,
+			"amount_cents":        bson.M{"$lt": p.AmountCents},
+		},
+		bson.M{"$set": bson.M{"amount_cents": p.AmountCents, "paid_at": p.PaidAt}})
 	if err != nil {
-		return fmt.Errorf("billing: create payment: %w", err)
+		return false, fmt.Errorf("billing: raise payment amount: %w", err)
 	}
-	return nil
+	return res.ModifiedCount > 0, nil
 }
 
 func (s *Store) ListPayments(ctx context.Context, invoiceID string) ([]Payment, error) {

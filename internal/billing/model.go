@@ -18,6 +18,15 @@ const (
 
 func ValidMethod(m PaymentMethod) bool { return m == MethodCard || m == MethodCrypto }
 
+type MethodResponse struct {
+	Method       PaymentMethod `json:"method"`
+	Available    bool          `json:"available"`
+	Reason       string        `json:"unavailable_reason,omitempty"`
+	Currency     string        `json:"currency,omitempty"`
+	CurrencyName string        `json:"currency_name,omitempty"`
+	Network      string        `json:"network,omitempty"`
+}
+
 const (
 	graceCard   = 72 * time.Hour
 	graceCrypto = 120 * time.Hour
