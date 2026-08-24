@@ -3,7 +3,6 @@ package vpn
 import (
 	"context"
 	"errors"
-	"time"
 )
 
 var ErrNotFound = errors.New("vpn: not found")
@@ -18,7 +17,6 @@ type UserSpec struct {
 	Username     string
 	SquadUUIDs   []string
 	TrafficLimit int64
-	ExpiresAt    time.Time
 	DeviceLimit  int
 	Enabled      bool
 }

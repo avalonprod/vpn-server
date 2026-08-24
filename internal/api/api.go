@@ -15,6 +15,7 @@ import (
 
 type Config struct {
 	AllowedOrigins   []string
+	FrontendURL      string
 	BillingRequired  bool
 	RequestTimeout   time.Duration
 	MaxBodyBytes     int64
@@ -38,6 +39,7 @@ var (
 	limitImport       = rateLimit{burst: 5, per: time.Minute}
 	limitBilling      = rateLimit{burst: 10, per: time.Minute}
 	limitCallback     = rateLimit{burst: 240, per: time.Minute}
+	limitThreeDS      = rateLimit{burst: 30, per: time.Minute}
 )
 
 type API struct {
@@ -107,6 +109,9 @@ func (a *API) Router() http.Handler {
 		r.Get("/connection/{token}", a.limit("connection", limitSubscription, a.connection))
 
 		r.Post("/webhooks/nowpayments", a.limit("callback", limitCallback, a.nowpaymentsCallback))
+		r.Post("/webhooks/cloudpayments/{event}",
+			a.limit("card-callback", limitCallback, a.cloudpaymentsNotification))
+		r.Post("/billing/3ds/{id}", a.limit("three-ds", limitThreeDS, a.complete3DS))
 
 		r.Route("/probes", func(r chi.Router) {
 			r.Get("/targets", a.limit("probe-targets", limitProbe, a.probeTargets))
@@ -152,6 +157,11 @@ func (a *API) Router() http.Handler {
 				r.Put("/plan", a.limit("billing", limitBilling, a.changePlan))
 				r.Post("/cancel", a.limit("billing", limitBilling, a.cancelSubscription))
 				r.Post("/resume", a.limit("billing", limitBilling, a.resumeSubscription))
+				r.Put("/auto-renew", a.limit("billing", limitBilling, a.setAutoRenew))
+				r.Get("/cards", a.listCards)
+				r.Post("/cards", a.limit("billing-card", limitBilling, a.attachCard))
+				r.Delete("/cards/{id}", a.limit("billing-card", limitBilling, a.deleteCard))
+				r.Put("/cards/{id}/default", a.limit("billing-card", limitBilling, a.makeCardDefault))
 			})
 
 			r.Route("/users", func(r chi.Router) {

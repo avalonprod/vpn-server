@@ -51,6 +51,9 @@ func (s *Service) RunOnce(ctx context.Context) error {
 	if err := s.issueRenewals(ctx); err != nil {
 		failures = append(failures, err)
 	}
+	if err := s.chargeAutoRenewals(ctx); err != nil {
+		failures = append(failures, err)
+	}
 	if err := s.finishCancellations(ctx); err != nil {
 		failures = append(failures, err)
 	}

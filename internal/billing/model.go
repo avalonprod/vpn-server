@@ -18,6 +18,7 @@ type MethodResponse struct {
 	Currency     string        `json:"currency,omitempty"`
 	CurrencyName string        `json:"currency_name,omitempty"`
 	Network      string        `json:"network,omitempty"`
+	PublicID     string        `json:"public_id,omitempty"`
 }
 
 const (
@@ -68,6 +69,7 @@ type Subscription struct {
 	Seats          int
 	PaymentMethod  PaymentMethod
 	Status         SubscriptionStatus
+	AutoRenew      bool
 
 	CancelAtPeriodEnd  bool
 	CurrentPeriodStart time.Time
@@ -139,6 +141,7 @@ type SubscriptionResponse struct {
 	NextPlanID         string             `json:"next_plan_id,omitempty"`
 	PaymentMethod      PaymentMethod      `json:"payment_method"`
 	Status             SubscriptionStatus `json:"status"`
+	AutoRenew          bool               `json:"auto_renew"`
 	CancelAtPeriodEnd  bool               `json:"cancel_at_period_end"`
 	CurrentPeriodStart *time.Time         `json:"current_period_start,omitempty"`
 	CurrentPeriodEnd   *time.Time         `json:"current_period_end,omitempty"`
@@ -153,6 +156,7 @@ func (s *Subscription) Response() SubscriptionResponse {
 		NextPlanID:        s.NextPlanID,
 		PaymentMethod:     s.PaymentMethod,
 		Status:            s.Status,
+		AutoRenew:         s.AutoRenew,
 		CancelAtPeriodEnd: s.CancelAtPeriodEnd,
 		CreatedAt:         s.CreatedAt,
 	}

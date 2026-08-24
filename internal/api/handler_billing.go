@@ -36,6 +36,12 @@ func (a *API) getBilling(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	cards, err := a.billing.Cards(r.Context(), account.OrganizationID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+
 	res := map[string]any{
 		"required":        a.cfg.BillingRequired,
 		"entitled":        false,
@@ -43,7 +49,9 @@ func (a *API) getBilling(w http.ResponseWriter, r *http.Request) {
 		"plan":            nil,
 		"open_invoice":    nil,
 		"payment":         nil,
+		"card_payment":    nil,
 		"payment_methods": a.billing.Methods(),
+		"cards":           cardResponses(cards),
 	}
 	if sub != nil {
 		res["entitled"] = sub.Entitled(time.Now().UTC())
@@ -69,6 +77,15 @@ func (a *API) getBilling(w http.ResponseWriter, r *http.Request) {
 		if charge != nil {
 			res["payment"] = charge.Response()
 		}
+
+		card, err := a.billing.CardChargeFor(r.Context(), account.OrganizationID, invoice.ID)
+		if err != nil && !errors.Is(err, apperr.ErrNotFound) {
+			writeError(w, err)
+			return
+		}
+		if card != nil {
+			res["card_payment"] = card.Response()
+		}
 	}
 	writeJSON(w, http.StatusOK, res)
 }
@@ -80,17 +97,64 @@ func (a *API) createInvoicePayment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var in struct {
-		Method billing.PaymentMethod `json:"method"`
+		Method     billing.PaymentMethod `json:"method"`
+		Cryptogram string                `json:"cryptogram"`
+		CardHolder string                `json:"cardholder"`
+		CardID     string                `json:"card_id"`
+		SaveCard   bool                  `json:"save_card"`
+		Phone      string                `json:"phone"`
 	}
 	if err := decodeOptionalJSON(r, &in); err != nil {
 		writeError(w, err)
 		return
 	}
 
-	charge, err := a.billing.CreateCharge(r.Context(), account.OrganizationID,
-		chi.URLParam(r, "id"), in.Method, actorOf(account))
+	invoiceID := chi.URLParam(r, "id")
+
+	method, err := a.billing.MethodFor(r.Context(), account.OrganizationID, in.Method)
 	if err != nil {
 		writeError(w, err)
+		return
+	}
+	if method == billing.MethodCard {
+		a.payInvoiceByCard(w, r, invoiceID, billing.CardPaymentReq{
+			InvoiceID:  invoiceID,
+			CardID:     in.CardID,
+			Cryptogram: in.Cryptogram,
+			CardHolder: in.CardHolder,
+			Phone:      in.Phone,
+			SaveCard:   in.SaveCard,
+			IPAddress:  clientIP(r),
+		})
+		return
+	}
+
+	charge, err := a.billing.CreateCharge(r.Context(), account.OrganizationID,
+		invoiceID, method, actorOf(account))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"payment": charge.Response()})
+}
+
+func (a *API) payInvoiceByCard(w http.ResponseWriter, r *http.Request,
+	invoiceID string, req billing.CardPaymentReq) {
+
+	account := userFromContext(r.Context())
+
+	charge, challenge, err := a.billing.PayByCard(r.Context(), account.OrganizationID,
+		actorOf(account), req)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+
+	if challenge != nil {
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"payment":  charge.Response(),
+			"three_ds": a.billing.ThreeDSResponse(charge, challenge),
+		})
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"payment": charge.Response()})
@@ -99,12 +163,32 @@ func (a *API) createInvoicePayment(w http.ResponseWriter, r *http.Request) {
 func (a *API) getInvoicePayment(w http.ResponseWriter, r *http.Request) {
 	account := userFromContext(r.Context())
 
-	charge, err := a.billing.ChargeFor(r.Context(), account.OrganizationID, chi.URLParam(r, "id"))
-	if err != nil {
+	invoiceID := chi.URLParam(r, "id")
+
+	res := map[string]any{"payment": nil, "card_payment": nil}
+
+	charge, err := a.billing.ChargeFor(r.Context(), account.OrganizationID, invoiceID)
+	if err != nil && !errors.Is(err, apperr.ErrNotFound) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"payment": charge.Response()})
+	if charge != nil {
+		res["payment"] = charge.Response()
+	}
+
+	card, err := a.billing.CardChargeFor(r.Context(), account.OrganizationID, invoiceID)
+	if err != nil && !errors.Is(err, apperr.ErrNotFound) {
+		writeError(w, err)
+		return
+	}
+	if card != nil {
+		res["card_payment"] = card.Response()
+	}
+	if res["payment"] == nil && res["card_payment"] == nil {
+		writeError(w, apperr.ErrNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (a *API) createSubscription(w http.ResponseWriter, r *http.Request) {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/spaceszone/vpn-server/internal/api"
 	"github.com/spaceszone/vpn-server/internal/billing"
+	"github.com/spaceszone/vpn-server/internal/cardpay"
 	"github.com/spaceszone/vpn-server/internal/config"
 	"github.com/spaceszone/vpn-server/internal/cryptopay"
 	"github.com/spaceszone/vpn-server/internal/organization"
@@ -187,6 +188,10 @@ func Doctor(ctx context.Context, out io.Writer) error {
 	reportCrypto(ctx, p, cfg, billing.NewStore(db))
 
 	p("")
+	p("=== Оплата картой ===")
+	reportCards(ctx, p, cfg, billing.NewStore(db))
+
+	p("")
 	p("=== Деньги без услуги ===")
 	reportStrandedMoney(ctx, p, billing.NewStore(db))
 
@@ -221,6 +226,12 @@ func Doctor(ctx context.Context, out io.Writer) error {
 			return err
 		}
 
+		entitled, err := orgs.EntitlementSynced(ctx, org.ID)
+		if err != nil {
+			p("  ОШИБКА: %v", err)
+			return err
+		}
+
 		p("  %s (%s)", org.Name, org.Slug)
 		p("    статус            %s", org.Status)
 		p("    подписка          %s", subscriptionLine(ctx, subscriptions, org.ID, cfg.Billing.Required))
@@ -229,7 +240,10 @@ func Doctor(ctx context.Context, out io.Writer) error {
 		if failed > 0 {
 			p("    сверка не смогла  %d, причина: %s", failed, reason)
 		}
-		p("    ВЫВОД: %s", diagnose(org, provider, total, provisioned, failed, reason))
+		if !entitled {
+			p("    права в панели    ещё не обновлены, сверка разошлёт их следующим проходом")
+		}
+		p("    ВЫВОД: %s", diagnose(org, provider, total, provisioned, failed, reason, entitled))
 	}
 
 	return nil
@@ -262,7 +276,7 @@ func reportUserShape(ctx context.Context, p func(string, ...any), client *vpn.Re
 }
 
 func diagnose(org *organization.Organization, provider vpn.Provider,
-	total, provisioned, failed int64, reason string) string {
+	total, provisioned, failed int64, reason string, entitled bool) string {
 
 	switch {
 	case provider == nil:
@@ -273,6 +287,8 @@ func diagnose(org *organization.Organization, provider vpn.Provider,
 		return "людей нет"
 	case failed > 0:
 		return fmt.Sprintf("сверка не может завести %d из %d: %s", failed, total, reason)
+	case !entitled:
+		return "права организации ещё не доехали до панели, сверка разошлёт их следующим проходом"
 	case provisioned < total:
 		return fmt.Sprintf("%d из %d ещё не заведены, сверка их подхватит", total-provisioned, total)
 	default:
@@ -353,6 +369,72 @@ func reportCrypto(ctx context.Context, p func(string, ...any), cfg *config.Confi
 		p("  РАЗБОР ВРУЧНУЮ      платёж %s по счёту %s: %s (получено %s %s)",
 			charge.ProviderPaymentID, charge.InvoiceID, charge.ReviewReason,
 			charge.ActuallyPaid, charge.Currency)
+	}
+}
+
+func reportCards(ctx context.Context, p func(string, ...any), cfg *config.Config, store *billing.Store) {
+	p("  CLOUDPAYMENTS_URL       %s", orNotSet(cfg.CloudPayments.URL))
+	p("  CLOUDPAYMENTS_PUBLIC_ID %s", orNotSet(cfg.CloudPayments.PublicID))
+	p("  API_SECRET              %s", secretState(cfg.CloudPayments.Secret))
+	p("  CARD_TOKEN_SECRET       %s", secretState(cfg.CloudPayments.TokenSecret))
+	p("  валюта холда            %s, %s", cfg.CloudPayments.Currency,
+		cardpay.FormatCents(int64(cfg.CloudPayments.VerifyCents)))
+	p("  уведомления             %s", cfg.PublicURL+api.CardCallbackPath+"/{check|pay|fail|refund}")
+	p("  возврат после 3-D Secure %s", cfg.PublicURL+api.ThreeDSPath+"/{id}")
+
+	if !cfg.CloudPayments.Enabled() {
+		p("")
+		p("  ВЫВОД: приём карт выключен — нет Public ID, API Secret или CARD_TOKEN_SECRET.")
+		p("  Кнопка оплаты картой отвечает 503, автопродление не работает.")
+		return
+	}
+
+	remote, err := cardpay.New(cardpay.Config{
+		BaseURL:  cfg.CloudPayments.URL,
+		PublicID: cfg.CloudPayments.PublicID,
+		Secret:   cfg.CloudPayments.Secret,
+		Timeout:  cfg.CloudPayments.Timeout,
+		Retries:  1,
+	})
+	if err != nil {
+		p("  ОШИБКА клиента: %v", err)
+		return
+	}
+	if _, err := cardpay.NewVault(cfg.CloudPayments.TokenSecret); err != nil {
+		p("  ОШИБКА ключа шифрования: %v", err)
+		return
+	}
+
+	checkCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	if err := remote.Ping(checkCtx); err != nil {
+		p("  НЕДОСТУПЕН: %v", err)
+	} else {
+		p("  доступен                ок")
+	}
+
+	saved, err := store.CountCards(ctx)
+	if err != nil {
+		p("  ОШИБКА: %v", err)
+		return
+	}
+	p("  сохранённых карт        %d", saved)
+
+	review, err := store.ListCardChargesForReview(ctx, 200)
+	if err != nil {
+		p("  ОШИБКА: %v", err)
+		return
+	}
+	if len(review) == 0 {
+		p("  разбора не требует      ни один платёж")
+		return
+	}
+	for i := range review {
+		charge := &review[i]
+		p("  РАЗБОР ВРУЧНУЮ          транзакция %d по счёту %s: %s (%s %s, %s)",
+			charge.TransactionID, orNotSet(charge.InvoiceID), charge.ReviewReason,
+			cardpay.FormatCents(charge.AmountCents), charge.Currency, charge.Purpose)
 	}
 }
 

@@ -435,7 +435,7 @@ func cryptoRouter(crypto cryptopay.Provider) http.Handler {
 
 	activityLog := activity.NewService(nil)
 	users := user.NewService(nil, nil, nil, activityLog, nil, nil, tokens, user.Config{})
-	billingService := billing.NewService(nil, nil, activityLog, crypto, billing.Config{})
+	billingService := billing.NewService(nil, nil, activityLog, crypto, nil, nil, billing.Config{})
 	return api.New(users, server.NewService(nil), billingService, api.Config{}).Router()
 }
 

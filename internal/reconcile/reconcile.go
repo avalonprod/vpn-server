@@ -134,6 +134,9 @@ func (r *Reconciler) RunOnce(ctx context.Context) error {
 	r.round++
 
 	var failures []error
+	if err := r.reconcileEntitlements(ctx); err != nil {
+		failures = append(failures, err)
+	}
 	if err := r.reconcileMembers(ctx); err != nil {
 		failures = append(failures, err)
 	}
@@ -147,6 +150,41 @@ func (r *Reconciler) RunOnce(ctx context.Context) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+func (r *Reconciler) reconcileEntitlements(ctx context.Context) error {
+	orgs, err := r.orgs.ListEntitlementDrift(ctx, batchSize)
+	if err != nil {
+		return err
+	}
+
+	var failures []error
+	for i := range orgs {
+		if err := r.applyEntitlement(ctx, &orgs[i]); err != nil {
+			failures = append(failures, fmt.Errorf("organization %s: %w", orgs[i].ID, err))
+			if ctx.Err() != nil {
+				break
+			}
+		}
+	}
+	return firstErrors(failures)
+}
+
+func (r *Reconciler) applyEntitlement(ctx context.Context, org *organization.Organization) error {
+	now := time.Now().UTC()
+	current := org.Entitlement(now)
+
+	if err := r.users.MarkOrganizationDirty(ctx, org.ID, now); err != nil {
+		return err
+	}
+	if err := r.orgs.MarkEntitlementSynced(ctx, org.ID, current); err != nil {
+		return err
+	}
+
+	slog.Info("organization access changed, members requeued",
+		"organization_id", org.ID, "enabled", current.Enabled,
+		"traffic_limit", current.TrafficLimit)
+	return nil
 }
 
 func (r *Reconciler) reconcileMembers(ctx context.Context) error {
@@ -250,7 +288,6 @@ func (r *Reconciler) applyMember(ctx context.Context, m *user.User) error {
 		Username:     username,
 		SquadUUIDs:   []string{squadUUID},
 		TrafficLimit: org.TrafficLimitBytes,
-		ExpiresAt:    expiry(org),
 		DeviceLimit:  m.DeviceLimit,
 		Enabled:      memberEnabled(org, m),
 	})
@@ -388,15 +425,6 @@ func memberEnabled(org *organization.Organization, m *user.User) bool {
 		return false
 	}
 	return m.Status == user.StatusActive || m.Status == user.StatusInvited
-}
-
-var noExpiry = time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
-
-func expiry(org *organization.Organization) time.Time {
-	if org.ExpiresAt != nil {
-		return *org.ExpiresAt
-	}
-	return noExpiry
 }
 
 func userName(slug, memberID string) string {

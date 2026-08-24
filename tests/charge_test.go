@@ -99,7 +99,7 @@ func (r *billingRig) withoutCrypto(t *testing.T) *billing.Service {
 	t.Helper()
 
 	return billing.NewService(r.store, r.orgs,
-		activity.NewService(activity.NewStore(r.db, time.Hour)), nil, billing.Config{})
+		activity.NewService(activity.NewStore(r.db, time.Hour)), nil, nil, nil, billing.Config{})
 }
 
 func TestPaidCryptoInvoiceTurnsTheSubscriptionOn(t *testing.T) {
@@ -848,14 +848,17 @@ func TestPayingByCardSaysItIsNotConnected(t *testing.T) {
 	rig := newBillingRig(t)
 	_, invoice := rig.subscribe(t, "team-10", billing.MethodCard)
 
-	_, err := rig.service.CreateCharge(context.Background(), rig.org.ID, invoice.ID,
-		billing.MethodCard, rig.actor)
+	_, _, err := rig.service.PayByCard(context.Background(), rig.org.ID, rig.actor,
+		billing.CardPaymentReq{InvoiceID: invoice.ID, Cryptogram: "c", IPAddress: "203.0.113.7"})
 	if !errors.Is(err, apperr.ErrCardUnavailable) {
-		t.Fatalf("ошибка %v, ждали «картой пока нельзя»", err)
+		t.Fatalf("ошибка %v, ждали «карты не настроены»", err)
 	}
 
-	if _, err := rig.store.ActiveCharge(context.Background(), invoice.ID); !errors.Is(err, storage.ErrNotFound) {
+	if _, err := rig.store.LatestCardCharge(context.Background(), invoice.ID); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("неудачная попытка оплатить картой оставила платёж: %v", err)
+	}
+	if _, err := rig.store.ActiveCharge(context.Background(), invoice.ID); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("попытка оплатить картой завела крипто-платёж: %v", err)
 	}
 }
 

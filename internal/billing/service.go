@@ -10,19 +10,26 @@ import (
 
 	"github.com/spaceszone/vpn-server/internal/activity"
 	"github.com/spaceszone/vpn-server/internal/apperr"
+	"github.com/spaceszone/vpn-server/internal/cardpay"
 	"github.com/spaceszone/vpn-server/internal/cryptopay"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/storage"
 )
 
 const (
-	initialDueWindow = 72 * time.Hour
-	renewalLead      = 72 * time.Hour
-	repairBatch      = 500
+	initialDueWindow   = 72 * time.Hour
+	renewalLead        = 72 * time.Hour
+	repairBatch        = 500
+	defaultVerifyCents = 100
 )
 
 type Config struct {
-	CallbackURL string
+	CallbackURL     string
+	ThreeDSURL      string
+	FrontendURL     string
+	CardCurrency    string
+	CardPublicID    string
+	CardVerifyCents int64
 }
 
 type Service struct {
@@ -30,13 +37,29 @@ type Service struct {
 	orgs     *organization.Store
 	activity *activity.Service
 	crypto   cryptopay.Provider
+	cards    cardpay.Provider
+	vault    *cardpay.Vault
 	cfg      Config
 }
 
 func NewService(store *Store, orgs *organization.Store, activityLog *activity.Service,
-	crypto cryptopay.Provider, cfg Config) *Service {
+	crypto cryptopay.Provider, cards cardpay.Provider, vault *cardpay.Vault, cfg Config) *Service {
 
-	return &Service{store: store, orgs: orgs, activity: activityLog, crypto: crypto, cfg: cfg}
+	if cfg.CardCurrency == "" {
+		cfg.CardCurrency = cardpay.DefaultCurrency
+	}
+	if cfg.CardVerifyCents <= 0 {
+		cfg.CardVerifyCents = defaultVerifyCents
+	}
+	return &Service{
+		store:    store,
+		orgs:     orgs,
+		activity: activityLog,
+		crypto:   crypto,
+		cards:    cards,
+		vault:    vault,
+		cfg:      cfg,
+	}
 }
 
 func (s *Service) Plans(ctx context.Context) ([]Plan, error) {
@@ -282,7 +305,10 @@ func (s *Service) voidInvoices(ctx context.Context, subID string, now time.Time)
 	if err != nil {
 		return err
 	}
-	return s.store.DeactivateCharges(ctx, voided, now)
+	if err := s.store.DeactivateCharges(ctx, voided, now); err != nil {
+		return err
+	}
+	return s.store.DeactivateCardCharges(ctx, voided, now)
 }
 
 func (s *Service) abandonInvoices(ctx context.Context, subID string, now time.Time) error {
@@ -545,7 +571,15 @@ func (s *Service) settle(ctx context.Context, invoiceID string) error {
 		}
 		if paid {
 			slog.Info("invoice paid", "invoice_id", invoice.ID, "amount_cents", invoice.AmountCents)
+			if total > invoice.AmountCents {
+				slog.Error("invoice is overpaid, a refund is needed",
+					"invoice_id", invoice.ID, "organization_id", invoice.OrganizationID,
+					"paid_cents", total, "amount_cents", invoice.AmountCents)
+			}
 			if err := s.store.DeactivateCharges(ctx, []string{invoice.ID}, now); err != nil {
+				return err
+			}
+			if err := s.store.DeactivateCardCharges(ctx, []string{invoice.ID}, now); err != nil {
 				return err
 			}
 		}

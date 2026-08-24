@@ -15,6 +15,7 @@ import (
 	"github.com/spaceszone/vpn-server/internal/activity"
 	"github.com/spaceszone/vpn-server/internal/api"
 	"github.com/spaceszone/vpn-server/internal/billing"
+	"github.com/spaceszone/vpn-server/internal/cardpay"
 	"github.com/spaceszone/vpn-server/internal/config"
 	"github.com/spaceszone/vpn-server/internal/cryptopay"
 	"github.com/spaceszone/vpn-server/internal/organization"
@@ -143,8 +144,42 @@ func Run() error {
 			"set NOWPAYMENTS_API_KEY and NOWPAYMENTS_IPN_SECRET")
 	}
 
+	var cards cardpay.Provider
+	var vault *cardpay.Vault
+	if cfg.CloudPayments.Enabled() {
+		cloudpayments, err := cardpay.New(cardpay.Config{
+			BaseURL:  cfg.CloudPayments.URL,
+			PublicID: cfg.CloudPayments.PublicID,
+			Secret:   cfg.CloudPayments.Secret,
+			Timeout:  cfg.CloudPayments.Timeout,
+			Retries:  cfg.CloudPayments.Retries,
+		})
+		if err != nil {
+			return err
+		}
+		vault, err = cardpay.NewVault(cfg.CloudPayments.TokenSecret)
+		if err != nil {
+			return err
+		}
+		cards = cloudpayments
+		log.Info("card payments enabled", "url", cfg.CloudPayments.URL,
+			"currency", cfg.CloudPayments.Currency,
+			"notifications", cfg.PublicURL+api.CardCallbackPath+"/{check|pay|fail|refund}",
+			"3ds_return", cfg.PublicURL+api.ThreeDSPath)
+	} else {
+		log.Warn("card payments are disabled: set CLOUDPAYMENTS_PUBLIC_ID, " +
+			"CLOUDPAYMENTS_API_SECRET and CARD_TOKEN_SECRET")
+	}
+
 	billingService := billing.NewService(billingStore, organizations, activityService,
-		crypto, billing.Config{CallbackURL: cfg.PublicURL + api.CallbackPath})
+		crypto, cards, vault, billing.Config{
+			CallbackURL:     cfg.PublicURL + api.CallbackPath,
+			ThreeDSURL:      cfg.PublicURL + api.ThreeDSPath,
+			FrontendURL:     cfg.FrontendURL,
+			CardCurrency:    cfg.CloudPayments.Currency,
+			CardPublicID:    cfg.CloudPayments.PublicID,
+			CardVerifyCents: int64(cfg.CloudPayments.VerifyCents),
+		})
 
 	catalogCtx, cancelCatalog := context.WithTimeout(ctx, cfg.Mongo.Timeout)
 	defer cancelCatalog()
@@ -153,8 +188,8 @@ func Run() error {
 	}
 	if cfg.Billing.Required {
 		log.Info("billing is required: team changes need an active subscription")
-		if crypto == nil {
-			log.Warn("billing is required but crypto payments are disabled: " +
+		if crypto == nil && cards == nil {
+			log.Warn("billing is required but no payment method is connected: " +
 				"nobody can pay an invoice, teams stay blocked")
 		}
 	}
@@ -215,6 +250,12 @@ func Run() error {
 		})
 	}
 
+	if cards != nil {
+		start("card-payments", func(ctx context.Context) {
+			billingService.RunCardCharges(ctx, cfg.CloudPayments.PollInterval)
+		})
+	}
+
 	if provider != nil {
 		reconciler := reconcile.New(organizations, users,
 			reconcile.NewStateStore(db), provider, userService, reconcile.Config{
@@ -237,6 +278,7 @@ func Run() error {
 
 	handler := api.New(userService, serverService, billingService, api.Config{
 		AllowedOrigins:   cfg.HTTP.AllowedOrigins,
+		FrontendURL:      cfg.FrontendURL,
 		BillingRequired:  cfg.Billing.Required,
 		RequestTimeout:   cfg.HTTP.RequestTimeout,
 		MaxBodyBytes:     cfg.HTTP.MaxBodyBytes,

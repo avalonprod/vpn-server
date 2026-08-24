@@ -24,11 +24,15 @@ var (
 	ErrSubscriptionRequired = errors.New("an active subscription is required, choose a plan first")
 	ErrAlreadySubscribed    = errors.New("subscription is already active, change the plan instead")
 	ErrCryptoDisabled       = errors.New("crypto payments are disabled: set NOWPAYMENTS_API_KEY and NOWPAYMENTS_IPN_SECRET")
-	ErrCardUnavailable      = errors.New("paying by card is not connected yet, pay this invoice with crypto")
+	ErrCardUnavailable      = errors.New("paying by card is not configured: set CLOUDPAYMENTS_PUBLIC_ID, CLOUDPAYMENTS_API_SECRET and CARD_TOKEN_SECRET")
 	ErrPaymentProviderDown  = errors.New("payment provider is unavailable, try again in a minute")
 	ErrPaymentInProgress    = errors.New("another payment for this invoice is being created, refresh in a moment")
 	ErrPaymentUnderReview   = errors.New("your payment is being checked by us, do not send money again: we will finish it by hand")
 	ErrBadSignature         = errors.New("callback signature does not match")
+	ErrCardTokenMissing     = errors.New("the card was charged but the provider returned no token: turn on card token saving in the CloudPayments dashboard")
+	ErrAutoRenewNeedsCard   = errors.New("attach a card first: there is nothing to charge automatically")
+	ErrCardPaymentPending   = errors.New("this invoice already has a card payment in progress, finish it or wait a minute")
+	ErrThreeDSInvalid       = errors.New("3-d secure result is invalid or already used")
 )
 
 type RowError struct {
@@ -56,6 +60,13 @@ func (e *SeatsError) Error() string {
 }
 
 func (e *SeatsError) Is(target error) bool { return target == ErrNoSeats }
+
+type PaymentDeclinedError struct {
+	Message    string
+	ReasonCode int
+}
+
+func (e *PaymentDeclinedError) Error() string { return e.Message }
 
 type ValidationError struct {
 	Message string

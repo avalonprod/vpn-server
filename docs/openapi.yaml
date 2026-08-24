@@ -1153,20 +1153,26 @@ paths:
         description: Идентификатор счёта. Чужой счёт отвечает 404, а не 403.
     get:
       tags: [billing]
-      summary: Текущий крипто-платёж по счёту
+      summary: Последний платёж по счёту
       description: |
-        Адрес, сумма и состояние платежа, который сейчас ждёт денег.
-        Отвечает 404, пока платёж не создан ручкой ниже. Видно
-        администраторам и владельцу.
+        Состояние последних попыток оплатить счёт: `payment` — крипто-платёж
+        (адрес, сумма, сколько уже пришло), `card_payment` — попытка оплаты
+        картой. Любое из полей может быть `null`. Отвечает 404, пока
+        по счёту не было ни одной попытки. Видно администраторам и владельцу.
+
+        Отдаётся **последняя** попытка, а не только действующая: платёж,
+        уехавший на разбор, обязан быть виден, иначе человек увидит пустоту
+        после отправки денег и заплатит второй раз.
       responses:
         "200":
-          description: Платёж
+          description: Платежи по счёту
           content:
             application/json:
               schema:
                 type: object
                 properties:
                   payment: { $ref: "#/components/schemas/CryptoPayment" }
+                  card_payment: { $ref: "#/components/schemas/CardPayment" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
     post:
@@ -1181,22 +1187,32 @@ paths:
         от него зависит льготный срок после конца периода (72 часа у карты,
         120 у крипты).
 
-        Сейчас работает только `crypto`: он возвращает адрес USDT TRC20 и сумму.
-        `card` отвечает 503 — карточный провайдер ещё не подключён. Что именно
-        доступно, видно заранее в `GET /billing` в поле `payment_methods`,
-        чтобы интерфейс не показывал нерабочую кнопку.
+        `crypto` возвращает адрес USDT TRC20 и сумму. Ручка идемпотентна:
+        пока действующий платёж жив, повторный запрос возвращает **тот же**
+        адрес, а не заводит второй.
 
-        Ручка идемпотентна: пока действующий платёж по счёту жив, повторный
-        запрос возвращает **тот же** адрес, а не заводит второй. Новый платёж
-        создаётся, только когда прежний истёк или закончился.
+        `card` списывает деньги сразу и требует одно из двух:
+        `cryptogram` — результат `checkout.js` (карточные данные к нам
+        не попадают), либо `card_id` уже сохранённой карты. Если не передано
+        ни то ни другое, берётся карта по умолчанию. `save_card: true`
+        сохраняет карту после успешной оплаты. `phone` обязателен, если ваш
+        MCC — 4814 (телеком): без него банки отклоняют операции.
+
+        Ответ картой бывает трёх видов: **201** — деньги списаны;
+        **202** — банк требует 3-D Secure, рядом придёт блок `three_ds`;
+        **402** с `declined: true` и `reason_code` — банк отказал, текст
+        для плательщика лежит в `error`.
+
+        Что именно доступно, видно заранее в `GET /billing` в поле
+        `payment_methods`, чтобы интерфейс не показывал нерабочую кнопку.
 
         Сумма платежа — это **остаток** счёта: если по нему уже прошла
         частичная оплата, платить нужно только разницу.
 
-        Ответы: 402 не бывает; 400 — счёт уже оплачен, погашен либо метод
-        неизвестен; 409 — второй платёж создаётся прямо сейчас или прежний ждёт
-        разбора; 503 — выбран `card`, приём крипты выключен или NOWPayments
-        недоступен.
+        Ответы: 400 — счёт уже оплачен, погашен, метод неизвестен либо
+        валюта счёта картами не принимается; 402 — банк отказал; 409 —
+        второй платёж создаётся прямо сейчас или прежний ждёт разбора;
+        503 — способ выключен или провайдер недоступен.
       requestBody:
         required: false
         content:
@@ -1208,26 +1224,338 @@ paths:
                   type: string
                   enum: [crypto, card]
                   description: Пусто — способ, выбранный при оформлении подписки.
+                cryptogram:
+                  type: string
+                  description: |
+                    Только для `card`. Криптограмма из `checkout.js`. Одноразовая,
+                    хранить её нельзя ни на фронтенде, ни у нас.
+                cardholder:
+                  type: string
+                  example: IVAN IVANOV
+                  description: Имя держателя латиницей, если форма его спрашивает.
+                card_id:
+                  type: string
+                  description: Только для `card`. Платить сохранённой картой вместо новой.
+                save_card:
+                  type: boolean
+                  description: Только для `card`. Сохранить карту после успешной оплаты.
+                phone:
+                  type: string
+                  example: "+71234567890"
+                  description: |
+                    Телефон плательщика. Обязателен для MCC 4814 (телеком),
+                    иначе банк-эквайер отклонит операцию.
       responses:
         "201":
-          description: Платёж создан или уже существовал
+          description: Платёж создан, оплачен или уже существовал
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  payment: { $ref: "#/components/schemas/CryptoPayment" }
+                  payment:
+                    oneOf:
+                      - $ref: "#/components/schemas/CryptoPayment"
+                      - $ref: "#/components/schemas/CardPayment"
+        "202":
+          description: Банк требует 3-D Secure
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  payment: { $ref: "#/components/schemas/CardPayment" }
+                  three_ds: { $ref: "#/components/schemas/ThreeDS" }
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "402":
+          description: Банк отказал в оплате
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string, example: Недостаточно средств на карте }
+                  declined: { type: boolean, example: true }
+                  reason_code: { type: integer, example: 5051 }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
         "503":
-          description: Приём крипты выключен или провайдер недоступен
+          description: Способ оплаты выключен или провайдер недоступен
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+
+  /api/v1/billing/cards:
+    get:
+      tags: [billing]
+      summary: Сохранённые карты
+      description: |
+        Маска, тип и срок действия. Номера карты и токена наружу не уходит
+        никогда: токен лежит в базе зашифрованным, а номера у нас нет вовсе.
+      responses:
+        "200":
+          description: Карты
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cards:
+                    type: array
+                    items: { $ref: "#/components/schemas/Card" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [billing]
+      summary: Привязать карту
+      description: |
+        **Только владелец.** Принимает криптограмму из `checkout.js` —
+        карточные данные к нам не попадают. Нулевой оплаты не существует,
+        поэтому карта проверяется холдом на `CLOUDPAYMENTS_VERIFY_CENTS`
+        (по умолчанию 1.00), который снимается сразу после ответа банка:
+        деньги не списываются.
+
+        Первая карта организации автоматически становится картой
+        по умолчанию. Повторная привязка той же карты обновляет запись,
+        а не заводит вторую.
+
+        Если банк требует 3-D Secure — **202** и блок `three_ds`;
+        карта сохранится после возврата плательщика на `term_url`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [cryptogram]
+              properties:
+                cryptogram: { type: string }
+                cardholder: { type: string, example: IVAN IVANOV }
+                phone:
+                  type: string
+                  example: "+71234567890"
+                  description: |
+                    Запоминается зашифрованным и подставляется в автосписания:
+                    для MCC 4814 без него банк отклонит продление.
+      responses:
+        "201":
+          description: Карта привязана
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cards:
+                    type: array
+                    items: { $ref: "#/components/schemas/Card" }
+        "202":
+          description: Банк требует 3-D Secure
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  payment: { $ref: "#/components/schemas/CardPayment" }
+                  three_ds: { $ref: "#/components/schemas/ThreeDS" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "402":
+          description: Банк отказал в проверке карты
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string }
+                  declined: { type: boolean }
+                  reason_code: { type: integer }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503":
+          description: Приём карт не настроен или CloudPayments недоступен
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/v1/billing/cards/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+        description: Идентификатор карты. Чужая карта отвечает 404, а не 403.
+    delete:
+      tags: [billing]
+      summary: Отвязать карту
+      description: |
+        **Только владелец.** Удаление карты по умолчанию делает картой
+        по умолчанию следующую. Удаление **последней** карты выключает
+        автопродление: иначе владелец думал бы, что деньги спишутся,
+        а списывать было бы нечем.
+      responses:
+        "204": { description: Карта отвязана }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/v1/billing/cards/{id}/default:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    put:
+      tags: [billing]
+      summary: Сделать карту основной
+      description: |
+        **Только владелец.** С этой карты пойдёт автосписание за продление.
+        Основная карта ровно одна — прежняя перестаёт быть основной.
+      responses:
+        "200":
+          description: Карты
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cards:
+                    type: array
+                    items: { $ref: "#/components/schemas/Card" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/v1/billing/auto-renew:
+    put:
+      tags: [billing]
+      summary: Автопродление подписки
+      description: |
+        **Только владелец.** Включает или выключает автосписание с основной
+        карты за следующий период. Включить без привязанной карты нельзя —
+        400. Списание идёт за сутки до конца оплаченного периода; при отказе
+        банка попытки повторяются через 1, 6, 24 и 72 часа, после четвёртой
+        неудачи подписка живёт обычным путём: `past_due`, льготный срок,
+        затем `expired`.
+
+        Автопродление — не то же самое, что отмена подписки: `cancel` гасит
+        подписку в конце периода, а выключенное автопродление просто значит,
+        что счёт нужно оплатить руками.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: Подписка
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subscription: { $ref: "#/components/schemas/Subscription" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503":
+          description: Приём карт не настроен
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/v1/billing/3ds/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+        description: Идентификатор попытки оплаты, он же приходит в `three_ds.term_url`.
+    post:
+      tags: [billing]
+      summary: Возврат плательщика после 3-D Secure
+      description: |
+        Сюда браузер плательщика попадает формой от банка — это адрес
+        из `three_ds.term_url`, а не ручка для фронтенда. Авторизации нет:
+        доказательством служит `PaRes`, который проверяет CloudPayments,
+        и идентификатор попытки в пути.
+
+        Backend завершает платёж и отвечает **303** на
+        `FRONTEND_URL/billing?payment=success|declined|review|error`.
+        Фронтенду достаточно отрисовать страницу по этому параметру
+        и перечитать `GET /billing`.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [MD, PaRes]
+              properties:
+                MD: { type: string, description: Номер транзакции, регистр важен }
+                PaRes: { type: string, description: Результат аутентификации от банка }
+      responses:
+        "303": { description: Плательщик отправлен обратно на фронтенд }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/v1/webhooks/cloudpayments/{event}:
+    parameters:
+      - name: event
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [check, pay, fail, refund]
+        description: |
+          Вид уведомления. Каждый адрес прописывается отдельно в личном
+          кабинете CloudPayments.
+    post:
+      tags: [billing]
+      summary: Уведомления CloudPayments
+      description: |
+        Авторизации нет: подлинность доказывает заголовок `Content-HMAC`
+        (или `X-Content-HMAC`) — HMAC-SHA256 от **сырого тела**, ключ
+        `CLOUDPAYMENTS_API_SECRET`, значение в base64. Неверная подпись — 401,
+        и ничего не меняется. Тело принимается и как JSON, и как форму.
+
+        `check` отвечает `{"code": 0}`, если платёж можно проводить, и
+        10/11/12/13, если счёт неизвестен, аккаунт чужой, сумма не та или
+        счёт уже закрыт — это последняя защита от оплаты не того счёта.
+        `pay` фиксирует деньги, `fail` — отказ, `refund` кричит в лог
+        и отправляет платёж на разбор.
+
+        Уведомления — ускоритель, а не единственный путь: воркер сам
+        опрашивает состояние транзакций, поэтому потерянный вызов даёт
+        задержку в минуту, а не потерянные деньги. Любой ответ, кроме
+        `{"code": 0}` с HTTP 200, заставляет CloudPayments повторить вызов.
+      responses:
+        "200":
+          description: Обработано
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: { type: integer, enum: [0, 10, 11, 12, 13] }
+        "401":
+          description: Подпись не совпала
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: { type: integer, example: 13 }
+        "413": { description: Тело больше 64 КБ }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { description: Не смогли обработать, провайдер повторит }
 
   /api/v1/webhooks/nowpayments:
     post:
@@ -1276,9 +1604,10 @@ paths:
 
         Поле `hint` называет **первую по порядку** причину: нет смысла советовать
         выбрать локации, если панель вообще не настроена. Порядок проверок:
-        интеграция выключена → панель не отвечает → у организации нет локаций →
-        у локаций нет тегов инбаундов → сквад ещё не создан → часть сотрудников
-        в очереди на сверку.
+        интеграция выключена → панель не отвечает → сквад не найден →
+        в панели нет инбаундов → сверка не смогла завести людей → права
+        организации ещё не доехали до панели → часть сотрудников в очереди
+        на сверку → письмо с конфигурацией ещё не ушло.
       responses:
         "200":
           description: Диагностика
@@ -1622,6 +1951,13 @@ components:
             `past_due` — период кончился, счёт продления не оплачен, доступ
             ещё действует (льготный срок). `canceled` — отменена и период
             истёк. `expired` — льготный срок вышел, доступ закрыт.
+        auto_renew:
+          type: boolean
+          description: |
+            Списывать ли деньги с сохранённой карты за следующий период
+            самостоятельно. Включается только явно — ручкой
+            `PUT /billing/auto-renew`, и только когда карта уже привязана.
+            Удаление последней карты выключает флаг.
         cancel_at_period_end: { type: boolean }
         current_period_start: { type: string, format: date-time }
         current_period_end: { type: string, format: date-time }
@@ -1725,6 +2061,11 @@ components:
         plan: { $ref: "#/components/schemas/Plan" }
         open_invoice: { $ref: "#/components/schemas/Invoice" }
         payment: { $ref: "#/components/schemas/CryptoPayment" }
+        card_payment: { $ref: "#/components/schemas/CardPayment" }
+        cards:
+          type: array
+          description: Сохранённые карты организации. Номера карт у нас нет — только маска.
+          items: { $ref: "#/components/schemas/Card" }
         payment_methods:
           type: array
           description: |
@@ -1739,10 +2080,107 @@ components:
               unavailable_reason:
                 type: string
                 description: Почему способом нельзя заплатить прямо сейчас.
-                example: "paying by card is not connected yet, pay this invoice with crypto"
+                example: "paying by card is not configured: set CLOUDPAYMENTS_PUBLIC_ID, CLOUDPAYMENTS_API_SECRET and CARD_TOKEN_SECRET"
               currency: { type: string, example: usdttrc20 }
               currency_name: { type: string, example: USDT (TRC20) }
               network: { type: string, example: trx }
+              public_id:
+                type: string
+                example: pk_1234567890abcdef1234567890abc
+                description: |
+                  Только у `card`: Public ID терминала CloudPayments — его же
+                  фронтенд передаёт в `checkout.js`. Значение публичное
+                  по замыслу; отдаётся здесь, чтобы включение карт не требовало
+                  пересборки фронтенда.
+
+    Card:
+      type: object
+      description: |
+        Сохранённая карта. Номера карты, срока и CVV у нас нет и не было:
+        они уходят прямо в CloudPayments, а нам возвращается токен, который
+        лежит в базе зашифрованным (AES-256-GCM на `CARD_TOKEN_SECRET`).
+      properties:
+        id: { type: string }
+        mask: { type: string, example: "424242••••••4242" }
+        type: { type: string, example: Visa }
+        exp_month: { type: integer, example: 12 }
+        exp_year: { type: integer, example: 2030 }
+        default:
+          type: boolean
+          description: С этой карты идёт автосписание. Такая карта ровно одна.
+        expired:
+          type: boolean
+          description: Срок действия вышел — автосписание по ней не пойдёт.
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+
+    CardPayment:
+      type: object
+      description: |
+        Попытка оплаты картой. В отличие от крипты, ответ приходит сразу:
+        либо `Completed`, либо `Declined`, либо `AwaitingAuthentication` —
+        и тогда рядом лежит блок `three_ds`.
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [card] }
+        status:
+          type: string
+          enum: [AwaitingAuthentication, Authorized, Completed, Cancelled, Declined]
+          description: |
+            Состояние транзакции в CloudPayments. `Completed` — деньги списаны.
+            `AwaitingAuthentication` — плательщик на странице банка.
+            `Authorized` на платеже означает, что терминал стоит
+            в двухстадийном режиме: деньги в холде и не списаны, платёж
+            уходит на разбор человеку.
+        amount_cents: { type: integer, example: 4900 }
+        currency: { type: string, example: RUB }
+        purpose:
+          type: string
+          enum: [payment, verify]
+          description: |
+            `payment` — оплата счёта. `verify` — привязка карты: холд
+            на `CLOUDPAYMENTS_VERIFY_CENTS`, который сразу же снимается.
+        initiator:
+          type: string
+          enum: [customer, merchant]
+          description: |
+            `customer` — человек нажал кнопку. `merchant` — автосписание
+            за продление, инициированное нами.
+        declined: { type: boolean }
+        reason_code:
+          type: integer
+          example: 5051
+          description: Код отказа CloudPayments, если платёж отклонён.
+        message:
+          type: string
+          example: Недостаточно средств на карте
+          description: Готовый текст для плательщика от CloudPayments.
+        needs_review:
+          type: boolean
+          description: |
+            Платёж требует разбора человеком и **ничего не зачтено**: сумма
+            или валюта разошлись, деньги вернули, банк потребовал 3-D Secure
+            на автосписании. Виден в `api -doctor`.
+        created_at: { type: string, format: date-time }
+
+    ThreeDS:
+      type: object
+      description: |
+        Банк требует подтверждения. Отправьте плательщика формой `POST`
+        на `acs_url` с полями `PaReq`, `MD` и `TermUrl` — ровно с такими
+        именами, регистр важен. После подтверждения браузер вернётся
+        на `term_url`, backend завершит платёж и отправит человека
+        на `FRONTEND_URL/billing?payment=success|declined|review|error`.
+      properties:
+        acs_url: { type: string, example: "https://acs.bank.example/auth" }
+        pa_req: { type: string }
+        md: { type: string, example: "891463508" }
+        term_url:
+          type: string
+          example: "https://api.example.com/api/v1/billing/3ds/6707f0a1e2b3c4d5e6f70123"
+        iframe_allowed:
+          type: boolean
+          description: Разрешает ли банк показывать свою страницу во фрейме (минимум 500×500).
 
     VPNStatus:
       type: object
@@ -1774,6 +2212,16 @@ components:
           description: |
             Люди, которых сверка пыталась завести и не смогла. Причина —
             в `sync_error`. Отметка снимается при первом успешном проходе.
+        entitlement_synced:
+          type: boolean
+          description: |
+            Доехали ли до панели текущие права организации — включён ли доступ
+            и лимит трафика. Срок подписки панели не передаётся: решение
+            «доступ кончился» принимает бэкенд. `false` означает, что подписку
+            только что оплатили, она только что истекла или организацию
+            приостановили, а сверка ещё не разослала это по сотрудникам:
+            следующий проход всё исправит сам. Постоянный `false` — знак,
+            что сверка не работает.
         sync_error:
           type: string
           description: |

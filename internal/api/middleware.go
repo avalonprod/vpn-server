@@ -44,6 +44,7 @@ var secretPathPrefixes = []string{
 	"/api/v1/connection/",
 	"/api/v1/auth/invites/",
 	"/api/v1/auth/password/reset/",
+	"/api/v1/billing/3ds/",
 }
 
 func redactSecrets(path string) string {

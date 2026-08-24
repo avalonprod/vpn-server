@@ -885,7 +885,7 @@ func (s *Store) MarkOrganizationDirty(ctx context.Context, orgID string, now tim
 
 	if _, err := s.users.UpdateMany(ctx,
 		bson.M{"organization_id": parsed, "status": bson.M{"$ne": string(StatusRemoved)}},
-		bson.M{"$set": bson.M{"dirty": true, "dirty_at": now}}); err != nil {
+		bson.M{"$set": bson.M{"dirty": true, "dirty_at": now, "updated_at": now}}); err != nil {
 		return fmt.Errorf("user: mark organization dirty: %w", err)
 	}
 	return nil

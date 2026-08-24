@@ -187,8 +187,6 @@ func TestVPNRetriesServerErrors(t *testing.T) {
 }
 
 func TestVPNEnsureUserIsIdempotent(t *testing.T) {
-	expire := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Second)
-
 	var writes atomic.Int64
 	stub := newPanelStub(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -196,7 +194,7 @@ func TestVPNEnsureUserIsIdempotent(t *testing.T) {
 		}
 		writeJSON(w, 200, `{"response":{
 			"uuid":"u-1","shortUuid":"s-1","username":"acme-1","status":"ACTIVE",
-			"trafficLimitBytes":0,"expireAt":"`+expire.Format(time.RFC3339)+`",
+			"trafficLimitBytes":0,"expireAt":"2099-01-01T00:00:00.000Z",
 			"hwidDeviceLimit":3,
 			"activeInternalSquads":[{"uuid":"sq-1"}]}}`)
 	})
@@ -204,7 +202,6 @@ func TestVPNEnsureUserIsIdempotent(t *testing.T) {
 	user, err := newProvider(t, stub).EnsureUser(context.Background(), vpn.UserSpec{
 		Username:    "acme-1",
 		SquadUUIDs:  []string{"sq-1"},
-		ExpiresAt:   expire,
 		DeviceLimit: 3,
 		Enabled:     true,
 	})
@@ -220,8 +217,6 @@ func TestVPNEnsureUserIsIdempotent(t *testing.T) {
 }
 
 func TestVPNLeavesLimitedUsersAlone(t *testing.T) {
-	expire := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Second)
-
 	var writes atomic.Int64
 	stub := newPanelStub(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -229,14 +224,13 @@ func TestVPNLeavesLimitedUsersAlone(t *testing.T) {
 		}
 		writeJSON(w, 200, `{"response":{
 			"uuid":"u-1","shortUuid":"s-1","username":"acme-1","status":"LIMITED",
-			"trafficLimitBytes":0,"expireAt":"`+expire.Format(time.RFC3339)+`",
+			"trafficLimitBytes":0,"expireAt":"2099-01-01T00:00:00.000Z",
 			"activeInternalSquads":[{"uuid":"sq-1"}]}}`)
 	})
 
 	if _, err := newProvider(t, stub).EnsureUser(context.Background(), vpn.UserSpec{
 		Username:   "acme-1",
 		SquadUUIDs: []string{"sq-1"},
-		ExpiresAt:  expire,
 		Enabled:    true,
 	}); err != nil {
 		t.Fatalf("ensure user: %v", err)
@@ -247,8 +241,6 @@ func TestVPNLeavesLimitedUsersAlone(t *testing.T) {
 }
 
 func TestVPNEnablesDisabledUser(t *testing.T) {
-	expire := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Second)
-
 	var patched atomic.Bool
 	stub := newPanelStub(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPatch {
@@ -256,14 +248,13 @@ func TestVPNEnablesDisabledUser(t *testing.T) {
 		}
 		writeJSON(w, 200, `{"response":{
 			"uuid":"u-1","shortUuid":"s-1","username":"acme-1","status":"DISABLED",
-			"trafficLimitBytes":0,"expireAt":"`+expire.Format(time.RFC3339)+`",
+			"trafficLimitBytes":0,"expireAt":"2099-01-01T00:00:00.000Z",
 			"activeInternalSquads":[{"uuid":"sq-1"}]}}`)
 	})
 
 	if _, err := newProvider(t, stub).EnsureUser(context.Background(), vpn.UserSpec{
 		Username:   "acme-1",
 		SquadUUIDs: []string{"sq-1"},
-		ExpiresAt:  expire,
 		Enabled:    true,
 	}); err != nil {
 		t.Fatalf("ensure user: %v", err)
@@ -369,8 +360,6 @@ func TestVPNDoesNotCreateOrChangeSquads(t *testing.T) {
 }
 
 func TestVPNSendsExpectedCreateUserPayload(t *testing.T) {
-	expire := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
-
 	stub := newPanelStub(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			writeJSON(w, 404, `{"message":"not found"}`)
@@ -383,7 +372,6 @@ func TestVPNSendsExpectedCreateUserPayload(t *testing.T) {
 		Username:     "acme-1",
 		SquadUUIDs:   []string{"sq-1"},
 		TrafficLimit: 1024,
-		ExpiresAt:    expire,
 		DeviceLimit:  3,
 		Enabled:      true,
 	}); err != nil {
@@ -399,7 +387,7 @@ func TestVPNSendsExpectedCreateUserPayload(t *testing.T) {
 		"username":          "acme-1",
 		"status":            "ACTIVE",
 		"trafficLimitBytes": float64(1024),
-		"expireAt":          "2030-01-02T03:04:05Z",
+		"expireAt":          "2099-01-01T00:00:00Z",
 		"hwidDeviceLimit":   float64(3),
 	}
 	for key, want := range checks {
@@ -424,9 +412,8 @@ func TestVPNOmitsUnsetDeviceLimit(t *testing.T) {
 	})
 
 	if _, err := newProvider(t, stub).EnsureUser(context.Background(), vpn.UserSpec{
-		Username:  "acme-1",
-		ExpiresAt: time.Now().UTC(),
-		Enabled:   true,
+		Username: "acme-1",
+		Enabled:  true,
 	}); err != nil {
 		t.Fatalf("ensure user: %v", err)
 	}
@@ -479,7 +466,7 @@ func TestVPNTreatsBadRequestAlreadyExistsAsConflict(t *testing.T) {
 	})
 
 	account, err := newProvider(t, stub).EnsureUser(context.Background(), vpn.UserSpec{
-		Username: "acme-1", Enabled: true, ExpiresAt: time.Now().Add(time.Hour),
+		Username: "acme-1", Enabled: true,
 	})
 	if err != nil {
 		t.Fatalf("панель ответила 400 «already exists» — это конфликт, а не отказ: %v", err)
@@ -508,7 +495,7 @@ func TestVPNReportsWhenPanelHidesExistingUser(t *testing.T) {
 	})
 
 	_, err := newProvider(t, stub).EnsureUser(context.Background(), vpn.UserSpec{
-		Username: "acme-1", Enabled: true, ExpiresAt: time.Now().Add(time.Hour),
+		Username: "acme-1", Enabled: true,
 	})
 	if err == nil {
 		t.Fatal("если панель и не отдаёт, и не создаёт — это ошибка")
@@ -539,7 +526,7 @@ func TestVPNRefusesUserWithoutUUID(t *testing.T) {
 			})
 
 			_, err := newProvider(t, stub).EnsureUser(context.Background(), vpn.UserSpec{
-				Username: "acme-1", Enabled: true, ExpiresAt: time.Now().Add(time.Hour),
+				Username: "acme-1", Enabled: true,
 			})
 			if err == nil {
 				t.Fatal("пользователь без uuid не должен считаться заведённым")
@@ -565,7 +552,7 @@ func TestVPNAcceptsPanelWithNumericIDInsteadOfUUID(t *testing.T) {
 	})
 
 	account, err := newProvider(t, stub).EnsureUser(context.Background(), vpn.UserSpec{
-		Username: "acme-1", Enabled: true, ExpiresAt: time.Now().Add(time.Hour),
+		Username: "acme-1", Enabled: true,
 	})
 	if err != nil {
 		t.Fatalf("панель без поля uuid должна работать: %v", err)
@@ -591,7 +578,7 @@ func TestVPNSendsNumericIDWhenPanelHasNoUUID(t *testing.T) {
 	})
 
 	if _, err := newProvider(t, stub).EnsureUser(context.Background(), vpn.UserSpec{
-		Username: "acme-1", Enabled: true, ExpiresAt: time.Now().Add(time.Hour),
+		Username: "acme-1", Enabled: true,
 	}); err != nil {
 		t.Fatalf("обновление: %v", err)
 	}
@@ -652,5 +639,37 @@ func TestVPNDeleteTriesBothIdentifiers(t *testing.T) {
 	}
 	if len(deleted) != 1 {
 		t.Fatalf("пользователь должен быть удалён по shortUuid, удалено: %v", deleted)
+	}
+}
+
+func TestVPNNeverHandsSubscriptionExpiryToPanel(t *testing.T) {
+	bodies := make(chan string, 4)
+	stub := newPanelStub(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			writeJSON(w, 200, `{"response":{
+				"uuid":"u-1","shortUuid":"s-1","username":"acme-1","status":"DISABLED",
+				"trafficLimitBytes":0,"expireAt":"2026-09-01T00:00:00.000Z",
+				"activeInternalSquads":[]}}`)
+		default:
+			writeJSON(w, 200, `{"response":{"uuid":"u-1","shortUuid":"s-1"}}`)
+		}
+	})
+
+	provider := newProvider(t, stub)
+	for _, enabled := range []bool{true, false} {
+		if _, err := provider.EnsureUser(context.Background(), vpn.UserSpec{
+			Username: "acme-1", Enabled: enabled,
+		}); err != nil {
+			t.Fatalf("ensure user (enabled=%v): %v", enabled, err)
+		}
+		bodies <- stub.lastBody
+	}
+	close(bodies)
+
+	for body := range bodies {
+		if !strings.Contains(body, `"expireAt":"2099-01-01T00:00:00Z"`) {
+			t.Fatalf("панели нельзя отдавать срок подписки, отправлено: %s", body)
+		}
 	}
 }

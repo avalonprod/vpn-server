@@ -24,6 +24,10 @@ const (
 	ActionBillingCanceled       = "billing.canceled"
 	ActionBillingResumed        = "billing.resumed"
 	ActionBillingPaymentCreated = "billing.payment_created"
+	ActionBillingCardAdded      = "billing.card_added"
+	ActionBillingCardRemoved    = "billing.card_removed"
+	ActionBillingCardDefault    = "billing.card_default"
+	ActionBillingAutoRenew      = "billing.auto_renew"
 )
 
 type Actor struct {

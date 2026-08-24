@@ -34,10 +34,17 @@ func (s *Service) Methods() []MethodResponse {
 		crypto.Reason = apperr.ErrCryptoDisabled.Error()
 	}
 
-	return []MethodResponse{
-		crypto,
-		{Method: MethodCard, Available: false, Reason: apperr.ErrCardUnavailable.Error()},
+	card := MethodResponse{
+		Method:    MethodCard,
+		Available: s.CardsEnabled(),
+		Currency:  s.cfg.CardCurrency,
+		PublicID:  s.cfg.CardPublicID,
 	}
+	if !card.Available {
+		card.Reason = apperr.ErrCardUnavailable.Error()
+	}
+
+	return []MethodResponse{crypto, card}
 }
 
 func (s *Service) CreateCharge(ctx context.Context, orgID, invoiceID string,
@@ -48,12 +55,12 @@ func (s *Service) CreateCharge(ctx context.Context, orgID, invoiceID string,
 		return nil, err
 	}
 
-	method, err = s.methodFor(ctx, orgID, method)
+	method, err = s.MethodFor(ctx, orgID, method)
 	if err != nil {
 		return nil, err
 	}
-	if method == MethodCard {
-		return nil, apperr.ErrCardUnavailable
+	if method != MethodCrypto {
+		return nil, apperr.Invalid("this is the crypto payment path, pay by card with PayByCard")
 	}
 	if s.crypto == nil {
 		return nil, apperr.ErrCryptoDisabled
@@ -164,9 +171,12 @@ func (s *Service) ChargeFor(ctx context.Context, orgID, invoiceID string) (*Char
 	return charge, nil
 }
 
-func (s *Service) methodFor(ctx context.Context, orgID string, asked PaymentMethod) (PaymentMethod, error) {
+func (s *Service) MethodFor(ctx context.Context, orgID string, asked PaymentMethod) (PaymentMethod, error) {
 	if asked == "" {
 		sub, err := s.store.GetSubscription(ctx, orgID)
+		if errors.Is(err, storage.ErrNotFound) {
+			return "", apperr.ErrNotFound
+		}
 		if err != nil {
 			return "", err
 		}

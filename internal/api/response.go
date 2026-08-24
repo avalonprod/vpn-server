@@ -44,9 +44,16 @@ func writeError(w http.ResponseWriter, err error) {
 		tooManyErr    *apperr.TooManyRequestsError
 		rowsErr       *apperr.RowsError
 		seatsErr      *apperr.SeatsError
+		declinedErr   *apperr.PaymentDeclinedError
 	)
 
 	switch {
+	case errors.As(err, &declinedErr):
+		writeJSON(w, http.StatusPaymentRequired, map[string]any{
+			"error":       declinedErr.Message,
+			"declined":    true,
+			"reason_code": declinedErr.ReasonCode,
+		})
 	case errors.As(err, &rowsErr):
 		writeJSON(w, http.StatusBadRequest, map[string]any{
 			"error": rowsErr.Message,
@@ -91,6 +98,14 @@ func writeError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrPaymentInProgress.Error()})
 	case errors.Is(err, apperr.ErrPaymentUnderReview):
 		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrPaymentUnderReview.Error()})
+	case errors.Is(err, apperr.ErrCardPaymentPending):
+		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrCardPaymentPending.Error()})
+	case errors.Is(err, apperr.ErrAutoRenewNeedsCard):
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: apperr.ErrAutoRenewNeedsCard.Error()})
+	case errors.Is(err, apperr.ErrThreeDSInvalid):
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: apperr.ErrThreeDSInvalid.Error()})
+	case errors.Is(err, apperr.ErrCardTokenMissing):
+		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: apperr.ErrCardTokenMissing.Error()})
 	case errors.Is(err, apperr.ErrCardUnavailable):
 		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: apperr.ErrCardUnavailable.Error()})
 	case errors.Is(err, apperr.ErrCryptoDisabled):

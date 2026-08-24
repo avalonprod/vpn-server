@@ -94,7 +94,7 @@ func newReset(t *testing.T, ttl, cooldown time.Duration) *reset {
 		FrontendURL:      "http://localhost:3000",
 	})
 
-	billingService := billing.NewService(nil, nil, activityLog, nil, billing.Config{})
+	billingService := billing.NewService(nil, nil, activityLog, nil, nil, nil, billing.Config{})
 
 	return &reset{
 		service:  service,

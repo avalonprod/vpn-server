@@ -18,7 +18,10 @@ const (
 	envDevelopment         = "development"
 	envProduction          = "production"
 	maxPasswordResetTTL    = 24 * time.Hour
+	minCardTokenSecret     = 32
 )
+
+var cardCurrencies = map[string]bool{"RUB": true, "USD": true, "EUR": true, "GBP": true}
 
 type loadError struct {
 	problems []string
@@ -86,6 +89,22 @@ type NowPayments struct {
 
 func (n NowPayments) Enabled() bool { return n.APIKey != "" && n.IPNSecret != "" }
 
+type CloudPayments struct {
+	URL          string
+	PublicID     string
+	Secret       string
+	TokenSecret  string
+	Currency     string
+	VerifyCents  int
+	Timeout      time.Duration
+	Retries      int
+	PollInterval time.Duration
+}
+
+func (c CloudPayments) Enabled() bool {
+	return c.PublicID != "" && c.Secret != "" && c.TokenSecret != ""
+}
+
 type Workers struct {
 	SyncInterval   time.Duration
 	UsageInterval  time.Duration
@@ -109,6 +128,7 @@ type Config struct {
 	HTTP             HTTP
 	Billing          Billing
 	NowPayments      NowPayments
+	CloudPayments    CloudPayments
 	Mongo            Mongo
 	JWT              JWT
 	Email            Email
@@ -209,6 +229,17 @@ func Load() (*Config, error) {
 			Retries:      envInt("NOWPAYMENTS_RETRIES", 3, fail),
 			PollInterval: envDuration("NOWPAYMENTS_POLL_INTERVAL", time.Minute, fail),
 		},
+		CloudPayments: CloudPayments{
+			URL:          strings.TrimRight(env("CLOUDPAYMENTS_URL", "https://api.cloudpayments.ru"), "/"),
+			PublicID:     env("CLOUDPAYMENTS_PUBLIC_ID", ""),
+			Secret:       env("CLOUDPAYMENTS_API_SECRET", ""),
+			TokenSecret:  env("CARD_TOKEN_SECRET", ""),
+			Currency:     strings.ToUpper(env("CLOUDPAYMENTS_CURRENCY", "RUB")),
+			VerifyCents:  envInt("CLOUDPAYMENTS_VERIFY_CENTS", 100, fail),
+			Timeout:      envDuration("CLOUDPAYMENTS_TIMEOUT", 30*time.Second, fail),
+			Retries:      envInt("CLOUDPAYMENTS_RETRIES", 3, fail),
+			PollInterval: envDuration("CLOUDPAYMENTS_POLL_INTERVAL", time.Minute, fail),
+		},
 	}
 
 	if cfg.SubscriptionURL == "" {
@@ -279,6 +310,7 @@ func (c *Config) validate(fail *loadError) {
 	}
 
 	c.validateNowPayments(fail)
+	c.validateCloudPayments(fail)
 
 	if len(c.HTTP.AllowedOrigins) == 0 {
 		if c.IsProduction() {
@@ -319,6 +351,38 @@ func (c *Config) validateNowPayments(fail *loadError) {
 	if np.Enabled() && c.IsProduction() && !strings.HasPrefix(c.PublicURL, "https://") {
 		fail.add("APP_PUBLIC_URL must be https in production: it is the address "+
 			"NOWPayments posts payment callbacks to, got %q", c.PublicURL)
+	}
+}
+
+func (c *Config) validateCloudPayments(fail *loadError) {
+	cp := c.CloudPayments
+
+	named := cp.PublicID != "" || cp.Secret != "" || cp.TokenSecret != ""
+	switch {
+	case named && cp.PublicID == "":
+		fail.add("CLOUDPAYMENTS_PUBLIC_ID is required when card payments are set up")
+	case named && cp.Secret == "":
+		fail.add("CLOUDPAYMENTS_API_SECRET is required when card payments are set up: " +
+			"without it notifications cannot be verified and a payment would be forgeable")
+	case named && cp.TokenSecret == "":
+		fail.add("CARD_TOKEN_SECRET is required when card payments are set up: " +
+			"saved card tokens are encrypted with it")
+	}
+	if cp.TokenSecret != "" && len(cp.TokenSecret) < minCardTokenSecret {
+		fail.add("CARD_TOKEN_SECRET must be at least %d characters", minCardTokenSecret)
+	}
+	if err := validateURL(cp.URL, "CLOUDPAYMENTS_URL"); err != nil {
+		fail.add("%s", err)
+	}
+	if cp.Enabled() && cp.URL == "" {
+		fail.add("CLOUDPAYMENTS_URL must not be empty when card payments are enabled")
+	}
+	if cp.Enabled() && !cardCurrencies[cp.Currency] {
+		fail.add("CLOUDPAYMENTS_CURRENCY must be one of RUB, USD, EUR, GBP, got %q", cp.Currency)
+	}
+	if cp.Enabled() && c.IsProduction() && !strings.HasPrefix(c.PublicURL, "https://") {
+		fail.add("APP_PUBLIC_URL must be https in production: it is the address "+
+			"a payer returns to after 3-D Secure, got %q", c.PublicURL)
 	}
 }
 

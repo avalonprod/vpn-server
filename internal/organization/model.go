@@ -28,6 +28,18 @@ type Organization struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+type Entitlement struct {
+	Enabled      bool
+	TrafficLimit int64
+}
+
+func (o *Organization) Entitlement(now time.Time) Entitlement {
+	return Entitlement{
+		Enabled:      o.Active(now),
+		TrafficLimit: o.TrafficLimitBytes,
+	}
+}
+
 func (o *Organization) Active(now time.Time) bool {
 	if o.Status != StatusActive {
 		return false

@@ -23,6 +23,7 @@ type doc struct {
 	SeatsUsed         int           `bson:"seats_used"`
 	TrafficLimitBytes int64         `bson:"traffic_limit_bytes"`
 	ExpiresAt         *time.Time    `bson:"expires_at,omitempty"`
+	SyncedEntitlement *entitlement  `bson:"synced_entitlement,omitempty"`
 	CreatedAt         time.Time     `bson:"created_at"`
 	UpdatedAt         time.Time     `bson:"updated_at"`
 }
@@ -42,6 +43,11 @@ func (d doc) toModel() *Organization {
 		CreatedAt:         d.CreatedAt,
 		UpdatedAt:         d.UpdatedAt,
 	}
+}
+
+type entitlement struct {
+	Enabled      bool  `bson:"enabled"`
+	TrafficLimit int64 `bson:"traffic_limit_bytes"`
 }
 
 type Store struct {
@@ -231,6 +237,87 @@ func (s *Store) FixSeatsUsed(ctx context.Context, id string, was, used int, now 
 		return false, fmt.Errorf("organization: fix seats used: %w", err)
 	}
 	return res.ModifiedCount > 0, nil
+}
+
+func (s *Store) ListEntitlementDrift(ctx context.Context, limit int) ([]Organization, error) {
+	cur, err := s.col.Find(ctx, bson.M{"$expr": bson.M{"$or": entitlementDiff()}},
+		options.Find().SetLimit(int64(limit)))
+	if err != nil {
+		return nil, fmt.Errorf("organization: list entitlement drift: %w", err)
+	}
+
+	var docs []doc
+	if err := cur.All(ctx, &docs); err != nil {
+		return nil, fmt.Errorf("organization: list entitlement drift: %w", err)
+	}
+
+	orgs := make([]Organization, 0, len(docs))
+	for _, d := range docs {
+		orgs = append(orgs, *d.toModel())
+	}
+	return orgs, nil
+}
+
+func activeNow() bson.M {
+	return bson.M{"$and": bson.A{
+		bson.M{"$eq": bson.A{defaulted("$status", ""), string(StatusActive)}},
+		bson.M{"$or": bson.A{
+			bson.M{"$eq": bson.A{defaulted("$expires_at", nil), nil}},
+			bson.M{"$gt": bson.A{"$expires_at", "$$NOW"}},
+		}},
+	}}
+}
+
+func entitlementDiff() bson.A {
+	return bson.A{
+		bson.M{"$ne": bson.A{activeNow(), defaulted("$synced_entitlement.enabled", nil)}},
+		bson.M{"$ne": bson.A{
+			defaulted("$traffic_limit_bytes", int64(0)),
+			defaulted("$synced_entitlement.traffic_limit_bytes", int64(0)),
+		}},
+	}
+}
+
+func entitlementMatches(ent Entitlement) bson.A {
+	return bson.A{
+		bson.M{"$eq": bson.A{activeNow(), ent.Enabled}},
+		bson.M{"$eq": bson.A{defaulted("$traffic_limit_bytes", int64(0)), ent.TrafficLimit}},
+	}
+}
+
+func defaulted(path string, zero any) bson.M {
+	return bson.M{"$ifNull": bson.A{path, zero}}
+}
+
+func (s *Store) EntitlementSynced(ctx context.Context, id string) (bool, error) {
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return false, err
+	}
+
+	count, err := s.col.CountDocuments(ctx,
+		bson.M{"_id": parsed, "$expr": bson.M{"$or": entitlementDiff()}})
+	if err != nil {
+		return false, fmt.Errorf("organization: entitlement synced: %w", err)
+	}
+	return count == 0, nil
+}
+
+func (s *Store) MarkEntitlementSynced(ctx context.Context, id string, ent Entitlement) error {
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return err
+	}
+
+	if _, err := s.col.UpdateOne(ctx,
+		bson.M{"_id": parsed, "$expr": bson.M{"$and": entitlementMatches(ent)}},
+		bson.M{"$set": bson.M{"synced_entitlement": entitlement{
+			Enabled:      ent.Enabled,
+			TrafficLimit: ent.TrafficLimit,
+		}}}); err != nil {
+		return fmt.Errorf("organization: mark entitlement synced: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) ListActive(ctx context.Context) ([]Organization, error) {

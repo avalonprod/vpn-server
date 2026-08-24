@@ -19,6 +19,8 @@ const (
 	maxUserScanPages = 20
 )
 
+var neverExpires = time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
+
 type Config struct {
 	BaseURL string
 	Token   string
@@ -174,7 +176,7 @@ func (r *Remnawave) syncUser(ctx context.Context, existing *userDTO,
 		ID:           existing.ID.Int64(),
 		Status:       statusFor(spec.Enabled),
 		TrafficLimit: spec.TrafficLimit,
-		ExpireAt:     formatTime(spec.ExpiresAt),
+		ExpireAt:     formatTime(neverExpires),
 		DeviceLimit:  deviceLimit(spec.DeviceLimit),
 		Squads:       spec.SquadUUIDs,
 	}, &updatedRaw)
@@ -196,7 +198,7 @@ func (r *Remnawave) createUser(ctx context.Context, spec UserSpec) (User, error)
 		Username:     spec.Username,
 		Status:       statusFor(spec.Enabled),
 		TrafficLimit: spec.TrafficLimit,
-		ExpireAt:     formatTime(spec.ExpiresAt),
+		ExpireAt:     formatTime(neverExpires),
 		DeviceLimit:  deviceLimit(spec.DeviceLimit),
 		Squads:       spec.SquadUUIDs,
 	}, &raw)
@@ -356,7 +358,7 @@ func userMatches(existing *userDTO, spec UserSpec) bool {
 	if existing.TrafficLimitBytes.Int64() != spec.TrafficLimit {
 		return false
 	}
-	if !existing.ExpireAt.Truncate(time.Second).Equal(spec.ExpiresAt.UTC().Truncate(time.Second)) {
+	if !existing.ExpireAt.Truncate(time.Second).Equal(neverExpires) {
 		return false
 	}
 	if spec.DeviceLimit > 0 && existing.HwidDeviceLimit.Int() != spec.DeviceLimit {

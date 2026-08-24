@@ -32,7 +32,7 @@ func testRouter() http.Handler {
 
 	activityLog := activity.NewService(nil)
 	users := user.NewService(nil, nil, nil, activityLog, nil, nil, tokens, user.Config{})
-	billingService := billing.NewService(nil, nil, activityLog, nil, billing.Config{})
+	billingService := billing.NewService(nil, nil, activityLog, nil, nil, nil, billing.Config{})
 	return api.New(users, server.NewService(nil), billingService, api.Config{
 		ExposeDocs: true,
 	}).Router()
@@ -118,6 +118,14 @@ func TestOnlyExpectedRoutesExist(t *testing.T) {
 		"POST /api/v1/billing/invoices/{id}/payment": true,
 		"POST /api/v1/webhooks/nowpayments":          true,
 
+		"POST /api/v1/webhooks/cloudpayments/{event}": true,
+		"POST /api/v1/billing/3ds/{id}":               true,
+		"PUT /api/v1/billing/auto-renew":              true,
+		"GET /api/v1/billing/cards":                   true,
+		"POST /api/v1/billing/cards":                  true,
+		"DELETE /api/v1/billing/cards/{id}":           true,
+		"PUT /api/v1/billing/cards/{id}/default":      true,
+
 		"POST /api/v1/billing/subscription": true,
 		"PUT /api/v1/billing/plan":          true,
 		"POST /api/v1/billing/cancel":       true,
@@ -171,6 +179,10 @@ func TestProtectedRoutesRequireToken(t *testing.T) {
 		{http.MethodGet, "/api/v1/billing"},
 		{http.MethodPost, "/api/v1/billing/subscription"},
 		{http.MethodPost, "/api/v1/billing/cancel"},
+		{http.MethodGet, "/api/v1/billing/cards"},
+		{http.MethodPost, "/api/v1/billing/cards"},
+		{http.MethodPut, "/api/v1/billing/auto-renew"},
+		{http.MethodDelete, "/api/v1/billing/cards/000000000000000000000000"},
 		{http.MethodGet, "/api/v1/users"},
 		{http.MethodPost, "/api/v1/users"},
 		{http.MethodGet, "/api/v1/users/000000000000000000000000"},

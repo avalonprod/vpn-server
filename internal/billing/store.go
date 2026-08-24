@@ -21,6 +21,7 @@ type subscriptionDoc struct {
 	Seats          int           `bson:"seats,omitempty"`
 	PaymentMethod  string        `bson:"payment_method"`
 	Status         string        `bson:"status"`
+	AutoRenew      bool          `bson:"auto_renew"`
 
 	CancelAtPeriodEnd  bool       `bson:"cancel_at_period_end"`
 	CurrentPeriodStart *time.Time `bson:"current_period_start,omitempty"`
@@ -40,6 +41,7 @@ func (d subscriptionDoc) toModel() *Subscription {
 		Seats:             d.Seats,
 		PaymentMethod:     PaymentMethod(d.PaymentMethod),
 		Status:            SubscriptionStatus(d.Status),
+		AutoRenew:         d.AutoRenew,
 		CancelAtPeriodEnd: d.CancelAtPeriodEnd,
 		CreatedAt:         d.CreatedAt,
 		UpdatedAt:         d.UpdatedAt,
@@ -129,6 +131,8 @@ type Store struct {
 	invoices      *mongo.Collection
 	payments      *mongo.Collection
 	charges       *mongo.Collection
+	cards         *mongo.Collection
+	cardCharges   *mongo.Collection
 }
 
 func NewStore(db *mongo.Database) *Store {
@@ -138,6 +142,8 @@ func NewStore(db *mongo.Database) *Store {
 		invoices:      db.Collection("invoices"),
 		payments:      db.Collection("payments"),
 		charges:       db.Collection("charges"),
+		cards:         db.Collection("cards"),
+		cardCharges:   db.Collection("card_charges"),
 	}
 }
 
@@ -173,7 +179,10 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		return err
 	}
 
-	return s.ensureChargeIndexes(ctx)
+	if err := s.ensureChargeIndexes(ctx); err != nil {
+		return err
+	}
+	return s.ensureCardIndexes(ctx)
 }
 
 func (s *Store) CreateSubscription(ctx context.Context, sub *Subscription) error {
@@ -192,6 +201,7 @@ func (s *Store) CreateSubscription(ctx context.Context, sub *Subscription) error
 		PlanID:            sub.PlanID,
 		PaymentMethod:     string(sub.PaymentMethod),
 		Status:            string(sub.Status),
+		AutoRenew:         sub.AutoRenew,
 		CancelAtPeriodEnd: sub.CancelAtPeriodEnd,
 		CreatedAt:         sub.CreatedAt,
 		UpdatedAt:         sub.UpdatedAt,
@@ -310,6 +320,24 @@ func (s *Store) SetPaymentMethod(ctx context.Context, subID string, method Payme
 		return fmt.Errorf("billing: set payment method: %w", err)
 	}
 	return nil
+}
+
+func (s *Store) SetAutoRenew(ctx context.Context, orgID string, enabled bool, now time.Time) (*Subscription, error) {
+	parsed, err := storage.ObjectID(orgID)
+	if err != nil {
+		return nil, err
+	}
+
+	var d subscriptionDoc
+	err = s.subscriptions.FindOneAndUpdate(ctx,
+		bson.M{"organization_id": parsed},
+		bson.M{"$set": bson.M{"auto_renew": enabled, "updated_at": now}},
+		options.FindOneAndUpdate().SetReturnDocument(options.After),
+	).Decode(&d)
+	if err != nil {
+		return nil, storage.Decoded(err, "set auto renew")
+	}
+	return d.toModel(), nil
 }
 
 func (s *Store) Activate(ctx context.Context, subID, planID string, seats int,
