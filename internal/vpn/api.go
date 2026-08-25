@@ -13,11 +13,9 @@ type envelope[T any] struct {
 }
 
 type inboundDTO struct {
-	UUID        string  `json:"uuid"`
-	Tag         string  `json:"tag"`
-	Type        string  `json:"type"`
-	Port        flexInt `json:"port"`
-	ProfileUUID string  `json:"profileUuid"`
+	Tag  string  `json:"tag"`
+	Type string  `json:"type"`
+	Port flexInt `json:"port"`
 }
 
 type nodeDTO struct {
@@ -34,9 +32,8 @@ type inboundListDTO struct {
 }
 
 type squadDTO struct {
-	UUID     string       `json:"uuid"`
-	Name     string       `json:"name"`
-	Inbounds []inboundDTO `json:"inbounds"`
+	UUID string `json:"uuid"`
+	Name string `json:"name"`
 }
 
 type squadListDTO struct {
@@ -49,7 +46,6 @@ type squadRefDTO struct {
 
 type userTrafficDTO struct {
 	UsedTrafficBytes flexInt `json:"usedTrafficBytes"`
-	OnlineAt         *string `json:"onlineAt"`
 }
 
 type userDTO struct {

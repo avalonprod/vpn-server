@@ -21,6 +21,7 @@ type Config struct {
 	MaxBodyBytes     int64
 	RateLimitEnabled bool
 	TrustProxy       bool
+	TrustedProxies   []string
 	ExposeDocs       bool
 	ProbeToken       string
 }
@@ -78,7 +79,7 @@ func (a *API) Router() http.Handler {
 
 	r.Use(middleware.RequestID)
 	if a.cfg.TrustProxy {
-		r.Use(middleware.RealIP)
+		r.Use(middleware.ClientIPFromXFF(a.cfg.TrustedProxies...))
 	}
 	r.Use(requestLogger)
 	r.Use(recoverPanics)

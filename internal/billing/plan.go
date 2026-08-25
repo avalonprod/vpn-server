@@ -3,7 +3,6 @@ package billing
 import (
 	"fmt"
 	"regexp"
-	"time"
 )
 
 type Interval string
@@ -29,9 +28,6 @@ type Plan struct {
 	Currency   string
 	Interval   Interval
 	Archived   bool
-
-	CreatedAt time.Time
-	UpdatedAt time.Time
 }
 
 func (p *Plan) Problems() []string {

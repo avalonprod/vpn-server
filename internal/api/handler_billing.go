@@ -117,7 +117,7 @@ func (a *API) createInvoicePayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if method == billing.MethodCard {
-		a.payInvoiceByCard(w, r, invoiceID, billing.CardPaymentReq{
+		a.payInvoiceByCard(w, r, billing.CardPaymentReq{
 			InvoiceID:  invoiceID,
 			CardID:     in.CardID,
 			Cryptogram: in.Cryptogram,
@@ -139,7 +139,7 @@ func (a *API) createInvoicePayment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) payInvoiceByCard(w http.ResponseWriter, r *http.Request,
-	invoiceID string, req billing.CardPaymentReq) {
+	req billing.CardPaymentReq) {
 
 	account := userFromContext(r.Context())
 

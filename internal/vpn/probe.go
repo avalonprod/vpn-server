@@ -8,7 +8,6 @@ import (
 )
 
 type Probe struct {
-	Path      string
 	Users     int
 	HasUUID   bool
 	HasShort  bool
@@ -21,10 +20,10 @@ func (r *Remnawave) ProbeUsers(ctx context.Context) (Probe, error) {
 
 	body, _, err := r.api.raw(ctx, path)
 	if err != nil {
-		return Probe{Path: path}, err
+		return Probe{}, err
 	}
 
-	probe := Probe{Path: path, RawSample: truncate(string(body))}
+	probe := Probe{RawSample: truncate(string(body))}
 
 	var envelope struct {
 		Response struct {

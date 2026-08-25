@@ -112,9 +112,6 @@ func (d cardChargeDoc) toModel() *CardCharge {
 	if d.CardID != nil {
 		charge.CardID = d.CardID.Hex()
 	}
-	if d.CheckedAt != nil {
-		charge.CheckedAt = *d.CheckedAt
-	}
 	return charge
 }
 
@@ -277,23 +274,6 @@ func (s *Store) DefaultCard(ctx context.Context, orgID string) (*Card, error) {
 	err = s.cards.FindOne(ctx, bson.M{"organization_id": parsed, "default": true}).Decode(&d)
 	if err != nil {
 		return nil, storage.Decoded(err, "default card")
-	}
-	return d.toModel(), nil
-}
-
-func (s *Store) NewestCard(ctx context.Context, orgID string) (*Card, error) {
-	parsed, err := storage.ObjectID(orgID)
-	if err != nil {
-		return nil, err
-	}
-
-	var d cardDoc
-	err = s.cards.FindOne(ctx,
-		bson.M{"organization_id": parsed},
-		options.FindOne().SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}),
-	).Decode(&d)
-	if err != nil {
-		return nil, storage.Decoded(err, "newest card")
 	}
 	return d.toModel(), nil
 }
@@ -625,6 +605,51 @@ func (s *Store) TouchCardCharge(ctx context.Context, id string, now time.Time) e
 		return fmt.Errorf("billing: touch card charge: %w", err)
 	}
 	return nil
+}
+
+func (s *Store) ListReviewedCardCharges(ctx context.Context, limit int) ([]CardCharge, error) {
+	cur, err := s.cardCharges.Find(ctx,
+		bson.M{
+			"review_reason": bson.M{"$exists": true, "$ne": ""},
+			"needs_review":  bson.M{"$ne": true},
+		},
+		options.Find().SetLimit(int64(limit)))
+	if err != nil {
+		return nil, fmt.Errorf("billing: list reviewed card charges: %w", err)
+	}
+	return decodeCardCharges(ctx, cur)
+}
+
+func (s *Store) ClearCardChargeReview(ctx context.Context, id string, now time.Time) error {
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return err
+	}
+
+	if _, err := s.cardCharges.UpdateOne(ctx, bson.M{"_id": parsed}, bson.M{
+		"$unset": bson.M{"review_reason": ""},
+		"$set":   bson.M{"updated_at": now, "checked_at": now},
+	}); err != nil {
+		return fmt.Errorf("billing: clear card charge review: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) ListUnresolvedCardCharges(ctx context.Context, bornBefore time.Time,
+	limit int) ([]CardCharge, error) {
+
+	cur, err := s.cardCharges.Find(ctx,
+		bson.M{
+			"active":         true,
+			"transaction_id": bson.M{"$not": bson.M{"$gt": int64(0)}},
+			"invoice_id":     bson.M{"$type": "objectId"},
+			"created_at":     bson.M{"$lte": bornBefore},
+		},
+		options.Find().SetSort(bson.D{{Key: "checked_at", Value: 1}}).SetLimit(int64(limit)))
+	if err != nil {
+		return nil, fmt.Errorf("billing: list unresolved card charges: %w", err)
+	}
+	return decodeCardCharges(ctx, cur)
 }
 
 func (s *Store) ExpireStaleCardCharges(ctx context.Context, bornBefore, now time.Time) ([]CardCharge, error) {

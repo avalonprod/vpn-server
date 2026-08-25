@@ -62,7 +62,6 @@ func RenderInviteEmail(data InviteEmailData) (string, error) {
 }
 
 type PasswordResetEmailData struct {
-	Name         string
 	Login        string
 	ResetURL     string
 	ExpiresIn    string
@@ -73,7 +72,6 @@ var passwordResetTemplate = template.Must(template.New("password_reset").Parse(t
 
 func RenderPasswordResetEmail(data PasswordResetEmailData) (string, error) {
 	escaped := PasswordResetEmailData{
-		Name:         html.EscapeString(data.Name),
 		Login:        html.EscapeString(data.Login),
 		ResetURL:     html.EscapeString(data.ResetURL),
 		ExpiresIn:    html.EscapeString(data.ExpiresIn),

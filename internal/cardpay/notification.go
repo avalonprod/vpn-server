@@ -17,7 +17,6 @@ type Notification struct {
 	Status               Status
 	Amount               string
 	Currency             string
-	OperationType        string
 	ReasonCode           int
 	Reason               string
 	CardHolderMessage    string
@@ -56,7 +55,6 @@ func ParseNotification(contentType string, body []byte) (*Notification, error) {
 		Status:               Status(strings.TrimSpace(fields["status"])),
 		Amount:               strings.TrimSpace(fields["amount"]),
 		Currency:             strings.ToUpper(strings.TrimSpace(fields["currency"])),
-		OperationType:        strings.TrimSpace(fields["operationtype"]),
 		ReasonCode:           int(number(fields["reasoncode"])),
 		Reason:               strings.TrimSpace(fields["reason"]),
 		CardHolderMessage:    strings.TrimSpace(fields["cardholdermessage"]),

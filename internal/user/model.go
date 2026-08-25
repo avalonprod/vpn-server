@@ -39,7 +39,6 @@ type User struct {
 	LastSampledAt    *time.Time
 
 	WelcomeSentAt *time.Time
-	SyncError     string
 
 	Dirty   bool
 	DirtyAt *time.Time
@@ -116,7 +115,6 @@ type SessionContext struct {
 type Verification struct {
 	UserID    string
 	CodeHash  string
-	Attempts  int
 	ExpiresAt time.Time
 	SentAt    time.Time
 	CreatedAt time.Time

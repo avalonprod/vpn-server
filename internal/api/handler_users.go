@@ -2,6 +2,7 @@ package api
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -184,7 +185,7 @@ func (a *API) subscription(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write(sub.Body); err != nil {
-		writeLogError("write subscription failed", err)
+		slog.Error("write subscription failed", "error", err)
 	}
 }
 
@@ -202,7 +203,7 @@ func (a *API) connectPage(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 
 	if _, err := io.WriteString(w, page); err != nil {
-		writeLogError("write connect page failed", err)
+		slog.Error("write connect page failed", "error", err)
 	}
 }
 

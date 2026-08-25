@@ -3,7 +3,6 @@ package apperr
 import (
 	"errors"
 	"fmt"
-	"time"
 )
 
 var (
@@ -19,7 +18,6 @@ var (
 	ErrPasswordResetInvalid = errors.New("password reset link is invalid, expired or already used")
 	ErrNoSeats              = errors.New("no seats left in the organization or it is not active")
 	ErrSubscriptionNotReady = errors.New("subscription is not ready yet, try again in a minute")
-	ErrIntegrationDisabled  = errors.New("vpn integration is disabled: set REMNAWAVE_URL and REMNAWAVE_TOKEN")
 	ErrProbesDisabled       = errors.New("health probe reporting is disabled: set PROBE_TOKEN")
 	ErrSubscriptionRequired = errors.New("an active subscription is required, choose a plan first")
 	ErrAlreadySubscribed    = errors.New("subscription is already active, change the plan instead")
@@ -77,10 +75,3 @@ func (e *ValidationError) Error() string { return e.Message }
 func Invalid(format string, args ...any) error {
 	return &ValidationError{Message: fmt.Sprintf(format, args...)}
 }
-
-type TooManyRequestsError struct {
-	Message    string
-	RetryAfter time.Duration
-}
-
-func (e *TooManyRequestsError) Error() string { return e.Message }

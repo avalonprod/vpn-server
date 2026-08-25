@@ -63,10 +63,9 @@ func (r *Remnawave) ListInbounds(ctx context.Context) ([]Inbound, error) {
 			continue
 		}
 		inbounds = append(inbounds, Inbound{
-			Tag:     item.Tag,
-			Type:    item.Type,
-			Port:    item.Port.Int(),
-			Profile: item.ProfileUUID,
+			Tag:  item.Tag,
+			Type: item.Type,
+			Port: item.Port.Int(),
 		})
 	}
 	return inbounds, nil

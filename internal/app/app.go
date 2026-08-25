@@ -175,7 +175,6 @@ func Run() error {
 		crypto, cards, vault, billing.Config{
 			CallbackURL:     cfg.PublicURL + api.CallbackPath,
 			ThreeDSURL:      cfg.PublicURL + api.ThreeDSPath,
-			FrontendURL:     cfg.FrontendURL,
 			CardCurrency:    cfg.CloudPayments.Currency,
 			CardPublicID:    cfg.CloudPayments.PublicID,
 			CardVerifyCents: int64(cfg.CloudPayments.VerifyCents),
@@ -224,6 +223,7 @@ func Run() error {
 			SubscriptionURL:  cfg.SubscriptionURL,
 			PublicURL:        cfg.PublicURL,
 			BillingRequired:  cfg.Billing.Required,
+			FreeSeats:        cfg.Billing.FreeSeats,
 			MailConcurrency:  cfg.Email.MaxConcurrent,
 			Squad:            cfg.Remnawave.Squad,
 		})
@@ -284,6 +284,7 @@ func Run() error {
 		MaxBodyBytes:     cfg.HTTP.MaxBodyBytes,
 		RateLimitEnabled: cfg.HTTP.RateLimit,
 		TrustProxy:       cfg.HTTP.TrustProxy,
+		TrustedProxies:   cfg.HTTP.TrustedProxies,
 		ExposeDocs:       cfg.HTTP.ExposeDocs,
 		ProbeToken:       cfg.ProbeToken,
 	}).Router()

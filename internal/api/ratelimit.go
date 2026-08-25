@@ -3,9 +3,12 @@ package api
 import (
 	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
+
+	"github.com/go-chi/chi/v5/middleware"
+
+	"github.com/spaceszone/vpn-server/internal/user"
 )
 
 type limiter struct {
@@ -13,7 +16,6 @@ type limiter struct {
 	buckets map[string]*bucket
 	rate    time.Duration
 	burst   float64
-	now     func() time.Time
 }
 
 type bucket struct {
@@ -29,12 +31,11 @@ func newLimiter(burst int, per time.Duration) *limiter {
 		buckets: make(map[string]*bucket),
 		rate:    per,
 		burst:   float64(burst),
-		now:     time.Now,
 	}
 }
 
 func (l *limiter) allow(key string) (bool, time.Duration) {
-	now := l.now()
+	now := time.Now()
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -67,7 +68,7 @@ const (
 )
 
 func limiterKey(raw string) string {
-	key := strings.ToLower(strings.TrimSpace(raw))
+	key := user.NormalizeEmail(raw)
 	if len(key) > maxKeyLength {
 		key = key[:maxKeyLength]
 	}
@@ -127,6 +128,10 @@ func (a *API) limitKey(l *limiter, key string) (bool, time.Duration) {
 }
 
 func clientIP(r *http.Request) string {
+	if ip := middleware.GetClientIP(r.Context()); ip != "" {
+		return ip
+	}
+
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr

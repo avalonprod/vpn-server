@@ -48,6 +48,9 @@ func (s *Service) RunOnce(ctx context.Context) error {
 	if err := s.applyUnappliedInvoices(ctx); err != nil {
 		failures = append(failures, err)
 	}
+	if err := s.voidStaleInvoices(ctx); err != nil {
+		failures = append(failures, err)
+	}
 	if err := s.issueRenewals(ctx); err != nil {
 		failures = append(failures, err)
 	}
@@ -102,6 +105,50 @@ func (s *Service) applyUnappliedInvoices(ctx context.Context) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+func (s *Service) voidStaleInvoices(ctx context.Context) error {
+	now := nowUTC()
+
+	invoices, err := s.store.ListOpenInvoices(ctx, repairBatch)
+	if err != nil {
+		return err
+	}
+
+	var failures []error
+	for i := range invoices {
+		stale, err := s.staleInvoice(ctx, &invoices[i], now)
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		if !stale {
+			continue
+		}
+
+		slog.Warn("invoice was not paid in time, it is void now",
+			"invoice_id", invoices[i].ID, "organization_id", invoices[i].OrganizationID,
+			"due_at", invoices[i].DueAt)
+		if err := s.abandonInvoices(ctx, invoices[i].SubscriptionID, now); err != nil {
+			failures = append(failures, fmt.Errorf("invoice %s: %w", invoices[i].ID, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (s *Service) staleInvoice(ctx context.Context, invoice *Invoice, now time.Time) (bool, error) {
+	if !now.After(invoice.DueAt) {
+		return false, nil
+	}
+
+	sub, err := s.store.GetSubscriptionByID(ctx, invoice.SubscriptionID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !sub.Entitled(now), nil
 }
 
 func (s *Service) issueRenewals(ctx context.Context) error {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -74,8 +73,6 @@ func planFrom(raw bson.Raw) Plan {
 	seats, _ := rawInt(raw, "seats")
 	price, _ := rawInt(raw, "price_cents")
 	archived, _ := rawBool(raw, "archived")
-	createdAt, _ := rawTime(raw, "created_at")
-	updatedAt, _ := rawTime(raw, "updated_at")
 
 	return Plan{
 		ID:         id,
@@ -85,8 +82,6 @@ func planFrom(raw bson.Raw) Plan {
 		Currency:   currency,
 		Interval:   Interval(interval),
 		Archived:   archived,
-		CreatedAt:  createdAt,
-		UpdatedAt:  updatedAt,
 	}
 }
 
@@ -112,18 +107,6 @@ func rawBool(raw bson.Raw, field string) (bool, bool) {
 		return false, false
 	}
 	return value.BooleanOK()
-}
-
-func rawTime(raw bson.Raw, field string) (time.Time, bool) {
-	value, ok := lookup(raw, field)
-	if !ok {
-		return time.Time{}, false
-	}
-	at, ok := value.TimeOK()
-	if !ok {
-		return time.Time{}, false
-	}
-	return at.UTC(), true
 }
 
 func rawInt(raw bson.Raw, field string) (int64, bool) {

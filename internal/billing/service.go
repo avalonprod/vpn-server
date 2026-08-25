@@ -20,13 +20,13 @@ const (
 	initialDueWindow   = 72 * time.Hour
 	renewalLead        = 72 * time.Hour
 	repairBatch        = 500
+	detachedTimeout    = 10 * time.Second
 	defaultVerifyCents = 100
 )
 
 type Config struct {
 	CallbackURL     string
 	ThreeDSURL      string
-	FrontendURL     string
 	CardCurrency    string
 	CardPublicID    string
 	CardVerifyCents int64
@@ -571,11 +571,6 @@ func (s *Service) settle(ctx context.Context, invoiceID string) error {
 		}
 		if paid {
 			slog.Info("invoice paid", "invoice_id", invoice.ID, "amount_cents", invoice.AmountCents)
-			if total > invoice.AmountCents {
-				slog.Error("invoice is overpaid, a refund is needed",
-					"invoice_id", invoice.ID, "organization_id", invoice.OrganizationID,
-					"paid_cents", total, "amount_cents", invoice.AmountCents)
-			}
 			if err := s.store.DeactivateCharges(ctx, []string{invoice.ID}, now); err != nil {
 				return err
 			}
@@ -604,7 +599,21 @@ func (s *Service) settle(ctx context.Context, invoiceID string) error {
 		return nil
 	}
 
-	if invoice.Status != InvoicePaid || invoice.AppliedAt != nil {
+	if invoice.Status != InvoicePaid {
+		return nil
+	}
+
+	total, err := s.store.PaidTotal(ctx, invoice.ID)
+	if err != nil {
+		return err
+	}
+	if total > invoice.AmountCents {
+		slog.Error("invoice is overpaid, a refund is needed",
+			"invoice_id", invoice.ID, "organization_id", invoice.OrganizationID,
+			"paid_cents", total, "amount_cents", invoice.AmountCents)
+	}
+
+	if invoice.AppliedAt != nil {
 		return nil
 	}
 	return s.applyPaidInvoice(ctx, invoice, now)
@@ -657,6 +666,18 @@ func (s *Service) syncOrganization(ctx context.Context, subID string) error {
 		return fmt.Errorf("billing: subscription %s: %w", sub.ID, err)
 	}
 	return s.orgs.SetEntitlement(ctx, sub.OrganizationID, seats, sub.AccessUntil, nowUTC())
+}
+
+func (s *Service) expiredInvoice(invoice *Invoice) error {
+	if nowUTC().Before(invoice.PeriodEnd) {
+		return nil
+	}
+	return apperr.Invalid(
+		"this invoice covers a period that has already ended, subscribe again to get a current one")
+}
+
+func detach(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), detachedTimeout)
 }
 
 func staleStateOr(err error) error {

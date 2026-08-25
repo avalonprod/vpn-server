@@ -315,6 +315,34 @@ func (s *Store) ListPollableCharges(ctx context.Context, bornAfter time.Time, li
 	return decodeCharges(ctx, cur)
 }
 
+func (s *Store) ListReviewedCharges(ctx context.Context, limit int) ([]Charge, error) {
+	cur, err := s.charges.Find(ctx,
+		bson.M{
+			"review_reason": bson.M{"$exists": true, "$ne": ""},
+			"needs_review":  bson.M{"$ne": true},
+		},
+		options.Find().SetLimit(int64(limit)))
+	if err != nil {
+		return nil, fmt.Errorf("billing: list reviewed charges: %w", err)
+	}
+	return decodeCharges(ctx, cur)
+}
+
+func (s *Store) ClearChargeReview(ctx context.Context, id string, now time.Time) error {
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return err
+	}
+
+	if _, err := s.charges.UpdateOne(ctx, bson.M{"_id": parsed}, bson.M{
+		"$unset": bson.M{"review_reason": ""},
+		"$set":   bson.M{"updated_at": now, "checked_at": now},
+	}); err != nil {
+		return fmt.Errorf("billing: clear charge review: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) TouchCharge(ctx context.Context, id string, now time.Time) error {
 	parsed, err := storage.ObjectID(id)
 	if err != nil {

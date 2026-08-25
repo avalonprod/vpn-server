@@ -646,6 +646,16 @@ func (s *Store) ListVoidInvoices(ctx context.Context, limit int) ([]Invoice, err
 	return decodeInvoices(ctx, cur)
 }
 
+func (s *Store) ListPaidInvoices(ctx context.Context, limit int) ([]Invoice, error) {
+	cur, err := s.invoices.Find(ctx,
+		bson.M{"status": string(InvoicePaid)},
+		options.Find().SetLimit(int64(limit)))
+	if err != nil {
+		return nil, fmt.Errorf("billing: list paid invoices: %w", err)
+	}
+	return decodeInvoices(ctx, cur)
+}
+
 func (s *Store) ListUnappliedInvoices(ctx context.Context, limit int) ([]Invoice, error) {
 	cur, err := s.invoices.Find(ctx,
 		bson.M{"status": string(InvoicePaid), "applied_at": bson.M{"$exists": false}},

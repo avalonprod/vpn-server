@@ -68,6 +68,13 @@ func (s *Service) CreateCharge(ctx context.Context, orgID, invoiceID string,
 	if invoice.Status != InvoiceOpen {
 		return nil, apperr.Invalid("invoice is %s, there is nothing to pay", invoice.Status)
 	}
+	if !strings.EqualFold(invoice.Currency, cryptopay.PriceCurrency) {
+		return nil, apperr.Invalid("this invoice is in %s, crypto payments are priced in %s only",
+			invoice.Currency, strings.ToUpper(cryptopay.PriceCurrency))
+	}
+	if err := s.expiredInvoice(invoice); err != nil {
+		return nil, err
+	}
 
 	if err := s.noChargeUnderReview(ctx, invoice.ID); err != nil {
 		return nil, err
@@ -333,6 +340,10 @@ func (s *Service) ApplyChargeUpdate(ctx context.Context, update *cryptopay.Charg
 			"charge_id", charge.ID, "invoice_id", charge.InvoiceID,
 			"organization_id", charge.OrganizationID, "credited_cents", charge.AppliedCents)
 	}
+	return s.creditCharge(ctx, charge, update)
+}
+
+func (s *Service) creditCharge(ctx context.Context, charge *Charge, update *cryptopay.Charge) error {
 	if !update.Status.Paid() {
 		slog.Info("crypto payment moved", "charge_id", charge.ID,
 			"payment_id", update.PaymentID, "status", update.Status)
@@ -360,6 +371,37 @@ func (s *Service) ApplyChargeUpdate(ctx context.Context, update *cryptopay.Charg
 	slog.Info("crypto payment credited", "charge_id", charge.ID, "invoice_id", charge.InvoiceID,
 		"status", update.Status, "credited_cents", credit, "actually_paid", update.ActuallyPaid)
 	return s.store.SetChargeApplied(ctx, charge.ID, credit)
+}
+
+func (s *Service) settleReviewedCharges(ctx context.Context) error {
+	charges, err := s.store.ListReviewedCharges(ctx, chargeBatch)
+	if err != nil {
+		return err
+	}
+
+	var failures []error
+	for i := range charges {
+		if err := s.settleReviewed(ctx, &charges[i]); err != nil {
+			failures = append(failures, fmt.Errorf("charge %s: %w", charges[i].ID, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (s *Service) settleReviewed(ctx context.Context, charge *Charge) error {
+	update, err := s.crypto.Charge(ctx, charge.ProviderPaymentID)
+	if err != nil {
+		return err
+	}
+
+	slog.Warn("an operator approved this crypto payment by hand, crediting it now",
+		"charge_id", charge.ID, "invoice_id", charge.InvoiceID,
+		"payment_id", charge.ProviderPaymentID, "was", charge.ReviewReason)
+
+	if err := s.creditCharge(ctx, charge, update); err != nil {
+		return err
+	}
+	return s.store.ClearChargeReview(ctx, charge.ID, nowUTC())
 }
 
 func (s *Service) adoptCharge(ctx context.Context, update *cryptopay.Charge) (*Charge, error) {
@@ -537,6 +579,10 @@ func (s *Service) PollCharges(ctx context.Context) error {
 	}
 
 	var failures []error
+	if err := s.settleReviewedCharges(ctx); err != nil {
+		failures = append(failures, err)
+	}
+
 	for i := range charges {
 		if err := s.refreshCharge(ctx, &charges[i]); err != nil {
 			failures = append(failures, fmt.Errorf("charge %s: %w", charges[i].ID, err))

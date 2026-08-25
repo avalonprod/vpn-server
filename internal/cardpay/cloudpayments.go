@@ -292,11 +292,9 @@ type modelDTO struct {
 	Status         string      `json:"Status"`
 	Amount         looseString `json:"Amount"`
 	Currency       looseString `json:"Currency"`
-	OperationType  looseString `json:"OperationType"`
 	ReasonCode     looseInt    `json:"ReasonCode"`
 	Reason         looseString `json:"Reason"`
 	CardHolderText looseString `json:"CardHolderMessage"`
-	AuthCode       looseString `json:"AuthCode"`
 	TestMode       looseBool   `json:"TestMode"`
 	Refunded       looseBool   `json:"Refunded"`
 	Token          looseString `json:"Token"`
@@ -324,11 +322,9 @@ func (m modelDTO) toTransaction() (*Transaction, error) {
 		Status:            status,
 		Amount:            strings.TrimSpace(string(m.Amount)),
 		Currency:          strings.ToUpper(strings.TrimSpace(string(m.Currency))),
-		OperationType:     strings.TrimSpace(string(m.OperationType)),
 		ReasonCode:        int(m.ReasonCode),
 		Reason:            strings.TrimSpace(string(m.Reason)),
 		CardHolderMessage: strings.TrimSpace(string(m.CardHolderText)),
-		AuthCode:          strings.TrimSpace(string(m.AuthCode)),
 		TestMode:          bool(m.TestMode),
 		Refunded:          bool(m.Refunded),
 		Card: Card{

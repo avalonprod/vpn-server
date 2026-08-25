@@ -62,7 +62,7 @@ func (s *SessionStore) Create(ctx context.Context, session *Session, tokenHash s
 		return err
 	}
 
-	res, err := s.col.InsertOne(ctx, sessionDoc{
+	_, err = s.col.InsertOne(ctx, sessionDoc{
 		UserID:     userID,
 		TokenHash:  tokenHash,
 		UserAgent:  session.UserAgent,
@@ -75,9 +75,6 @@ func (s *SessionStore) Create(ctx context.Context, session *Session, tokenHash s
 		return fmt.Errorf("session: create: %w", err)
 	}
 
-	if id, ok := res.InsertedID.(bson.ObjectID); ok {
-		session.ID = id.Hex()
-	}
 	return nil
 }
 

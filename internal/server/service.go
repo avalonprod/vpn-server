@@ -118,10 +118,3 @@ func (s *Service) SaveReport(ctx context.Context, inp ReportReq) (ReportRes, err
 
 	return res, nil
 }
-
-func notFoundOr(err error) error {
-	if errors.Is(err, storage.ErrNotFound) || errors.Is(err, storage.ErrInvalidID) {
-		return apperr.ErrNotFound
-	}
-	return err
-}

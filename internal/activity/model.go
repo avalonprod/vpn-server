@@ -37,7 +37,6 @@ type Actor struct {
 }
 
 type Entry struct {
-	ID             string
 	OrganizationID string
 	Actor          Actor
 	Action         string

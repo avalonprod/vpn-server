@@ -185,7 +185,6 @@ func (s *Service) startPasswordReset(ctx context.Context, account *User, now tim
 	}
 
 	body, err := RenderPasswordResetEmail(PasswordResetEmailData{
-		Name:         account.Name,
 		Login:        account.Email,
 		ResetURL:     strings.TrimRight(s.cfg.FrontendURL, "/") + "?reset=" + url.QueryEscape(token),
 		ExpiresIn:    humanMinutes(s.cfg.PasswordResetTTL),

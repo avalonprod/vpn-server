@@ -73,8 +73,6 @@ func (f *Fake) CreateCharge(_ context.Context, req ChargeRequest) (*Charge, erro
 		OrderID:       req.OrderID,
 		Network:       Network,
 		ExpiresAt:     now.Add(f.Lifetime),
-		CreatedAt:     now,
-		UpdatedAt:     now,
 	}
 	f.charges[charge.PaymentID] = charge
 	f.created = append(f.created, req)
@@ -122,7 +120,6 @@ func (f *Fake) Advance(paymentID string, status Status, actuallyPaid string) err
 	}
 	charge.Status = status
 	charge.ActuallyPaid = actuallyPaid
-	charge.UpdatedAt = time.Now().UTC()
 	return nil
 }
 

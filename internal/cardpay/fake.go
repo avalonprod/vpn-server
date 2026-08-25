@@ -13,11 +13,11 @@ type Fake struct {
 	charges      []ChargeRequest
 	tokenCharges []TokenRequest
 	voided       []int64
-	silent       map[int64]bool
 	sequence     int64
 	secret       string
 
 	Unavailable   bool
+	LoseAnswer    bool
 	Require3DS    bool
 	DeclineWith   int
 	DeclineReason string
@@ -27,17 +27,9 @@ type Fake struct {
 func NewFake(secret string) *Fake {
 	return &Fake{
 		transactions: map[int64]*Transaction{},
-		silent:       map[int64]bool{},
 		secret:       secret,
 		Token:        "tk_fake000000000000000000000000",
 	}
-}
-
-func (f *Fake) GoSilentOn(transactionID int64) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	f.silent[transactionID] = true
 }
 
 func (f *Fake) Ping(context.Context) error {
@@ -62,7 +54,13 @@ func (f *Fake) Charge(_ context.Context, req ChargeRequest) (*Result, error) {
 	defer f.mu.Unlock()
 
 	f.charges = append(f.charges, req)
-	return f.settle(req.InvoiceID, req.AccountID, req.AmountCents, req.Currency, req.SaveCard, req.Hold)
+
+	result, err := f.settle(req.InvoiceID, req.AccountID, req.AmountCents, req.Currency,
+		req.SaveCard, req.Hold)
+	if f.LoseAnswer {
+		return nil, ErrUnavailable
+	}
+	return result, err
 }
 
 func (f *Fake) ChargeToken(_ context.Context, req TokenRequest) (*Result, error) {
@@ -77,7 +75,12 @@ func (f *Fake) ChargeToken(_ context.Context, req TokenRequest) (*Result, error)
 	defer f.mu.Unlock()
 
 	f.tokenCharges = append(f.tokenCharges, req)
-	return f.settle(req.InvoiceID, req.AccountID, req.AmountCents, req.Currency, false, false)
+
+	result, err := f.settle(req.InvoiceID, req.AccountID, req.AmountCents, req.Currency, false, false)
+	if f.LoseAnswer {
+		return nil, ErrUnavailable
+	}
+	return result, err
 }
 
 func (f *Fake) settle(invoiceID, accountID string, cents int64, currency string,
@@ -87,15 +90,14 @@ func (f *Fake) settle(invoiceID, accountID string, cents int64, currency string,
 	id := 890000000 + f.sequence
 
 	transaction := &Transaction{
-		ID:            id,
-		InvoiceID:     invoiceID,
-		AccountID:     accountID,
-		Status:        StatusCompleted,
-		Amount:        FormatCents(cents),
-		Currency:      strings.ToUpper(currency),
-		OperationType: "Payment",
-		Reason:        "Approved",
-		TestMode:      true,
+		ID:        id,
+		InvoiceID: invoiceID,
+		AccountID: accountID,
+		Status:    StatusCompleted,
+		Amount:    FormatCents(cents),
+		Currency:  strings.ToUpper(currency),
+		Reason:    "Approved",
+		TestMode:  true,
 		Card: Card{
 			Mask:     "424242••••••4242",
 			Type:     "Visa",
@@ -182,10 +184,6 @@ func (f *Fake) Transaction(_ context.Context, transactionID int64) (*Transaction
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
-
-	if f.silent[transactionID] {
-		return nil, ErrUnavailable
-	}
 
 	transaction, ok := f.transactions[transactionID]
 	if !ok {

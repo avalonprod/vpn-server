@@ -77,11 +77,9 @@ type Transaction struct {
 	Status            Status
 	Amount            string
 	Currency          string
-	OperationType     string
 	ReasonCode        int
 	Reason            string
 	CardHolderMessage string
-	AuthCode          string
 	TestMode          bool
 	Refunded          bool
 	Card              Card

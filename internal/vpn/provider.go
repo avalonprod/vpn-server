@@ -41,10 +41,9 @@ type Node struct {
 }
 
 type Inbound struct {
-	Tag     string
-	Type    string
-	Port    int
-	Profile string
+	Tag  string
+	Type string
+	Port int
 }
 
 type Provider interface {

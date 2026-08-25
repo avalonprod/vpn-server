@@ -532,6 +532,23 @@ func reportStrandedMoney(ctx context.Context, p func(string, ...any), store *bil
 		return
 	}
 
+	overpaid, err := store.ListPaidInvoices(ctx, 500)
+	if err != nil {
+		p("  ОШИБКА: %v", err)
+		return
+	}
+	for i := range overpaid {
+		paid, err := store.PaidTotal(ctx, overpaid[i].ID)
+		if err != nil {
+			p("  ОШИБКА: %v", err)
+			return
+		}
+		if paid > overpaid[i].AmountCents {
+			p("  ПЕРЕПЛАТА по счёту %s (%s): получено %d центов вместо %d — нужен возврат",
+				overpaid[i].ID, overpaid[i].OrganizationID, paid, overpaid[i].AmountCents)
+		}
+	}
+
 	stranded := 0
 	for i := range invoices {
 		paid, err := store.PaidTotal(ctx, invoices[i].ID)

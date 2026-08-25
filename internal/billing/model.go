@@ -118,7 +118,6 @@ type PaymentStatus string
 
 const (
 	PaymentSucceeded PaymentStatus = "succeeded"
-	PaymentFailed    PaymentStatus = "failed"
 )
 
 type Payment struct {

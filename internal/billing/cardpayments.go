@@ -18,6 +18,7 @@ import (
 const (
 	cardChargeBatch  = 200
 	cardChargeMaxAge = 3 * 24 * time.Hour
+	cardResolveAfter = 2 * time.Minute
 	autoChargeLead   = 24 * time.Hour
 	autoChargeTries  = 4
 )
@@ -57,6 +58,9 @@ func (s *Service) PayByCard(ctx context.Context, orgID string, actor activity.Ac
 		return nil, nil, apperr.Invalid("this invoice is in %s, cards accept only %s: pay it with crypto",
 			invoice.Currency, strings.Join(cardpay.SupportedCurrencies(), ", "))
 	}
+	if err := s.expiredInvoice(invoice); err != nil {
+		return nil, nil, err
+	}
 	if err := s.noCardChargeUnderReview(ctx, invoice.ID); err != nil {
 		return nil, nil, err
 	}
@@ -73,6 +77,9 @@ func (s *Service) PayByCard(ctx context.Context, orgID string, actor activity.Ac
 
 	charge, err := s.openCardCharge(ctx, invoice, card, remainder, ByCustomer, req.SaveCard, req.Phone)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.store.SetPaymentMethod(ctx, invoice.SubscriptionID, MethodCard, nowUTC()); err != nil {
 		return nil, nil, err
 	}
 
@@ -250,6 +257,13 @@ func (s *Service) applyCardTransaction(ctx context.Context, charge *CardCharge,
 			"transaction_id", transaction.ID, "status", transaction.Status, "reason", reason)
 		return nil
 	}
+	return s.creditCardTransaction(ctx, charge, transaction)
+}
+
+func (s *Service) creditCardTransaction(ctx context.Context, charge *CardCharge,
+	transaction *cardpay.Transaction) error {
+
+	now := nowUTC()
 	if !transaction.Status.Paid() {
 		return nil
 	}
@@ -375,19 +389,19 @@ func (s *Service) Complete3DS(ctx context.Context, chargeID, md, paRes string) (
 	if charge.Status != cardpay.StatusAwaitingAuthentication {
 		return charge, nil
 	}
+	if strings.TrimSpace(paRes) == "" {
+		return nil, apperr.ErrThreeDSInvalid
+	}
 
 	result, err := s.cards.Complete3DS(ctx, cardpay.Confirm3DSRequest{
 		RequestID:     charge.ID + "-3ds",
 		TransactionID: transactionID,
 		PaRes:         paRes,
 	})
-	if errors.Is(err, cardpay.ErrUnavailable) {
-		slog.Warn("could not finish 3-d secure right now, the poller will settle it",
+	if err != nil {
+		slog.Warn("could not finish 3-d secure, the payment stays open and the poller will settle it",
 			"charge_id", charge.ID, "transaction_id", transactionID, "error", err)
 		return nil, cardProviderError(err)
-	}
-	if err != nil {
-		return nil, s.failCharge(ctx, charge, err)
 	}
 	if result.Pending() {
 		return nil, apperr.ErrThreeDSInvalid
@@ -610,7 +624,6 @@ func transactionOf(note *cardpay.Notification, status cardpay.Status) *cardpay.T
 		Status:            status,
 		Amount:            note.Amount,
 		Currency:          note.Currency,
-		OperationType:     note.OperationType,
 		ReasonCode:        note.ReasonCode,
 		Reason:            note.Reason,
 		CardHolderMessage: note.CardHolderMessage,
@@ -663,12 +676,19 @@ func (s *Service) PollCardCharges(ctx context.Context) error {
 			"transaction_id", stale[i].TransactionID)
 	}
 
-	charges, err := s.store.ListPollableCardCharges(ctx, now.Add(-cardChargeMaxAge), cardChargeBatch)
-	if err != nil {
-		return err
+	var failures []error
+	if err := s.settleReviewedCardCharges(ctx); err != nil {
+		failures = append(failures, err)
+	}
+	if err := s.resolveLostCardCharges(ctx, now); err != nil {
+		failures = append(failures, err)
 	}
 
-	var failures []error
+	charges, err := s.store.ListPollableCardCharges(ctx, now.Add(-cardChargeMaxAge), cardChargeBatch)
+	if err != nil {
+		return errors.Join(append(failures, err)...)
+	}
+
 	for i := range charges {
 		if err := s.refreshCardCharge(ctx, &charges[i]); err != nil {
 			failures = append(failures, fmt.Errorf("card charge %s: %w", charges[i].ID, err))
@@ -678,6 +698,97 @@ func (s *Service) PollCardCharges(ctx context.Context) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+func (s *Service) settleReviewedCardCharges(ctx context.Context) error {
+	charges, err := s.store.ListReviewedCardCharges(ctx, cardChargeBatch)
+	if err != nil {
+		return err
+	}
+
+	var failures []error
+	for i := range charges {
+		if err := s.settleReviewedCard(ctx, &charges[i]); err != nil {
+			failures = append(failures, fmt.Errorf("card charge %s: %w", charges[i].ID, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (s *Service) settleReviewedCard(ctx context.Context, charge *CardCharge) error {
+	if charge.TransactionID <= 0 {
+		slog.Warn("an operator approved a card attempt that never reached the provider, nothing to credit",
+			"charge_id", charge.ID, "invoice_id", charge.InvoiceID, "was", charge.ReviewReason)
+		return s.store.ClearCardChargeReview(ctx, charge.ID, nowUTC())
+	}
+
+	transaction, err := s.cards.Transaction(ctx, charge.TransactionID)
+	if err != nil {
+		return err
+	}
+
+	slog.Warn("an operator approved this card payment by hand, crediting it now",
+		"charge_id", charge.ID, "invoice_id", charge.InvoiceID,
+		"transaction_id", charge.TransactionID, "was", charge.ReviewReason)
+
+	if err := s.creditCardTransaction(ctx, charge, transaction); err != nil {
+		return err
+	}
+	return s.store.ClearCardChargeReview(ctx, charge.ID, nowUTC())
+}
+
+func (s *Service) resolveLostCardCharges(ctx context.Context, now time.Time) error {
+	charges, err := s.store.ListUnresolvedCardCharges(ctx, now.Add(-cardResolveAfter), cardChargeBatch)
+	if err != nil {
+		return err
+	}
+
+	var failures []error
+	for i := range charges {
+		if err := s.resolveCardCharge(ctx, &charges[i]); err != nil {
+			failures = append(failures, fmt.Errorf("card charge %s: %w", charges[i].ID, err))
+			if err := s.store.TouchCardCharge(ctx, charges[i].ID, nowUTC()); err != nil {
+				failures = append(failures, err)
+			}
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (s *Service) resolveCardCharge(ctx context.Context, charge *CardCharge) error {
+	transaction, err := s.cards.FindByInvoice(ctx, charge.InvoiceID)
+	if errors.Is(err, cardpay.ErrNotFound) {
+		slog.Warn("the provider knows no transaction for this invoice, the attempt never went through",
+			"charge_id", charge.ID, "invoice_id", charge.InvoiceID)
+		return s.closeLostCardCharge(ctx, charge)
+	}
+	if err != nil {
+		return err
+	}
+
+	owner, err := s.store.CardChargeByTransaction(ctx, ProviderCloudPayments, transaction.ID)
+	if err == nil && owner.ID != charge.ID {
+		slog.Warn("the transaction found for this invoice belongs to another attempt",
+			"charge_id", charge.ID, "invoice_id", charge.InvoiceID,
+			"transaction_id", transaction.ID, "owner_charge_id", owner.ID)
+		return s.closeLostCardCharge(ctx, charge)
+	}
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
+
+	slog.Warn("recovered a card payment whose answer was lost",
+		"charge_id", charge.ID, "invoice_id", charge.InvoiceID,
+		"transaction_id", transaction.ID, "status", transaction.Status)
+	return s.applyCardTransaction(ctx, charge, transaction)
+}
+
+func (s *Service) closeLostCardCharge(ctx context.Context, charge *CardCharge) error {
+	return s.store.SaveCardChargeUpdate(ctx, charge.ID, CardChargeUpdate{
+		Status: cardpay.StatusCancelled,
+		Active: false,
+		Now:    nowUTC(),
+	})
 }
 
 func (s *Service) refreshCardCharge(ctx context.Context, charge *CardCharge) error {
@@ -749,8 +860,17 @@ func (s *Service) autoRenew(ctx context.Context, invoice *Invoice) error {
 	if err != nil {
 		return err
 	}
+	if !sub.AutoRenew {
+		return nil
+	}
+	if sub.PaymentMethod != MethodCard {
+		slog.Warn("automatic renewal is on but the subscription is set to another payment method",
+			"organization_id", invoice.OrganizationID, "invoice_id", invoice.ID,
+			"payment_method", sub.PaymentMethod)
+		return nil
+	}
 	switch {
-	case !sub.AutoRenew, sub.PaymentMethod != MethodCard, sub.CancelAtPeriodEnd:
+	case sub.CancelAtPeriodEnd:
 		return nil
 	case sub.Status != StatusActive && sub.Status != StatusPastDue:
 		return nil

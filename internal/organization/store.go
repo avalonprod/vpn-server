@@ -23,7 +23,6 @@ type doc struct {
 	SeatsUsed         int           `bson:"seats_used"`
 	TrafficLimitBytes int64         `bson:"traffic_limit_bytes"`
 	ExpiresAt         *time.Time    `bson:"expires_at,omitempty"`
-	SyncedEntitlement *entitlement  `bson:"synced_entitlement,omitempty"`
 	CreatedAt         time.Time     `bson:"created_at"`
 	UpdatedAt         time.Time     `bson:"updated_at"`
 }

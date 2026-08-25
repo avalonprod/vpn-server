@@ -41,7 +41,6 @@ func writeTooManyRequests(w http.ResponseWriter, retryAfter time.Duration) {
 func writeError(w http.ResponseWriter, err error) {
 	var (
 		validationErr *apperr.ValidationError
-		tooManyErr    *apperr.TooManyRequestsError
 		rowsErr       *apperr.RowsError
 		seatsErr      *apperr.SeatsError
 		declinedErr   *apperr.PaymentDeclinedError
@@ -63,13 +62,6 @@ func writeError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, errorResponse{Error: seatsErr.Error()})
 	case errors.As(err, &validationErr):
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: validationErr.Message})
-	case errors.As(err, &tooManyErr):
-		retryAfter := max(int(tooManyErr.RetryAfter.Round(time.Second).Seconds()), 1)
-		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-		writeJSON(w, http.StatusTooManyRequests, map[string]any{
-			"error":       tooManyErr.Message,
-			"retry_after": retryAfter,
-		})
 	case errors.Is(err, apperr.ErrBadSignature):
 		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: apperr.ErrBadSignature.Error()})
 	case errors.Is(err, apperr.ErrUnauthorized):
@@ -113,8 +105,6 @@ func writeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, apperr.ErrPaymentProviderDown):
 		w.Header().Set("Retry-After", "60")
 		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: apperr.ErrPaymentProviderDown.Error()})
-	case errors.Is(err, apperr.ErrIntegrationDisabled):
-		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: apperr.ErrIntegrationDisabled.Error()})
 	case errors.Is(err, apperr.ErrProbesDisabled):
 		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: apperr.ErrProbesDisabled.Error()})
 	case errors.Is(err, apperr.ErrNoSeats):
@@ -128,10 +118,6 @@ func writeError(w http.ResponseWriter, err error) {
 		slog.Error("unhandled error", "error", err)
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal server error"})
 	}
-}
-
-func writeLogError(message string, err error) {
-	slog.Error(message, "error", err)
 }
 
 func decodeJSON(r *http.Request, dst any) error {

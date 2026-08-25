@@ -12,6 +12,8 @@ func normalizeEmail(email string) string {
 	return strings.ToLower(canonicalEmail(email))
 }
 
+func NormalizeEmail(email string) string { return normalizeEmail(email) }
+
 func canonicalEmail(email string) string {
 	trimmed := strings.TrimSpace(email)
 

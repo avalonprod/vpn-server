@@ -407,12 +407,43 @@ func messageFor(transaction *cardpay.Transaction) string {
 }
 
 func (s *Service) failCharge(ctx context.Context, charge *CardCharge, cause error) error {
+	if errors.Is(cause, cardpay.ErrUnavailable) {
+		return s.holdCharge(ctx, charge, cause)
+	}
+
+	ctx, cancel := detach(ctx)
+	defer cancel()
+
 	if err := s.store.SaveCardChargeUpdate(ctx, charge.ID, CardChargeUpdate{
 		Status: cardpay.StatusCancelled,
 		Active: false,
 		Now:    nowUTC(),
 	}); err != nil {
 		slog.Error("could not close a card payment that never started",
+			"charge_id", charge.ID, "error", err)
+	}
+	return cardProviderError(cause)
+}
+
+func (s *Service) holdCharge(ctx context.Context, charge *CardCharge, cause error) error {
+	slog.Error("cloudpayments did not answer, the fate of this charge is unknown",
+		"charge_id", charge.ID, "invoice_id", charge.InvoiceID, "error", cause)
+
+	if charge.InvoiceID != "" {
+		return cardProviderError(cause)
+	}
+
+	ctx, cancel := detach(ctx)
+	defer cancel()
+
+	if err := s.store.SaveCardChargeUpdate(ctx, charge.ID, CardChargeUpdate{
+		Status:       charge.Status,
+		Active:       charge.Active,
+		NeedsReview:  true,
+		ReviewReason: "the provider did not answer, a hold may still be sitting on the card",
+		Now:          nowUTC(),
+	}); err != nil {
+		slog.Error("could not mark an unanswered card check for review",
 			"charge_id", charge.ID, "error", err)
 	}
 	return cardProviderError(cause)
@@ -457,15 +488,4 @@ func (s *Service) ThreeDSResponse(charge *CardCharge, challenge *cardpay.Challen
 
 func (s *Service) CardsForReview(ctx context.Context, limit int) ([]CardCharge, error) {
 	return s.store.ListCardChargesForReview(ctx, limit)
-}
-
-func (s *Service) PingCards(ctx context.Context) error {
-	if err := s.requireCards(); err != nil {
-		return err
-	}
-	return s.cards.Ping(ctx)
-}
-
-func (s *Service) CardCount(ctx context.Context) (int64, error) {
-	return s.store.CountCards(ctx)
 }

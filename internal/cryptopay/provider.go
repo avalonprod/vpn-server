@@ -68,8 +68,6 @@ type Charge struct {
 	OrderID         string
 	Network         string
 	ExpiresAt       time.Time
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
 }
 
 type ChargeRequest struct {

@@ -178,46 +178,6 @@ func (s *Store) Create(ctx context.Context, srv *Server) error {
 	return nil
 }
 
-func (s *Store) Update(ctx context.Context, code string, fields bson.M, clear []string, now time.Time) (*Server, error) {
-	fields["updated_at"] = now
-	change := bson.M{"$set": fields}
-
-	if len(clear) > 0 {
-		unset := bson.M{}
-		for _, field := range clear {
-			unset[field] = ""
-		}
-		change["$unset"] = unset
-	}
-
-	var d doc
-	err := s.col.FindOneAndUpdate(ctx,
-		bson.M{"code": code},
-		change,
-		options.FindOneAndUpdate().SetReturnDocument(options.After),
-	).Decode(&d)
-	if storage.IsDuplicate(err) {
-		return nil, storage.ErrDuplicate
-	}
-	if err != nil {
-		return nil, storage.Decoded(err, "update server")
-	}
-
-	model := d.toModel()
-	return &model, nil
-}
-
-func (s *Store) Delete(ctx context.Context, code string) error {
-	res, err := s.col.DeleteOne(ctx, bson.M{"code": code})
-	if err != nil {
-		return fmt.Errorf("server: delete: %w", err)
-	}
-	if res.DeletedCount == 0 {
-		return storage.ErrNotFound
-	}
-	return nil
-}
-
 func (s *Store) SetHealth(ctx context.Context, code string, health Health, reason string, now time.Time) error {
 	_, err := s.col.UpdateOne(ctx,
 		bson.M{"code": code},

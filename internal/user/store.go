@@ -73,7 +73,6 @@ func (d doc) toModel() *User {
 		LastCounterBytes:   d.LastCounterBytes,
 		LastSampledAt:      d.LastSampledAt,
 		WelcomeSentAt:      d.WelcomeSentAt,
-		SyncError:          d.SyncError,
 		Dirty:              d.Dirty,
 		DirtyAt:            d.DirtyAt,
 		CreatedAt:          d.CreatedAt,
@@ -94,7 +93,6 @@ func (d verificationDoc) toModel() *Verification {
 	return &Verification{
 		UserID:    d.UserID.Hex(),
 		CodeHash:  d.CodeHash,
-		Attempts:  d.Attempts,
 		ExpiresAt: d.ExpiresAt,
 		SentAt:    d.SentAt,
 		CreatedAt: d.CreatedAt,
@@ -761,14 +759,21 @@ func (s *Store) MarkRemoved(ctx context.Context, id string, now time.Time) (bool
 		return false, err
 	}
 
+	tombstone := bson.M{"$concat": bson.A{
+		"removed+", bson.M{"$toString": "$_id"}, "@removed.invalid",
+	}}
+
 	res, err := s.users.UpdateOne(ctx,
 		bson.M{"_id": parsed, "status": bson.M{"$ne": string(StatusRemoved)}},
-		bson.M{"$set": bson.M{
-			"status":     string(StatusRemoved),
-			"updated_at": now,
-			"dirty":      true,
-			"dirty_at":   now,
-		}})
+		mongo.Pipeline{{{Key: "$set", Value: bson.M{
+			"status":        string(StatusRemoved),
+			"updated_at":    now,
+			"dirty":         true,
+			"dirty_at":      now,
+			"removed_email": "$email",
+			"email":         tombstone,
+			"email_lc":      tombstone,
+		}}}})
 	if err != nil {
 		return false, fmt.Errorf("user: mark removed: %w", err)
 	}

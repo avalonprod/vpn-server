@@ -107,10 +107,7 @@ type CardCharge struct {
 
 	CreatedAt time.Time
 	UpdatedAt time.Time
-	CheckedAt time.Time
 }
-
-func (c *CardCharge) Settled() bool { return c.Status.Final() }
 
 type CardChargeResponse struct {
 	ID          string        `json:"id"`

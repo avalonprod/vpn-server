@@ -168,8 +168,6 @@ type chargeDTO struct {
 	Network                string      `json:"network"`
 	ValidUntil             looseString `json:"valid_until"`
 	ExpirationEstimateDate looseString `json:"expiration_estimate_date"`
-	CreatedAt              looseString `json:"created_at"`
-	UpdatedAt              looseString `json:"updated_at"`
 }
 
 func (d chargeDTO) toCharge() (*Charge, error) {
@@ -190,8 +188,6 @@ func (d chargeDTO) toCharge() (*Charge, error) {
 		OrderID:         string(d.OrderID),
 		Network:         strings.ToLower(strings.TrimSpace(d.Network)),
 		ExpiresAt:       firstTime(string(d.ValidUntil), string(d.ExpirationEstimateDate)),
-		CreatedAt:       firstTime(string(d.CreatedAt)),
-		UpdatedAt:       firstTime(string(d.UpdatedAt)),
 	}
 	if charge.Status == "" {
 		return nil, fmt.Errorf("cryptopay: payment %s has no status", charge.PaymentID)

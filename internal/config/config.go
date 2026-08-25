@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net/mail"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -45,6 +46,7 @@ type HTTP struct {
 	AllowedOrigins []string
 	RateLimit      bool
 	TrustProxy     bool
+	TrustedProxies []string
 	ExposeDocs     bool
 }
 
@@ -74,8 +76,9 @@ type Remnawave struct {
 func (r Remnawave) Enabled() bool { return r.URL != "" }
 
 type Billing struct {
-	Required bool
-	Interval time.Duration
+	Required  bool
+	FreeSeats int
+	Interval  time.Duration
 }
 
 type NowPayments struct {
@@ -171,6 +174,7 @@ func Load() (*Config, error) {
 			AllowedOrigins: envList("CORS_ALLOWED_ORIGINS", nil),
 			RateLimit:      envBool("RATE_LIMIT_ENABLED", true, fail),
 			TrustProxy:     envBool("TRUST_PROXY", false, fail),
+			TrustedProxies: envPrefixes("TRUSTED_PROXIES", privateNetworks, fail),
 			ExposeDocs:     envBool("EXPOSE_DOCS", !production, fail),
 		},
 		Mongo: Mongo{
@@ -218,8 +222,9 @@ func Load() (*Config, error) {
 		ActivityTTL:      envDuration("ACTIVITY_TTL", 180*24*time.Hour, fail),
 		ProbeToken:       strings.TrimSpace(env("PROBE_TOKEN", "")),
 		Billing: Billing{
-			Required: envBool("BILLING_REQUIRED", false, fail),
-			Interval: envDuration("BILLING_INTERVAL", time.Hour, fail),
+			Required:  envBool("BILLING_REQUIRED", false, fail),
+			FreeSeats: envInt("FREE_SEATS_LIMIT", 3, fail),
+			Interval:  envDuration("BILLING_INTERVAL", time.Hour, fail),
 		},
 		NowPayments: NowPayments{
 			URL:          strings.TrimRight(env("NOWPAYMENTS_URL", "https://api.nowpayments.io/v1"), "/"),
@@ -422,6 +427,23 @@ func envList(key string, def []string) []string {
 		return def
 	}
 	return out
+}
+
+var privateNetworks = []string{
+	"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+	"169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10",
+}
+
+func envPrefixes(key string, def []string, fail *loadError) []string {
+	values := envList(key, def)
+
+	for _, value := range values {
+		if _, err := netip.ParsePrefix(value); err != nil {
+			fail.add("%s: %q is not a network in CIDR form, for example 10.0.0.0/8", key, value)
+			return def
+		}
+	}
+	return values
 }
 
 func envInt(key string, def int, fail *loadError) int {

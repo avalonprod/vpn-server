@@ -23,6 +23,7 @@ import (
 const (
 	emailSendTimeout = 30 * time.Second
 	maxTeamSize      = 100000
+	defaultFreeSeats = 3
 	codeDigits       = 6
 	codeAttempts     = 8
 	maxCodeAttempts  = 5
@@ -50,6 +51,7 @@ type Config struct {
 	FrontendURL      string
 	SupportEmail     string
 	BillingRequired  bool
+	FreeSeats        int
 }
 
 type Service struct {
@@ -89,6 +91,9 @@ func NewService(store *Store, sessions *SessionStore, organizations *organizatio
 	if cfg.MailConcurrency < 1 {
 		cfg.MailConcurrency = defaultMailConcurrency
 	}
+	if cfg.FreeSeats < 1 {
+		cfg.FreeSeats = defaultFreeSeats
+	}
 
 	return &Service{
 		store:         store,
@@ -105,8 +110,6 @@ func NewService(store *Store, sessions *SessionStore, organizations *organizatio
 }
 
 func (s *Service) WaitBackground() { s.background.Wait() }
-
-func (s *Service) FrontendURL() string { return s.cfg.FrontendURL }
 
 func (s *Service) SignUp(ctx context.Context, inp SignUpUserReq) (VerificationStatus, error) {
 	companyName, err := validateName(inp.CompanyName, "company_name")
@@ -184,7 +187,7 @@ func (s *Service) SignUp(ctx context.Context, inp SignUpUserReq) (VerificationSt
 		OwnerID:    owner.ID,
 		TeamSize:   inp.TeamSize,
 		Status:     organization.StatusActive,
-		SeatsLimit: max(inp.TeamSize, 1),
+		SeatsLimit: s.cfg.FreeSeats,
 		SeatsUsed:  1,
 		CreatedAt:  now,
 		UpdatedAt:  now,
