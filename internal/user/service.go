@@ -23,6 +23,7 @@ import (
 const (
 	emailSendTimeout = 30 * time.Second
 	maxTeamSize      = 100000
+	maxContactLength = 200
 	defaultFreeSeats = 3
 	codeDigits       = 6
 	codeAttempts     = 8
@@ -128,6 +129,10 @@ func (s *Service) SignUp(ctx context.Context, inp SignUpUserReq) (VerificationSt
 	if inp.TeamSize < 1 || inp.TeamSize > maxTeamSize {
 		return VerificationStatus{}, apperr.Invalid("team_size must be between 1 and %d", maxTeamSize)
 	}
+	contact, err := validateContact(inp.Contact)
+	if err != nil {
+		return VerificationStatus{}, err
+	}
 	if err := validatePassword(inp.Password, inp.PasswordConfirm); err != nil {
 		return VerificationStatus{}, err
 	}
@@ -154,6 +159,7 @@ func (s *Service) SignUp(ctx context.Context, inp SignUpUserReq) (VerificationSt
 		Name:              ownerName,
 		Email:             canonicalEmail(inp.Email),
 		EmailLC:           email,
+		Contact:           contact,
 		Role:              RoleOwner,
 		Status:            StatusActive,
 		PasswordHash:      passwordHash,

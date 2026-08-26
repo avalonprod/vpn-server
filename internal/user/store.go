@@ -21,6 +21,7 @@ type doc struct {
 	Name              string        `bson:"name"`
 	Email             string        `bson:"email"`
 	EmailLC           string        `bson:"email_lc"`
+	Contact           string        `bson:"contact,omitempty"`
 	Role              string        `bson:"role"`
 	Status            string        `bson:"status"`
 	PasswordHash      string        `bson:"password_hash,omitempty"`
@@ -55,6 +56,7 @@ func (d doc) toModel() *User {
 		Name:               d.Name,
 		Email:              d.Email,
 		EmailLC:            d.EmailLC,
+		Contact:            d.Contact,
 		Role:               Role(d.Role),
 		Status:             Status(d.Status),
 		PasswordHash:       d.PasswordHash,
@@ -219,6 +221,7 @@ func (s *Store) Create(ctx context.Context, a *User) error {
 		Name:              a.Name,
 		Email:             a.Email,
 		EmailLC:           a.EmailLC,
+		Contact:           a.Contact,
 		Role:              string(a.Role),
 		Status:            string(a.Status),
 		PasswordHash:      a.PasswordHash,

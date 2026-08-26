@@ -17,6 +17,7 @@ type User struct {
 	Name           string
 	Email          string
 	EmailLC        string
+	Contact        string
 	Role           Role
 	Status         Status
 
@@ -58,6 +59,7 @@ type UserResponse struct {
 	OrganizationID string     `json:"organization_id"`
 	Name           string     `json:"name"`
 	Email          string     `json:"email"`
+	Contact        string     `json:"contact,omitempty"`
 	Role           Role       `json:"role"`
 	Status         Status     `json:"status"`
 	DeviceLimit    int        `json:"device_limit"`
@@ -76,6 +78,7 @@ func (a *User) Response() UserResponse {
 		OrganizationID: a.OrganizationID,
 		Name:           a.Name,
 		Email:          a.Email,
+		Contact:        a.Contact,
 		Role:           a.Role,
 		Status:         a.Status,
 		DeviceLimit:    a.DeviceLimit,
@@ -138,6 +141,7 @@ type SignUpUserReq struct {
 	Name            string `json:"name"`
 	CompanyName     string `json:"company_name"`
 	TeamSize        int    `json:"team_size"`
+	Contact         string `json:"contact"`
 	Email           string `json:"email"`
 	Password        string `json:"password"`
 	PasswordConfirm string `json:"password_confirm"`

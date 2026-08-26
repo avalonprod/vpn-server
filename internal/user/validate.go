@@ -64,3 +64,19 @@ func validateName(value, field string) (string, error) {
 	}
 	return name, nil
 }
+
+func validateContact(value string) (string, error) {
+	contact := strings.TrimSpace(value)
+	if contact == "" {
+		return "", nil
+	}
+	if len([]rune(contact)) > maxContactLength {
+		return "", apperr.Invalid("contact must be at most %d characters", maxContactLength)
+	}
+	if strings.ContainsFunc(contact, isControl) {
+		return "", apperr.Invalid("contact must not contain control characters")
+	}
+	return contact, nil
+}
+
+func isControl(r rune) bool { return r < 0x20 || r == 0x7f }
