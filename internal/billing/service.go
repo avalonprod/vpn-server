@@ -105,6 +105,15 @@ func (s *Service) CheckCatalog(ctx context.Context) error {
 			slog.Error("plan document is broken, the plan is not sold",
 				"plan", plans[i].ID, "problem", problem)
 		}
+		if s.crypto != nil && plans[i].Sellable() && !plans[i].SellableWith(MethodCrypto) {
+			slog.Warn("plan has no price in the crypto currency, it cannot be paid with crypto",
+				"plan", plans[i].ID, "needs", CryptoCurrency(), "has", plans[i].Currencies())
+		}
+		if s.CardsEnabled() && plans[i].Sellable() && !cardpay.SupportedCurrency(plans[i].Currency) {
+			slog.Warn("plan is priced in a currency cards do not take, it cannot be paid by card",
+				"plan", plans[i].ID, "currency", plans[i].Currency,
+				"cards take", cardpay.SupportedCurrencies())
+		}
 	}
 	if sellable == 0 {
 		slog.Error("no plan can be sold: fill the plans collection, " +
@@ -159,7 +168,8 @@ func (s *Service) Subscribe(ctx context.Context, orgID string, actor activity.Ac
 		return nil, nil, err
 	}
 
-	invoice, err := s.issueInvoice(ctx, sub, plan, now, addPeriod(now, plan.Interval), now.Add(initialDueWindow))
+	invoice, err := s.issueInvoice(ctx, sub, plan, inp.PaymentMethod,
+		now, addPeriod(now, plan.Interval), now.Add(initialDueWindow))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -201,7 +211,12 @@ func (s *Service) subscriptionForRestart(ctx context.Context, orgID string, now 
 }
 
 func (s *Service) issueInvoice(ctx context.Context, sub *Subscription, plan Plan,
-	periodStart, periodEnd, dueAt time.Time) (*Invoice, error) {
+	method PaymentMethod, periodStart, periodEnd, dueAt time.Time) (*Invoice, error) {
+
+	cents, currency, err := plan.PriceFor(method)
+	if err != nil {
+		return nil, err
+	}
 
 	invoice := &Invoice{
 		ID:             storage.NewID(),
@@ -209,8 +224,8 @@ func (s *Service) issueInvoice(ctx context.Context, sub *Subscription, plan Plan
 		SubscriptionID: sub.ID,
 		PlanID:         plan.ID,
 		Seats:          plan.Seats,
-		AmountCents:    plan.PriceCents,
-		Currency:       plan.Currency,
+		AmountCents:    cents,
+		Currency:       currency,
 		Status:         InvoiceOpen,
 		PeriodStart:    periodStart,
 		PeriodEnd:      periodEnd,
@@ -218,7 +233,7 @@ func (s *Service) issueInvoice(ctx context.Context, sub *Subscription, plan Plan
 		CreatedAt:      nowUTC(),
 	}
 
-	err := s.store.CreateInvoice(ctx, invoice)
+	err = s.store.CreateInvoice(ctx, invoice)
 	if errors.Is(err, storage.ErrDuplicate) {
 		return s.store.OpenInvoice(ctx, sub.ID)
 	}
@@ -253,7 +268,7 @@ func (s *Service) ChangePlan(ctx context.Context, orgID string, actor activity.A
 		if err != nil {
 			return nil, staleStateOr(err)
 		}
-		if _, err := s.issueInvoice(ctx, sub, plan,
+		if _, err := s.issueInvoice(ctx, sub, plan, sub.PaymentMethod,
 			now, addPeriod(now, plan.Interval), now.Add(initialDueWindow)); err != nil {
 			return nil, err
 		}
@@ -666,6 +681,88 @@ func (s *Service) syncOrganization(ctx context.Context, subID string) error {
 		return fmt.Errorf("billing: subscription %s: %w", sub.ID, err)
 	}
 	return s.orgs.SetEntitlement(ctx, sub.OrganizationID, seats, sub.AccessUntil, nowUTC())
+}
+
+func payableWith(method PaymentMethod, currency string) bool {
+	if method == MethodCrypto {
+		return strings.EqualFold(currency, CryptoCurrency())
+	}
+	return cardpay.SupportedCurrency(currency)
+}
+
+func (s *Service) invoiceForMethod(ctx context.Context, invoice *Invoice,
+	method PaymentMethod) (*Invoice, error) {
+
+	if payableWith(method, invoice.Currency) {
+		return invoice, nil
+	}
+
+	plan, err := s.store.Plan(ctx, invoice.PlanID)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, apperr.Invalid(
+				"this invoice is in %s and plan %s is gone from the catalog, "+
+					"so it cannot be repriced for %s", invoice.Currency, invoice.PlanID, method)
+		}
+		return nil, err
+	}
+	cents, currency, err := plan.PriceFor(method)
+	if err != nil {
+		return nil, err
+	}
+
+	paid, err := s.store.PaidTotal(ctx, invoice.ID)
+	if err != nil {
+		return nil, err
+	}
+	if paid > 0 {
+		return nil, apperr.Invalid(
+			"this invoice is in %s and already has %d %s paid, finish it with the same method",
+			invoice.Currency, paid, invoice.Currency)
+	}
+	if err := s.noLiveCharge(ctx, invoice); err != nil {
+		return nil, err
+	}
+
+	now := nowUTC()
+	repriced, err := s.store.RepriceInvoice(ctx, invoice.ID, cents, currency, now)
+	if err != nil {
+		return nil, err
+	}
+	if !repriced {
+		return nil, apperr.Invalid("invoice changed while switching the payment method, refresh and try again")
+	}
+
+	slog.Info("invoice repriced for another payment method",
+		"invoice_id", invoice.ID, "method", method,
+		"was", invoice.Currency, "now", currency, "amount_cents", cents)
+
+	fresh := *invoice
+	fresh.AmountCents = cents
+	fresh.Currency = currency
+	return &fresh, nil
+}
+
+func (s *Service) noLiveCharge(ctx context.Context, invoice *Invoice) error {
+	crypto, err := s.store.UnsettledCharges(ctx, invoice.ID)
+	if err != nil {
+		return err
+	}
+	if crypto > 0 {
+		return apperr.Invalid(
+			"a crypto payment for %s is not settled yet and its address can still take money, "+
+				"pay it or wait until it expires before switching", invoice.Currency)
+	}
+
+	cards, err := s.store.UnsettledCardCharges(ctx, invoice.ID)
+	if err != nil {
+		return err
+	}
+	if cards > 0 {
+		return apperr.Invalid(
+			"a card payment for %s is not finished yet, finish it before switching", invoice.Currency)
+	}
+	return nil
 }
 
 func (s *Service) expiredInvoice(invoice *Invoice) error {

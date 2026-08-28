@@ -363,9 +363,9 @@ func TestSubscribeCreatesPendingWithOpenInvoice(t *testing.T) {
 		t.Fatalf("счёт %s, ждали open", invoice.Status)
 	}
 	plan := r.plan(t, "team-10")
-	if invoice.AmountCents != plan.PriceCents || invoice.Currency != plan.Currency {
+	if invoice.AmountCents != plan.HomePrice() || invoice.Currency != plan.Currency {
 		t.Fatalf("счёт на %d %s, ждали %d %s: сумма снимается с тарифа в момент выставления",
-			invoice.AmountCents, invoice.Currency, plan.PriceCents, plan.Currency)
+			invoice.AmountCents, invoice.Currency, plan.HomePrice(), plan.Currency)
 	}
 	if !invoice.PeriodEnd.After(invoice.PeriodStart) {
 		t.Fatal("период счёта пуст")
@@ -751,7 +751,7 @@ func TestChangePlanOnPendingReissuesInvoice(t *testing.T) {
 		t.Fatalf("состояние: %v", err)
 	}
 	plan := r.plan(t, "team-30")
-	if invoice == nil || invoice.AmountCents != plan.PriceCents {
+	if invoice == nil || invoice.AmountCents != plan.HomePrice() {
 		t.Fatal("новый счёт должен быть на цену нового тарифа")
 	}
 }
@@ -782,7 +782,7 @@ func TestChangePlanOnActiveAppliesNextPeriod(t *testing.T) {
 		t.Fatalf("состояние: %v", err)
 	}
 	plan := r.plan(t, "team-20")
-	if renewal == nil || renewal.PlanID != "team-20" || renewal.AmountCents != plan.PriceCents {
+	if renewal == nil || renewal.PlanID != "team-20" || renewal.AmountCents != plan.HomePrice() {
 		t.Fatal("счёт продления должен быть на новый тариф")
 	}
 

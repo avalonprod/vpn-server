@@ -479,8 +479,11 @@ func reportPlans(ctx context.Context, p func(string, ...any), store *billing.Sto
 			onSale++
 		}
 
-		p("  %-14s %-24s %3d мест  %8d %-4s %s",
-			plan.ID, plan.Name, plan.Seats, plan.PriceCents, plan.Currency, state)
+		p("  %-14s %-24s %3d мест  %-26s %s",
+			plan.ID, plan.Name, plan.Seats, planPrices(plan), state)
+		if _, ok := plan.PriceIn(billing.CryptoCurrency()); !ok {
+			p("      КРИПТОЙ НЕ ОПЛАТИТЬ — нет цены в %s", billing.CryptoCurrency())
+		}
 		for _, problem := range plan.Problems() {
 			p("      ДОКУМЕНТ         %s", problem)
 		}
@@ -517,10 +520,13 @@ func reportPlansBelowMinimum(ctx context.Context, p func(string, ...any),
 		return
 	}
 	for i := range plans {
-		price := new(big.Rat).SetInt64(plans[i].PriceCents)
-		if price.Cmp(minimum) < 0 {
-			p("    ТАРИФ %s (%d центов) ДЕШЕВЛЕ МИНИМУМА — его счета оплатить нельзя",
-				plans[i].ID, plans[i].PriceCents)
+		cents, ok := plans[i].PriceIn(billing.CryptoCurrency())
+		if !ok {
+			continue
+		}
+		if new(big.Rat).SetInt64(cents).Cmp(minimum) < 0 {
+			p("    ТАРИФ %s (%d центов %s) ДЕШЕВЛЕ МИНИМУМА — его счета криптой оплатить нельзя",
+				plans[i].ID, cents, billing.CryptoCurrency())
 		}
 	}
 }
@@ -608,4 +614,19 @@ func maskURI(uri string) string {
 		return uri
 	}
 	return uri[:scheme+3] + "***@" + uri[at+1:]
+}
+
+func planPrices(plan *billing.Plan) string {
+	parts := make([]string, 0, len(plan.Prices))
+	for _, code := range plan.Currencies() {
+		mark := ""
+		if code == plan.Currency {
+			mark = "*"
+		}
+		parts = append(parts, fmt.Sprintf("%d %s%s", plan.Prices[code], code, mark))
+	}
+	if len(parts) == 0 {
+		return "цен нет"
+	}
+	return strings.Join(parts, ", ")
 }

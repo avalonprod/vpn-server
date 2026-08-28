@@ -68,11 +68,12 @@ func (s *Service) CreateCharge(ctx context.Context, orgID, invoiceID string,
 	if invoice.Status != InvoiceOpen {
 		return nil, apperr.Invalid("invoice is %s, there is nothing to pay", invoice.Status)
 	}
-	if !strings.EqualFold(invoice.Currency, cryptopay.PriceCurrency) {
-		return nil, apperr.Invalid("this invoice is in %s, crypto payments are priced in %s only",
-			invoice.Currency, strings.ToUpper(cryptopay.PriceCurrency))
-	}
 	if err := s.expiredInvoice(invoice); err != nil {
+		return nil, err
+	}
+
+	invoice, err = s.invoiceForMethod(ctx, invoice, MethodCrypto)
+	if err != nil {
 		return nil, err
 	}
 

@@ -565,6 +565,23 @@ func (s *Store) InvoiceForPeriod(ctx context.Context, subID string, periodStart 
 	return d.toModel(), nil
 }
 
+func (s *Store) RepriceInvoice(ctx context.Context, id string, cents int64,
+	currency string, now time.Time) (bool, error) {
+
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return false, err
+	}
+
+	res, err := s.invoices.UpdateOne(ctx,
+		bson.M{"_id": parsed, "status": string(InvoiceOpen), "applied_at": nil},
+		bson.M{"$set": bson.M{"amount_cents": cents, "currency": currency, "repriced_at": now}})
+	if err != nil {
+		return false, fmt.Errorf("billing: reprice invoice: %w", err)
+	}
+	return res.ModifiedCount > 0, nil
+}
+
 func (s *Store) MarkInvoicePaid(ctx context.Context, id string, now time.Time) (bool, error) {
 	parsed, err := storage.ObjectID(id)
 	if err != nil {

@@ -54,11 +54,12 @@ func (s *Service) PayByCard(ctx context.Context, orgID string, actor activity.Ac
 	if invoice.Status != InvoiceOpen {
 		return nil, nil, apperr.Invalid("invoice is %s, there is nothing to pay", invoice.Status)
 	}
-	if !cardpay.SupportedCurrency(invoice.Currency) {
-		return nil, nil, apperr.Invalid("this invoice is in %s, cards accept only %s: pay it with crypto",
-			invoice.Currency, strings.Join(cardpay.SupportedCurrencies(), ", "))
-	}
 	if err := s.expiredInvoice(invoice); err != nil {
+		return nil, nil, err
+	}
+
+	invoice, err = s.invoiceForMethod(ctx, invoice, MethodCard)
+	if err != nil {
 		return nil, nil, err
 	}
 	if err := s.noCardChargeUnderReview(ctx, invoice.ID); err != nil {

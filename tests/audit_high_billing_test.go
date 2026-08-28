@@ -17,20 +17,19 @@ import (
 	"github.com/spaceszone/vpn-server/internal/storage"
 )
 
-func TestCryptoRefusesAnInvoiceInAnotherCurrency(t *testing.T) {
+func TestCryptoRefusesAPlanWithoutADollarPrice(t *testing.T) {
 	ctx := context.Background()
 	r := newBillingRig(t)
 
 	if _, err := r.db.Collection("plans").InsertOne(ctx, bson.M{
 		"_id": "team-10-rub", "name": "Старт", "seats": 10,
-		"price_cents": int64(490000), "currency": "RUB", "interval": "month",
+		"currency": "RUB", "prices": bson.M{"RUB": int64(490000)}, "interval": "month",
 	}); err != nil {
 		t.Fatalf("рублёвый тариф: %v", err)
 	}
 
-	_, invoice := r.subscribe(t, "team-10-rub", billing.MethodCrypto)
-
-	_, err := r.service.CreateCharge(ctx, r.org.ID, invoice.ID, billing.MethodCrypto, r.actor)
+	_, _, err := r.service.Subscribe(ctx, r.org.ID, r.actor,
+		billing.SubscribeReq{PlanID: "team-10-rub", PaymentMethod: billing.MethodCrypto})
 	if err == nil {
 		t.Fatal("рублёвый счёт нельзя выставлять провайдеру, который считает всё в долларах")
 	}
@@ -38,8 +37,8 @@ func TestCryptoRefusesAnInvoiceInAnotherCurrency(t *testing.T) {
 	if !errors.As(err, &invalid) {
 		t.Fatalf("отказ обязан быть понятным клиенту, а не внутренней ошибкой: %v", err)
 	}
-	if !strings.Contains(err.Error(), "RUB") {
-		t.Fatalf("ошибка обязана называть валюту: %v", err)
+	if !strings.Contains(err.Error(), "USD") || !strings.Contains(err.Error(), "RUB") {
+		t.Fatalf("ошибка обязана называть и нужную валюту, и имеющиеся: %v", err)
 	}
 }
 

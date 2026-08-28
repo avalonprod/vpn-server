@@ -1937,8 +1937,25 @@ components:
         id: { type: string, example: team-10 }
         name: { type: string, example: Старт }
         seats: { type: integer, example: 10, description: Максимум людей в организации }
-        price_cents: { type: integer, example: 4900, description: Цена за период в центах }
-        currency: { type: string, example: USD }
+        price_cents:
+          type: integer
+          example: 1300000
+          description: >
+            Цена за период в минимальных единицах основной валюты. Это то же,
+            что `prices[currency]` — оставлено для совместимости.
+        currency:
+          type: string
+          example: RUB
+          description: >
+            Основная валюта тарифа. В ней выставляется счёт при оплате картой.
+        prices:
+          type: object
+          additionalProperties: { type: integer }
+          example: { RUB: 1300000, USD: 13000 }
+          description: >
+            Цены по валютам, в минимальных единицах. Валюта счёта выбирается
+            по способу оплаты: криптой — всегда USD, картой — `currency`.
+            Тариф без цены в USD криптой оплатить нельзя.
         interval: { type: string, enum: [month], description: Интервал биллинга }
 
     Subscription:

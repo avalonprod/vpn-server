@@ -652,6 +652,33 @@ func (s *Store) ListUnresolvedCardCharges(ctx context.Context, bornBefore time.T
 	return decodeCardCharges(ctx, cur)
 }
 
+func (s *Store) UnsettledCardCharges(ctx context.Context, invoiceID string) (int64, error) {
+	parsed, err := storage.ObjectID(invoiceID)
+	if err != nil {
+		return 0, err
+	}
+
+	final := bson.A{}
+	for _, status := range []cardpay.Status{
+		cardpay.StatusCompleted, cardpay.StatusCancelled, cardpay.StatusDeclined,
+	} {
+		final = append(final, string(status))
+	}
+
+	count, err := s.cardCharges.CountDocuments(ctx, bson.M{
+		"invoice_id": parsed,
+		"$or": bson.A{
+			bson.M{"active": true},
+			bson.M{"needs_review": true},
+			bson.M{"status": bson.M{"$nin": final}},
+		},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("billing: count unsettled card charges: %w", err)
+	}
+	return count, nil
+}
+
 func (s *Store) ExpireStaleCardCharges(ctx context.Context, bornBefore, now time.Time) ([]CardCharge, error) {
 	filter := bson.M{"active": true, "created_at": bson.M{"$lte": bornBefore}}
 

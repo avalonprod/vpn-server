@@ -357,6 +357,37 @@ func (s *Store) TouchCharge(ctx context.Context, id string, now time.Time) error
 	return nil
 }
 
+func settledCryptoStatuses() bson.A {
+	settled := bson.A{}
+	for _, status := range []cryptopay.Status{
+		cryptopay.StatusFinished, cryptopay.StatusPartiallyPaid,
+		cryptopay.StatusFailed, cryptopay.StatusRefunded, cryptopay.StatusExpired,
+	} {
+		settled = append(settled, string(status))
+	}
+	return settled
+}
+
+func (s *Store) UnsettledCharges(ctx context.Context, invoiceID string) (int64, error) {
+	parsed, err := storage.ObjectID(invoiceID)
+	if err != nil {
+		return 0, err
+	}
+
+	count, err := s.charges.CountDocuments(ctx, bson.M{
+		"invoice_id": parsed,
+		"$or": bson.A{
+			bson.M{"active": true},
+			bson.M{"needs_review": true},
+			bson.M{"status": bson.M{"$nin": settledCryptoStatuses()}},
+		},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("billing: count unsettled charges: %w", err)
+	}
+	return count, nil
+}
+
 func (s *Store) ExpireStaleCharges(ctx context.Context, bornBefore, now time.Time) ([]Charge, error) {
 	filter := bson.M{"active": true, "created_at": bson.M{"$lte": bornBefore}}
 

@@ -186,7 +186,7 @@ func (s *Service) issueRenewal(ctx context.Context, sub *Subscription) error {
 		return err
 	}
 
-	invoice, err := s.issueInvoice(ctx, sub, plan,
+	invoice, err := s.issueInvoice(ctx, sub, plan, sub.PaymentMethod,
 		sub.CurrentPeriodEnd, addPeriod(sub.CurrentPeriodEnd, plan.Interval), sub.CurrentPeriodEnd)
 	if err != nil {
 		return err
