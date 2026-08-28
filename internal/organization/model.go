@@ -23,7 +23,6 @@ type Organization struct {
 
 	TrafficLimitBytes int64      `json:"traffic_limit_bytes"`
 	ExpiresAt         *time.Time `json:"expires_at,omitempty"`
-	ActivatedAt       *time.Time `json:"activated_at,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -40,8 +39,6 @@ func (o *Organization) Entitlement(now time.Time) Entitlement {
 		TrafficLimit: o.TrafficLimitBytes,
 	}
 }
-
-func (o *Organization) EverActivated() bool { return o.ActivatedAt != nil }
 
 func (o *Organization) Active(now time.Time) bool {
 	if o.Status != StatusActive {

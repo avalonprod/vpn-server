@@ -2349,15 +2349,6 @@ components:
         id: { type: string, example: 6a6e485f826620294c3d52c8 }
         name: { type: string, example: Acme }
         owner_id: { type: string, example: 6a6e485f826620294c3d52c9 }
-        activated_at:
-          type: string
-          format: date-time
-          description: >
-            Когда организация впервые оплатила подписку. Поля нет — не платила
-            ни разу, и панель ей закрыта (402 с `reason:
-            subscription_never_started`). Отметка ставится один раз и не
-            сдвигается при продлении: истёкшая подписка панель не отбирает,
-            она гасит только VPN.
         team_size: { type: integer, example: 12 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

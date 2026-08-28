@@ -476,33 +476,14 @@ func (s *Service) Overview(ctx context.Context, orgID string) (*Subscription, *I
 }
 
 func (s *Service) EverActivated(ctx context.Context, orgID string) (bool, error) {
-	org, err := s.orgs.GetByID(ctx, orgID)
+	sub, err := s.store.GetSubscription(ctx, orgID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	if org.EverActivated() {
-		return true, nil
-	}
-
-	paid, err := s.everPaid(ctx, orgID)
-	if err != nil || !paid {
-		return false, err
-	}
-
-	if err := s.orgs.MarkActivated(ctx, orgID, nowUTC()); err != nil {
-		return false, err
-	}
-	slog.Info("organization has access but no first-payment stamp, stamping it now",
-		"organization_id", orgID)
-	return true, nil
-}
-
-func (s *Service) everPaid(ctx context.Context, orgID string) (bool, error) {
-	sub, err := s.store.GetSubscription(ctx, orgID)
-	if err != nil && !errors.Is(err, storage.ErrNotFound) {
-		return false, err
-	}
-	if err == nil && sub.Entitled(nowUTC()) {
+	if !sub.CurrentPeriodEnd.IsZero() || sub.Entitled(nowUTC()) {
 		return true, nil
 	}
 	return s.store.EverPaidInvoice(ctx, orgID)
@@ -675,9 +656,6 @@ func (s *Service) applyPaidInvoice(ctx context.Context, invoice *Invoice, now ti
 	}
 
 	if err := s.syncOrganization(ctx, sub.ID); err != nil {
-		return err
-	}
-	if err := s.orgs.MarkActivated(ctx, invoice.OrganizationID, now); err != nil {
 		return err
 	}
 	if err := s.store.MarkInvoiceApplied(ctx, invoice.ID, now); err != nil {

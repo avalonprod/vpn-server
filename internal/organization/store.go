@@ -23,7 +23,6 @@ type doc struct {
 	SeatsUsed         int           `bson:"seats_used"`
 	TrafficLimitBytes int64         `bson:"traffic_limit_bytes"`
 	ExpiresAt         *time.Time    `bson:"expires_at,omitempty"`
-	ActivatedAt       *time.Time    `bson:"activated_at,omitempty"`
 	CreatedAt         time.Time     `bson:"created_at"`
 	UpdatedAt         time.Time     `bson:"updated_at"`
 }
@@ -40,7 +39,6 @@ func (d doc) toModel() *Organization {
 		SeatsUsed:         d.SeatsUsed,
 		TrafficLimitBytes: d.TrafficLimitBytes,
 		ExpiresAt:         d.ExpiresAt,
-		ActivatedAt:       d.ActivatedAt,
 		CreatedAt:         d.CreatedAt,
 		UpdatedAt:         d.UpdatedAt,
 	}
@@ -89,7 +87,6 @@ func (s *Store) Create(ctx context.Context, org *Organization) error {
 		SeatsUsed:         org.SeatsUsed,
 		TrafficLimitBytes: org.TrafficLimitBytes,
 		ExpiresAt:         org.ExpiresAt,
-		ActivatedAt:       org.ActivatedAt,
 		CreatedAt:         org.CreatedAt,
 		UpdatedAt:         org.UpdatedAt,
 	}); err != nil {
@@ -210,10 +207,6 @@ func (s *Store) SetSeatsLimit(ctx context.Context, id string, limit int, now tim
 		"seats_limit": limit,
 		"updated_at":  now,
 	}})
-}
-
-func (s *Store) MarkActivated(ctx context.Context, id string, now time.Time) error {
-	return s.update(ctx, id, bson.M{"$min": bson.M{"activated_at": now}})
 }
 
 func (s *Store) SetEntitlement(ctx context.Context, id string, seatsLimit int,
