@@ -480,7 +480,32 @@ func (s *Service) EverActivated(ctx context.Context, orgID string) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	return org.EverActivated(), nil
+	if org.EverActivated() {
+		return true, nil
+	}
+
+	paid, err := s.everPaid(ctx, orgID)
+	if err != nil || !paid {
+		return false, err
+	}
+
+	if err := s.orgs.MarkActivated(ctx, orgID, nowUTC()); err != nil {
+		return false, err
+	}
+	slog.Info("organization has access but no first-payment stamp, stamping it now",
+		"organization_id", orgID)
+	return true, nil
+}
+
+func (s *Service) everPaid(ctx context.Context, orgID string) (bool, error) {
+	sub, err := s.store.GetSubscription(ctx, orgID)
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return false, err
+	}
+	if err == nil && sub.Entitled(nowUTC()) {
+		return true, nil
+	}
+	return s.store.EverPaidInvoice(ctx, orgID)
 }
 
 func (s *Service) Invoices(ctx context.Context, orgID string, limit int) ([]InvoiceResponse, error) {

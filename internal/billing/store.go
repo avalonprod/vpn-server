@@ -663,6 +663,21 @@ func (s *Store) ListVoidInvoices(ctx context.Context, limit int) ([]Invoice, err
 	return decodeInvoices(ctx, cur)
 }
 
+func (s *Store) EverPaidInvoice(ctx context.Context, orgID string) (bool, error) {
+	parsed, err := storage.ObjectID(orgID)
+	if err != nil {
+		return false, err
+	}
+
+	count, err := s.invoices.CountDocuments(ctx,
+		bson.M{"organization_id": parsed, "status": string(InvoicePaid)},
+		options.Count().SetLimit(1))
+	if err != nil {
+		return false, fmt.Errorf("billing: count paid invoices: %w", err)
+	}
+	return count > 0, nil
+}
+
 func (s *Store) ListPaidInvoices(ctx context.Context, limit int) ([]Invoice, error) {
 	cur, err := s.invoices.Find(ctx,
 		bson.M{"status": string(InvoicePaid)},

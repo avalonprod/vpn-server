@@ -305,3 +305,99 @@ func TestActivationStampDoesNotMoveOnRenewal(t *testing.T) {
 			first, *org.ActivatedAt)
 	}
 }
+
+func TestSubscriptionMadeLiveByHandOpensThePanel(t *testing.T) {
+	ctx := context.Background()
+	r := newPaywallRig(t)
+	r.signUp(t, "byhand@acme.com")
+
+	orgID, err := storage.ObjectID(r.orgID)
+	if err != nil {
+		t.Fatalf("id: %v", err)
+	}
+	now := time.Now().UTC()
+	if _, err := r.db.Collection("subscriptions").InsertOne(ctx, bson.M{
+		"organization_id": orgID, "plan_id": "team-10", "status": "active",
+		"payment_method": "crypto", "seats": 10,
+		"current_period_start": now.Add(-time.Hour), "current_period_end": now.Add(720 * time.Hour),
+		"access_until": now.Add(720 * time.Hour),
+		"created_at":   now, "updated_at": now,
+	}); err != nil {
+		t.Fatalf("подписка руками: %v", err)
+	}
+
+	for _, route := range panelRoutes {
+		code, body := r.call(t, route.method, route.path)
+		if code == http.StatusPaymentRequired {
+			t.Errorf("%s %s: живая подписка обязана открывать панель, кто бы её ни поставил: %v",
+				route.method, route.path, body)
+		}
+	}
+
+	org, err := r.orgs.GetByID(ctx, r.orgID)
+	if err != nil {
+		t.Fatalf("организация: %v", err)
+	}
+	if !org.EverActivated() {
+		t.Fatal("отметка обязана залечиться сама, чтобы не считать это каждым запросом")
+	}
+}
+
+func TestOrganizationThatPaidBeforeTheStampExistedKeepsThePanel(t *testing.T) {
+	ctx := context.Background()
+	r := newPaywallRig(t)
+	r.signUp(t, "legacy@acme.com")
+
+	_, invoice, err := r.billing.Subscribe(ctx, r.orgID, activity.Actor{},
+		billing.SubscribeReq{PlanID: "team-10", PaymentMethod: billing.MethodCrypto})
+	if err != nil {
+		t.Fatalf("подписка: %v", err)
+	}
+	if err := r.billing.ApplyPayment(ctx, billing.PaymentEvent{
+		Provider: "test", ProviderPaymentID: "pay-1", InvoiceID: invoice.ID,
+		AmountCents: invoice.AmountCents, Currency: invoice.Currency,
+	}); err != nil {
+		t.Fatalf("оплата: %v", err)
+	}
+
+	orgID, err := storage.ObjectID(r.orgID)
+	if err != nil {
+		t.Fatalf("id: %v", err)
+	}
+	past := time.Now().UTC().Add(-time.Hour)
+	if _, err := r.db.Collection("organizations").UpdateOne(ctx, bson.M{"_id": orgID},
+		bson.M{"$unset": bson.M{"activated_at": ""}}); err != nil {
+		t.Fatalf("снять отметку: %v", err)
+	}
+	if _, err := r.db.Collection("subscriptions").UpdateOne(ctx, bson.M{"organization_id": orgID},
+		bson.M{"$set": bson.M{"status": "expired", "access_until": past}}); err != nil {
+		t.Fatalf("истечение: %v", err)
+	}
+
+	for _, route := range panelRoutes {
+		code, body := r.call(t, route.method, route.path)
+		if code == http.StatusPaymentRequired {
+			t.Errorf("%s %s: организация с оплаченным счётом не должна терять панель "+
+				"из-за отсутствия отметки: %v", route.method, route.path, body)
+		}
+	}
+}
+
+func TestNeverPaidStaysClosedEvenWithADeadSubscription(t *testing.T) {
+	ctx := context.Background()
+	r := newPaywallRig(t)
+	r.signUp(t, "deadsub@acme.com")
+
+	if _, _, err := r.billing.Subscribe(ctx, r.orgID, activity.Actor{},
+		billing.SubscribeReq{PlanID: "team-10", PaymentMethod: billing.MethodCrypto}); err != nil {
+		t.Fatalf("подписка: %v", err)
+	}
+
+	for _, route := range panelRoutes {
+		code, body := r.call(t, route.method, route.path)
+		if code != http.StatusPaymentRequired {
+			t.Errorf("%s %s: выставленный, но неоплаченный счёт панель не открывает: %d (%v)",
+				route.method, route.path, code, body)
+		}
+	}
+}

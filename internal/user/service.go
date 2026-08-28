@@ -472,20 +472,37 @@ func (s *Service) verifyEmail(ctx context.Context, email, code string) error {
 	return s.store.MarkVerified(ctx, used.UserID, now)
 }
 
-func humanMinutes(d time.Duration) string {
+func humanDuration(d time.Duration) string {
 	minutes := int(d.Round(time.Minute).Minutes())
 	if minutes < 1 {
 		return "меньше минуты"
 	}
 
-	switch {
-	case minutes%10 == 1 && minutes%100 != 11:
-		return fmt.Sprintf("%d минуту", minutes)
-	case minutes%10 >= 2 && minutes%10 <= 4 && (minutes%100 < 12 || minutes%100 > 14):
-		return fmt.Sprintf("%d минуты", minutes)
-	default:
-		return fmt.Sprintf("%d минут", minutes)
+	days, minutes := minutes/(24*60), minutes%(24*60)
+	hours, minutes := minutes/60, minutes%60
+
+	parts := make([]string, 0, 3)
+	if days > 0 {
+		parts = append(parts, plural(days, "день", "дня", "дней"))
 	}
+	if hours > 0 {
+		parts = append(parts, plural(hours, "час", "часа", "часов"))
+	}
+	if minutes > 0 && days == 0 {
+		parts = append(parts, plural(minutes, "минуту", "минуты", "минут"))
+	}
+	return strings.Join(parts, " ")
+}
+
+func plural(n int, one, few, many string) string {
+	word := many
+	switch {
+	case n%10 == 1 && n%100 != 11:
+		word = one
+	case n%10 >= 2 && n%10 <= 4 && (n%100 < 12 || n%100 > 14):
+		word = few
+	}
+	return fmt.Sprintf("%d %s", n, word)
 }
 
 func holdUntil(ctx context.Context, deadline time.Time) {
@@ -716,7 +733,7 @@ func (s *Service) sendVerificationEmail(account *User, organizationName, code st
 		Name:             account.Name,
 		OrganizationName: organizationName,
 		Code:             code,
-		ExpiresIn:        humanMinutes(s.cfg.VerificationTTL),
+		ExpiresIn:        humanDuration(s.cfg.VerificationTTL),
 		SupportEmail:     s.cfg.SupportEmail,
 	})
 	if err != nil {
