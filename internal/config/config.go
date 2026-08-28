@@ -76,9 +76,7 @@ type Remnawave struct {
 func (r Remnawave) Enabled() bool { return r.URL != "" }
 
 type Billing struct {
-	Required  bool
-	FreeSeats int
-	Interval  time.Duration
+	Interval time.Duration
 }
 
 type NowPayments struct {
@@ -222,9 +220,7 @@ func Load() (*Config, error) {
 		ActivityTTL:      envDuration("ACTIVITY_TTL", 180*24*time.Hour, fail),
 		ProbeToken:       strings.TrimSpace(env("PROBE_TOKEN", "")),
 		Billing: Billing{
-			Required:  envBool("BILLING_REQUIRED", false, fail),
-			FreeSeats: envInt("FREE_SEATS_LIMIT", 3, fail),
-			Interval:  envDuration("BILLING_INTERVAL", time.Hour, fail),
+			Interval: envDuration("BILLING_INTERVAL", time.Hour, fail),
 		},
 		NowPayments: NowPayments{
 			URL:          strings.TrimRight(env("NOWPAYMENTS_URL", "https://api.nowpayments.io/v1"), "/"),

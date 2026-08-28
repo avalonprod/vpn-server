@@ -70,8 +70,12 @@ func writeError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: apperr.ErrRefreshInvalid.Error()})
 	case errors.Is(err, apperr.ErrInvalidCredentials):
 		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: apperr.ErrInvalidCredentials.Error()})
-	case errors.Is(err, apperr.ErrSubscriptionRequired):
-		writeJSON(w, http.StatusPaymentRequired, errorResponse{Error: apperr.ErrSubscriptionRequired.Error()})
+	case errors.Is(err, apperr.ErrSubscriptionNotYet):
+		writeJSON(w, http.StatusPaymentRequired, map[string]any{
+			"error":     apperr.ErrSubscriptionNotYet.Error(),
+			"reason":    "subscription_never_started",
+			"activated": false,
+		})
 	case errors.Is(err, apperr.ErrAlreadySubscribed):
 		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrAlreadySubscribed.Error()})
 	case errors.Is(err, apperr.ErrForbidden):

@@ -234,7 +234,7 @@ func Doctor(ctx context.Context, out io.Writer) error {
 
 		p("  %s (%s)", org.Name, org.Slug)
 		p("    статус            %s", org.Status)
-		p("    подписка          %s", subscriptionLine(ctx, subscriptions, org.ID, cfg.Billing.Required))
+		p("    подписка          %s", subscriptionLine(ctx, subscriptions, org.ID))
 		p("    места             %d/%d", org.SeatsUsed, org.SeatsLimit)
 		p("    люди              %d, заведено в панели %d", total, provisioned)
 		if failed > 0 {
@@ -574,13 +574,10 @@ func reportStrandedMoney(ctx context.Context, p func(string, ...any), store *bil
 	}
 }
 
-func subscriptionLine(ctx context.Context, store *billing.Store, orgID string, required bool) string {
+func subscriptionLine(ctx context.Context, store *billing.Store, orgID string) string {
 	sub, err := store.GetSubscription(ctx, orgID)
 	if err != nil {
-		if required {
-			return "нет — BILLING_REQUIRED=true, команда заблокирована до оплаты"
-		}
-		return "нет (подписка не требуется)"
+		return "нет — панель закрыта, оплаты не было ни разу"
 	}
 
 	line := fmt.Sprintf("%s %s, метод %s", sub.PlanID, sub.Status, sub.PaymentMethod)

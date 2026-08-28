@@ -1769,12 +1769,22 @@ components:
 
   responses:
     PaymentRequired:
-      description: Нужна действующая подписка — выберите тариф и оплатите счёт
+      description: >
+        Организация ни разу не оплачивала подписку, поэтому панель ей закрыта.
+        Истёкшая подписка этот ответ не даёт: она гасит только VPN.
       content:
         application/json:
-          schema: { $ref: "#/components/schemas/Error" }
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Error"
+              - type: object
+                properties:
+                  reason: { type: string, enum: [subscription_never_started] }
+                  activated: { type: boolean, example: false }
           example:
-            error: "an active subscription is required, choose a plan first"
+            error: "this organization has never had a paid subscription: choose a plan and pay for it to open the panel"
+            reason: subscription_never_started
+            activated: false
 
     IntegrationDisabled:
       description: Интеграция с панелью выключена или панель недоступна
@@ -2077,7 +2087,9 @@ components:
       properties:
         required:
           type: boolean
-          description: Включено ли требование подписки (`BILLING_REQUIRED`).
+          description: >
+            Всегда `true`: подписка обязательна, выключателя нет. Поле оставлено
+            для совместимости с интерфейсом.
         entitled:
           type: boolean
           description: Действует ли доступ по подписке прямо сейчас.
@@ -2337,6 +2349,15 @@ components:
         id: { type: string, example: 6a6e485f826620294c3d52c8 }
         name: { type: string, example: Acme }
         owner_id: { type: string, example: 6a6e485f826620294c3d52c9 }
+        activated_at:
+          type: string
+          format: date-time
+          description: >
+            Когда организация впервые оплатила подписку. Поля нет — не платила
+            ни разу, и панель ей закрыта (402 с `reason:
+            subscription_never_started`). Отметка ставится один раз и не
+            сдвигается при продлении: истёкшая подписка панель не отбирает,
+            она гасит только VPN.
         team_size: { type: integer, example: 12 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

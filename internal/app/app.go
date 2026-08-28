@@ -185,12 +185,9 @@ func Run() error {
 	if err := billingService.CheckCatalog(catalogCtx); err != nil {
 		return err
 	}
-	if cfg.Billing.Required {
-		log.Info("billing is required: team changes need an active subscription")
-		if crypto == nil && cards == nil {
-			log.Warn("billing is required but no payment method is connected: " +
-				"nobody can pay an invoice, teams stay blocked")
-		}
+	if crypto == nil && cards == nil {
+		log.Error("no payment method is connected: nobody can pay the first invoice, " +
+			"so nobody can enter the panel at all")
 	}
 
 	var provider vpn.Provider
@@ -222,8 +219,6 @@ func Run() error {
 			SupportEmail:     cfg.SupportEmail,
 			SubscriptionURL:  cfg.SubscriptionURL,
 			PublicURL:        cfg.PublicURL,
-			BillingRequired:  cfg.Billing.Required,
-			FreeSeats:        cfg.Billing.FreeSeats,
 			MailConcurrency:  cfg.Email.MaxConcurrent,
 			Squad:            cfg.Remnawave.Squad,
 		})
@@ -279,7 +274,6 @@ func Run() error {
 	handler := api.New(userService, serverService, billingService, api.Config{
 		AllowedOrigins:   cfg.HTTP.AllowedOrigins,
 		FrontendURL:      cfg.FrontendURL,
-		BillingRequired:  cfg.Billing.Required,
 		RequestTimeout:   cfg.HTTP.RequestTimeout,
 		MaxBodyBytes:     cfg.HTTP.MaxBodyBytes,
 		RateLimitEnabled: cfg.HTTP.RateLimit,

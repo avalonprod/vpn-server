@@ -128,6 +128,9 @@ func (r *reset) owner(t *testing.T, email string) *user.User {
 	if err != nil {
 		t.Fatalf("чтение аккаунта: %v", err)
 	}
+	if err := r.orgs.SetSeatsLimit(ctx, account.OrganizationID, 10, time.Now().UTC()); err != nil {
+		t.Fatalf("места: %v", err)
+	}
 	return account
 }
 

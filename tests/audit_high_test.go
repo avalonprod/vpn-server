@@ -207,9 +207,9 @@ func TestRegistrationDoesNotLetTheClientSetItsOwnSeatLimit(t *testing.T) {
 	if org.TeamSize != 100000 {
 		t.Fatalf("ответ анкеты обязан сохраниться: team_size=%d", org.TeamSize)
 	}
-	if org.SeatsLimit != 3 {
-		t.Fatalf("места без подписки — константа установки, а не поле формы: seats_limit=%d",
-			org.SeatsLimit)
+	if org.SeatsLimit != 1 {
+		t.Fatalf("до оплаты место только у владельца, а не столько, сколько попросили в форме: "+
+			"seats_limit=%d", org.SeatsLimit)
 	}
 }
 

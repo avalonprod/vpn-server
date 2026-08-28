@@ -41,8 +41,6 @@ services:
       VERIFICATION_RESEND_COOLDOWN: ${VERIFICATION_RESEND_COOLDOWN:-2m}
       PASSWORD_RESET_TTL: ${PASSWORD_RESET_TTL:-30m}
       # Явный список источников обязателен: в проде значения по умолчанию нет.
-      BILLING_REQUIRED: ${BILLING_REQUIRED:-false}
-      FREE_SEATS_LIMIT: ${FREE_SEATS_LIMIT:-3}
       BILLING_INTERVAL: ${BILLING_INTERVAL:-1h}
       # --- Приём криптовалюты (NOWPayments, только USDT TRC20) ---
       # Пустой ключ выключает приём оплаты: счета выставляются, но платить нечем.

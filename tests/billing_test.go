@@ -18,8 +18,6 @@ import (
 	"github.com/spaceszone/vpn-server/internal/cryptopay"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/storage"
-	"github.com/spaceszone/vpn-server/internal/user"
-	"github.com/spaceszone/vpn-server/pkg/jwt"
 )
 
 const testIPNSecret = "ipn-secret-for-tests"
@@ -889,17 +887,9 @@ func TestWrongCurrencyIsRejected(t *testing.T) {
 	}
 }
 
-func TestSignupWithBillingRequiredGivesOneSeat(t *testing.T) {
+func TestSignupGivesOneSeatAndAnExpiredOrganization(t *testing.T) {
 	ctx := context.Background()
 	s := newSignup(t, 2*time.Minute, 2*time.Minute)
-
-	tokens, err := jwt.NewManager(testSecret)
-	if err != nil {
-		t.Fatalf("jwt: %v", err)
-	}
-	s.service = user.NewService(s.store, user.NewSessionStore(s.db), s.orgs,
-		activity.NewService(activity.NewStore(s.db, time.Hour)), nil, s.mail, tokens,
-		user.Config{BillingRequired: true})
 
 	s.register(t, "own@acme.com")
 
@@ -922,34 +912,34 @@ func TestSignupWithBillingRequiredGivesOneSeat(t *testing.T) {
 	}
 }
 
-func TestBillingGateReturns402UntilPaid(t *testing.T) {
+func TestOnlyAPaidInvoiceOpensThePanel(t *testing.T) {
 	ctx := context.Background()
 	r := newBillingRig(t)
 
-	entitled, err := r.service.Entitled(ctx, r.org.ID)
+	activated, err := r.service.EverActivated(ctx, r.org.ID)
 	if err != nil {
 		t.Fatalf("проверка: %v", err)
 	}
-	if entitled {
-		t.Fatal("без подписки доступа нет")
+	if activated {
+		t.Fatal("до подписки панель закрыта")
 	}
 
 	_, invoice := r.subscribe(t, "team-10", billing.MethodCard)
-	entitled, err = r.service.Entitled(ctx, r.org.ID)
+	activated, err = r.service.EverActivated(ctx, r.org.ID)
 	if err != nil {
 		t.Fatalf("проверка: %v", err)
 	}
-	if entitled {
-		t.Fatal("неоплаченный счёт не открывает доступ")
+	if activated {
+		t.Fatal("неоплаченный счёт панель не открывает")
 	}
 
 	r.pay(t, invoice.ID, "pay-1", invoice.AmountCents)
-	entitled, err = r.service.Entitled(ctx, r.org.ID)
+	activated, err = r.service.EverActivated(ctx, r.org.ID)
 	if err != nil {
 		t.Fatalf("проверка: %v", err)
 	}
-	if !entitled {
-		t.Fatal("после оплаты доступ обязан открыться")
+	if !activated {
+		t.Fatal("после оплаты панель обязана открыться")
 	}
 }
 

@@ -475,15 +475,12 @@ func (s *Service) Overview(ctx context.Context, orgID string) (*Subscription, *I
 	return sub, invoice, nil
 }
 
-func (s *Service) Entitled(ctx context.Context, orgID string) (bool, error) {
-	sub, err := s.store.GetSubscription(ctx, orgID)
-	if errors.Is(err, storage.ErrNotFound) {
-		return false, nil
-	}
+func (s *Service) EverActivated(ctx context.Context, orgID string) (bool, error) {
+	org, err := s.orgs.GetByID(ctx, orgID)
 	if err != nil {
 		return false, err
 	}
-	return sub.Entitled(nowUTC()), nil
+	return org.EverActivated(), nil
 }
 
 func (s *Service) Invoices(ctx context.Context, orgID string, limit int) ([]InvoiceResponse, error) {
@@ -653,6 +650,9 @@ func (s *Service) applyPaidInvoice(ctx context.Context, invoice *Invoice, now ti
 	}
 
 	if err := s.syncOrganization(ctx, sub.ID); err != nil {
+		return err
+	}
+	if err := s.orgs.MarkActivated(ctx, invoice.OrganizationID, now); err != nil {
 		return err
 	}
 	if err := s.store.MarkInvoiceApplied(ctx, invoice.ID, now); err != nil {

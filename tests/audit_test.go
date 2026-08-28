@@ -234,6 +234,9 @@ func TestExplicitZeroDeviceLimitIsRejected(t *testing.T) {
 	if err := s.store.MarkVerified(ctx, owner.ID, time.Now().UTC()); err != nil {
 		t.Fatalf("подтверждение: %v", err)
 	}
+	if err := s.orgs.SetSeatsLimit(ctx, owner.OrganizationID, 10, time.Now().UTC()); err != nil {
+		t.Fatalf("места: %v", err)
+	}
 	owner, _ = s.store.GetByEmail(ctx, "own@acme.com")
 
 	created, err := s.service.Create(ctx, owner, user.CreateUserReq{

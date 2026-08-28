@@ -16,7 +16,6 @@ import (
 type Config struct {
 	AllowedOrigins   []string
 	FrontendURL      string
-	BillingRequired  bool
 	RequestTimeout   time.Duration
 	MaxBodyBytes     int64
 	RateLimitEnabled bool
@@ -139,13 +138,8 @@ func (a *API) Router() http.Handler {
 			r.Get("/me", a.me)
 			r.Patch("/me", a.updateProfile)
 			r.Post("/me/password", a.updatePassword)
-			r.Get("/me/connection", a.myConnection)
 			r.Get("/me/sessions", a.listSessions)
 			r.Delete("/me/sessions", a.revokeSessions)
-			r.Patch("/organization", a.updateOrganization)
-			r.Get("/servers", a.listServers)
-
-			r.Get("/vpn/status", a.vpnStatus)
 			r.Get("/plans", a.listPlans)
 
 			r.Route("/billing", func(r chi.Router) {
@@ -165,15 +159,24 @@ func (a *API) Router() http.Handler {
 				r.Put("/cards/{id}/default", a.limit("billing-card", limitBilling, a.makeCardDefault))
 			})
 
-			r.Route("/users", func(r chi.Router) {
-				r.Get("/", a.listUsers)
-				r.Post("/", a.requireSubscription(a.limit("user-create", limitInvite, a.createUser)))
-				r.Post("/import", a.requireSubscription(a.limit("user-import", limitImport, a.importUsers)))
-				r.Get("/{id}", a.getUser)
-				r.Patch("/{id}", a.updateUser)
-				r.Put("/{id}/role", a.limit("user-role", limitInvite, a.changeUserRole))
-				r.Delete("/{id}", a.deleteUser)
-				r.Post("/{id}/invite", a.limit("user-invite", limitInvite, a.resendUserInvite))
+			r.Group(func(r chi.Router) {
+				r.Use(a.requireActivated)
+
+				r.Get("/me/connection", a.myConnection)
+				r.Patch("/organization", a.updateOrganization)
+				r.Get("/servers", a.listServers)
+				r.Get("/vpn/status", a.vpnStatus)
+
+				r.Route("/users", func(r chi.Router) {
+					r.Get("/", a.listUsers)
+					r.Post("/", a.limit("user-create", limitInvite, a.createUser))
+					r.Post("/import", a.limit("user-import", limitImport, a.importUsers))
+					r.Get("/{id}", a.getUser)
+					r.Patch("/{id}", a.updateUser)
+					r.Put("/{id}/role", a.limit("user-role", limitInvite, a.changeUserRole))
+					r.Delete("/{id}", a.deleteUser)
+					r.Post("/{id}/invite", a.limit("user-invite", limitInvite, a.resendUserInvite))
+				})
 			})
 		})
 	})

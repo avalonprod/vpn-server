@@ -24,7 +24,6 @@ const (
 	emailSendTimeout = 30 * time.Second
 	maxTeamSize      = 100000
 	maxContactLength = 200
-	defaultFreeSeats = 3
 	codeDigits       = 6
 	codeAttempts     = 8
 	maxCodeAttempts  = 5
@@ -51,8 +50,6 @@ type Config struct {
 	ResendCooldown   time.Duration
 	FrontendURL      string
 	SupportEmail     string
-	BillingRequired  bool
-	FreeSeats        int
 }
 
 type Service struct {
@@ -91,9 +88,6 @@ func NewService(store *Store, sessions *SessionStore, organizations *organizatio
 	}
 	if cfg.MailConcurrency < 1 {
 		cfg.MailConcurrency = defaultMailConcurrency
-	}
-	if cfg.FreeSeats < 1 {
-		cfg.FreeSeats = defaultFreeSeats
 	}
 
 	return &Service{
@@ -193,14 +187,11 @@ func (s *Service) SignUp(ctx context.Context, inp SignUpUserReq) (VerificationSt
 		OwnerID:    owner.ID,
 		TeamSize:   inp.TeamSize,
 		Status:     organization.StatusActive,
-		SeatsLimit: s.cfg.FreeSeats,
+		SeatsLimit: 1,
+		ExpiresAt:  &now,
 		SeatsUsed:  1,
 		CreatedAt:  now,
 		UpdatedAt:  now,
-	}
-	if s.cfg.BillingRequired {
-		org.SeatsLimit = 1
-		org.ExpiresAt = &now
 	}
 	if err := s.organizations.Create(ctx, org); err != nil {
 		s.rollbackOwner(ctx, owner.ID)

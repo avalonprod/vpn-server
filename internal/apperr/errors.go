@@ -19,7 +19,7 @@ var (
 	ErrNoSeats              = errors.New("no seats left in the organization or it is not active")
 	ErrSubscriptionNotReady = errors.New("subscription is not ready yet, try again in a minute")
 	ErrProbesDisabled       = errors.New("health probe reporting is disabled: set PROBE_TOKEN")
-	ErrSubscriptionRequired = errors.New("an active subscription is required, choose a plan first")
+	ErrSubscriptionNotYet   = errors.New("this organization has never had a paid subscription: choose a plan and pay for it to open the panel")
 	ErrAlreadySubscribed    = errors.New("subscription is already active, change the plan instead")
 	ErrCryptoDisabled       = errors.New("crypto payments are disabled: set NOWPAYMENTS_API_KEY and NOWPAYMENTS_IPN_SECRET")
 	ErrCardUnavailable      = errors.New("paying by card is not configured: set CLOUDPAYMENTS_PUBLIC_ID, CLOUDPAYMENTS_API_SECRET and CARD_TOKEN_SECRET")

@@ -42,8 +42,15 @@ func (a *API) getBilling(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	activated, err := a.billing.EverActivated(r.Context(), account.OrganizationID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+
 	res := map[string]any{
-		"required":        a.cfg.BillingRequired,
+		"required":        true,
+		"activated":       activated,
 		"entitled":        false,
 		"subscription":    nil,
 		"plan":            nil,
@@ -293,23 +300,18 @@ func actorOf(account *user.User) activity.Actor {
 	return activity.Actor{ID: account.ID, Name: account.Name, Email: account.Email}
 }
 
-func (a *API) requireSubscription(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !a.cfg.BillingRequired {
-			next(w, r)
-			return
-		}
-
+func (a *API) requireActivated(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		account := userFromContext(r.Context())
-		entitled, err := a.billing.Entitled(r.Context(), account.OrganizationID)
+		activated, err := a.billing.EverActivated(r.Context(), account.OrganizationID)
 		if err != nil {
 			writeError(w, err)
 			return
 		}
-		if !entitled {
-			writeError(w, apperr.ErrSubscriptionRequired)
+		if !activated {
+			writeError(w, apperr.ErrSubscriptionNotYet)
 			return
 		}
-		next(w, r)
-	}
+		next.ServeHTTP(w, r)
+	})
 }

@@ -256,9 +256,6 @@ func (s *Service) seatsError(ctx context.Context, orgID string, requested int) e
 	if err != nil {
 		return apperr.ErrNoSeats
 	}
-	if !org.Active(time.Now().UTC()) {
-		return apperr.ErrNoSeats
-	}
 	return &apperr.SeatsError{Limit: org.SeatsLimit, Used: org.SeatsUsed, Requested: requested}
 }
 
