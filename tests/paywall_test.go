@@ -76,7 +76,7 @@ func (r *paywallRig) signUp(t *testing.T, email string) {
 	ctx := context.Background()
 
 	if _, err := r.service.SignUp(ctx, user.SignUpUserReq{
-		Name: "Роман", CompanyName: "Acme " + email, TeamSize: 5, Email: email,
+		Name: "Роман", CompanyName: "Acme " + email, TeamSize: 5, Contact: "@roman", Email: email,
 		Password: "supersecret", PasswordConfirm: "supersecret", AcceptedTerms: true,
 	}); err != nil {
 		t.Fatalf("регистрация: %v", err)

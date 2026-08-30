@@ -127,7 +127,7 @@ func TestForgotPasswordLimitCannotBeDodgedByAddressForm(t *testing.T) {
 
 func TestSpoofedClientAddressHeadersDoNotUnlockTheLimiter(t *testing.T) {
 	handler := proxiedRouter(t, "10.0.0.0/8")
-	body := `{"name":"Роман","company_name":"Acme","team_size":5,` +
+	body := `{"name":"Роман","company_name":"Acme","team_size":5,"contact":"@roman",` +
 		`"email":"own@acme.com","password":"supersecret",` +
 		`"password_confirm":"supersecret","accepted_terms":true}`
 
@@ -148,7 +148,7 @@ func TestSpoofedClientAddressHeadersDoNotUnlockTheLimiter(t *testing.T) {
 
 func TestSpoofedForwardedForDoesNotUnlockTheLimiter(t *testing.T) {
 	handler := proxiedRouter(t, "192.0.2.0/24")
-	body := `{"name":"Роман","company_name":"Acme","team_size":5,` +
+	body := `{"name":"Роман","company_name":"Acme","team_size":5,"contact":"@roman",` +
 		`"email":"own@acme.com","password":"supersecret",` +
 		`"password_confirm":"supersecret","accepted_terms":true}`
 
@@ -167,7 +167,7 @@ func TestSpoofedForwardedForDoesNotUnlockTheLimiter(t *testing.T) {
 
 func TestClientAddressIsTakenFromTheFirstUntrustedHop(t *testing.T) {
 	handler := proxiedRouter(t, "192.0.2.0/24")
-	body := `{"name":"Роман","company_name":"Acme","team_size":5,` +
+	body := `{"name":"Роман","company_name":"Acme","team_size":5,"contact":"@roman",` +
 		`"email":"own@acme.com","password":"supersecret",` +
 		`"password_confirm":"supersecret","accepted_terms":true}`
 
@@ -192,7 +192,7 @@ func TestRegistrationDoesNotLetTheClientSetItsOwnSeatLimit(t *testing.T) {
 	s := newSignup(t, time.Minute, time.Minute)
 
 	if _, err := s.service.SignUp(context.Background(), user.SignUpUserReq{
-		Name: "Роман", CompanyName: "Acme", TeamSize: 100000,
+		Name: "Роман", CompanyName: "Acme", TeamSize: 100000, Contact: "@roman",
 		Email: "own@acme.com", Password: "supersecret",
 		PasswordConfirm: "supersecret", AcceptedTerms: true,
 	}); err != nil {
@@ -284,7 +284,7 @@ func TestDeletedOwnEmailCanRegisterAgain(t *testing.T) {
 	}
 
 	if _, err := s.service.SignUp(ctx, user.SignUpUserReq{
-		Name: "Роман", CompanyName: "Acme Two", TeamSize: 5,
+		Name: "Роман", CompanyName: "Acme Two", TeamSize: 5, Contact: "@roman",
 		Email: "own@acme.com", Password: "supersecret",
 		PasswordConfirm: "supersecret", AcceptedTerms: true,
 	}); err != nil {

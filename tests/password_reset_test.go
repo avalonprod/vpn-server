@@ -115,6 +115,7 @@ func (r *reset) owner(t *testing.T, email string) *user.User {
 		Name:            "Роман",
 		CompanyName:     "Acme " + email,
 		TeamSize:        5,
+		Contact:         "@roman",
 		Email:           email,
 		Password:        "supersecret",
 		PasswordConfirm: "supersecret",

@@ -68,7 +68,7 @@ func validateName(value, field string) (string, error) {
 func validateContact(value string) (string, error) {
 	contact := strings.TrimSpace(value)
 	if contact == "" {
-		return "", nil
+		return "", apperr.Invalid("contact is required")
 	}
 	if len([]rune(contact)) > maxContactLength {
 		return "", apperr.Invalid("contact must be at most %d characters", maxContactLength)

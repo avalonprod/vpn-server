@@ -53,7 +53,7 @@ func TestEmailWithDisplayNameIsNormalized(t *testing.T) {
 			s := newSignup(t, 2*time.Minute, 2*time.Minute)
 
 			if _, err := s.service.SignUp(ctx, user.SignUpUserReq{
-				Name: "Роман", CompanyName: "Acme", TeamSize: 5, Email: c.typed,
+				Name: "Роман", CompanyName: "Acme", TeamSize: 5, Contact: "@roman", Email: c.typed,
 				Password: "supersecret", PasswordConfirm: "supersecret", AcceptedTerms: true,
 			}); err != nil {
 				t.Fatalf("регистрация: %v", err)

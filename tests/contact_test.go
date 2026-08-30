@@ -3,10 +3,12 @@ package tests
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/spaceszone/vpn-server/internal/apperr"
 	"github.com/spaceszone/vpn-server/internal/user"
 )
 
@@ -53,27 +55,41 @@ func TestRegistrationStoresTheContact(t *testing.T) {
 	}
 }
 
-func TestRegistrationWorksWithoutAContact(t *testing.T) {
-	s := newSignup(t, time.Minute, time.Minute)
-
-	if err := signUpWithContact(t, s, "nocontact@acme.com", ""); err != nil {
-		t.Fatalf("контакт необязателен, регистрация обязана пройти: %v", err)
+func TestRegistrationRequiresAContact(t *testing.T) {
+	cases := []struct {
+		name    string
+		contact string
+	}{
+		{"поля нет", ""},
+		{"одни пробелы", "   "},
+		{"неразрывные пробелы", "\u00a0\u00a0"},
 	}
 
-	owner, err := s.store.GetByEmail(context.Background(), "nocontact@acme.com")
-	if err != nil {
-		t.Fatalf("владелец: %v", err)
-	}
-	if owner.Contact != "" {
-		t.Fatalf("контакта не было, а в базе %q", owner.Contact)
-	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := newSignup(t, time.Minute, time.Minute)
 
-	body, err := json.Marshal(owner.Response())
+			var invalid *apperr.ValidationError
+			err := signUpWithContact(t, s, "nocontact@acme.com", c.contact)
+			if !errors.As(err, &invalid) {
+				t.Fatalf("контакт обязателен, ожидали 400, получили %v", err)
+			}
+			if _, err := s.store.GetByEmail(context.Background(), "nocontact@acme.com"); err == nil {
+				t.Fatal("отказ по контакту не должен оставлять заведённого владельца")
+			}
+		})
+	}
+}
+
+func TestUserWithoutAContactDoesNotShowTheField(t *testing.T) {
+	member := user.User{ID: "1", OrganizationID: "2", Name: "Иван", Email: "ivan@acme.com"}
+
+	body, err := json.Marshal(member.Response())
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
 	if strings.Contains(string(body), `"contact"`) {
-		t.Fatalf("пустой контакт не должен появляться в ответе: %s", body)
+		t.Fatalf("у сотрудника контакта нет, поле не должно появляться: %s", body)
 	}
 }
 

@@ -2361,7 +2361,7 @@ components:
           type: string
           description: >
             Контакт для связи, указанный при регистрации. Есть только
-            у владельца и только если он его заполнил.
+            у владельца: сотрудников и администраторов заводят без него.
           example: "@roman"
         role:
           type: string
@@ -2518,18 +2518,20 @@ components:
     RegisterRequest:
       type: object
       additionalProperties: false
-      required: [name, company_name, team_size, email, password, password_confirm, accepted_terms]
+      required: [name, company_name, team_size, contact, email, password, password_confirm, accepted_terms]
       properties:
         name: { type: string, description: Имя владельца, example: Roman }
         company_name: { type: string, example: Acme }
         team_size: { type: integer, minimum: 1, maximum: 100000, example: 12 }
         contact:
           type: string
+          minLength: 1
           maxLength: 200
           description: >
-            Необязательный контакт для связи — ник в Telegram или MAX, ссылка,
-            номер. Свободная строка: управляющие символы не принимаются,
-            остальное сохраняется как есть.
+            Контакт для связи — ник в Telegram или MAX, ссылка, номер.
+            Обязателен. Свободная строка: пустая и состоящая из пробелов
+            не принимается, управляющие символы тоже, остальное сохраняется
+            как есть.
           example: "@roman"
         email:
           type: string

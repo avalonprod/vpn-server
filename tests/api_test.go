@@ -228,15 +228,17 @@ func TestRegisterValidation(t *testing.T) {
 		body string
 	}{
 		{"пустое тело", `{}`},
-		{"нет имени", `{"name":"","company_name":"Acme","team_size":5,"email":"a@b.com","password":"supersecret","password_confirm":"supersecret","accepted_terms":true}`},
-		{"битый email", `{"name":"R","company_name":"Acme","team_size":5,"email":"not-an-email","password":"supersecret","password_confirm":"supersecret","accepted_terms":true}`},
-		{"короткий пароль", `{"name":"R","company_name":"Acme","team_size":5,"email":"a@b.com","password":"short","password_confirm":"short","accepted_terms":true}`},
-		{"пароли не совпадают", `{"name":"R","company_name":"Acme","team_size":5,"email":"a@b.com","password":"supersecret","password_confirm":"other","accepted_terms":true}`},
-		{"условия не приняты", `{"name":"R","company_name":"Acme","team_size":5,"email":"a@b.com","password":"supersecret","password_confirm":"supersecret","accepted_terms":false}`},
-		{"team_size = 0", `{"name":"R","company_name":"Acme","team_size":0,"email":"a@b.com","password":"supersecret","password_confirm":"supersecret","accepted_terms":true}`},
+		{"нет имени", `{"name":"","company_name":"Acme","team_size":5,"contact":"@roman","email":"a@b.com","password":"supersecret","password_confirm":"supersecret","accepted_terms":true}`},
+		{"битый email", `{"name":"R","company_name":"Acme","team_size":5,"contact":"@roman","email":"not-an-email","password":"supersecret","password_confirm":"supersecret","accepted_terms":true}`},
+		{"короткий пароль", `{"name":"R","company_name":"Acme","team_size":5,"contact":"@roman","email":"a@b.com","password":"short","password_confirm":"short","accepted_terms":true}`},
+		{"пароли не совпадают", `{"name":"R","company_name":"Acme","team_size":5,"contact":"@roman","email":"a@b.com","password":"supersecret","password_confirm":"other","accepted_terms":true}`},
+		{"условия не приняты", `{"name":"R","company_name":"Acme","team_size":5,"contact":"@roman","email":"a@b.com","password":"supersecret","password_confirm":"supersecret","accepted_terms":false}`},
+		{"team_size = 0", `{"name":"R","company_name":"Acme","team_size":0,"contact":"@roman","email":"a@b.com","password":"supersecret","password_confirm":"supersecret","accepted_terms":true}`},
 		{"контакт длиннее предела", `{"name":"R","company_name":"Acme","team_size":5,"contact":"` + strings.Repeat("a", 201) + `","email":"a@b.com","password":"supersecret","password_confirm":"supersecret","accepted_terms":true}`},
 		{"контакт с переводом строки", `{"name":"R","company_name":"Acme","team_size":5,"contact":"@roman\nBcc: victim@acme.com","email":"a@b.com","password":"supersecret","password_confirm":"supersecret","accepted_terms":true}`},
-		{"лишнее поле", `{"name":"R","company_name":"Acme","team_size":5,"email":"a@b.com","password":"supersecret","password_confirm":"supersecret","accepted_terms":true,"server_codes":["almaty"]}`},
+		{"контакта нет", `{"name":"R","company_name":"Acme","team_size":5,"email":"a@b.com","password":"supersecret","password_confirm":"supersecret","accepted_terms":true}`},
+		{"контакт из одних пробелов", `{"name":"R","company_name":"Acme","team_size":5,"contact":"   ","email":"a@b.com","password":"supersecret","password_confirm":"supersecret","accepted_terms":true}`},
+		{"лишнее поле", `{"name":"R","company_name":"Acme","team_size":5,"contact":"@roman","email":"a@b.com","password":"supersecret","password_confirm":"supersecret","accepted_terms":true,"server_codes":["almaty"]}`},
 		{"не json", `hello`},
 	}
 
