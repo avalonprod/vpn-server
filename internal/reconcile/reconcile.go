@@ -177,8 +177,16 @@ func (r *Reconciler) applyEntitlement(ctx context.Context, org *organization.Org
 	if err := r.users.MarkOrganizationDirty(ctx, org.ID, now); err != nil {
 		return err
 	}
-	if err := r.orgs.MarkEntitlementSynced(ctx, org.ID, current); err != nil {
+	stamped, err := r.orgs.MarkEntitlementSynced(ctx, org.ID, current)
+	if err != nil {
 		return err
+	}
+	if !stamped {
+		slog.Warn("organization access changed again while it was being sent out, "+
+			"the next pass will pick it up",
+			"organization_id", org.ID, "enabled", current.Enabled,
+			"traffic_limit", current.TrafficLimit)
+		return nil
 	}
 
 	slog.Info("organization access changed, members requeued",

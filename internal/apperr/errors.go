@@ -13,6 +13,7 @@ var (
 	ErrVerificationInvalid  = errors.New("confirmation code is invalid, expired or already used")
 	ErrRefreshInvalid       = errors.New("refresh token is invalid or expired")
 	ErrForbidden            = errors.New("not enough permissions")
+	ErrAccessExpired        = errors.New("this organization's subscription has ended: renew it to turn the VPN back on")
 	ErrEmailNotVerified     = errors.New("email is not verified, confirm it via the link we sent you")
 	ErrInviteInvalid        = errors.New("invite is invalid or expired")
 	ErrPasswordResetInvalid = errors.New("password reset link is invalid, expired or already used")

@@ -40,6 +40,10 @@ func (o *Organization) Entitlement(now time.Time) Entitlement {
 	}
 }
 
+func (o *Organization) Expired(now time.Time) bool {
+	return o.Status == StatusActive && !o.Active(now)
+}
+
 func (o *Organization) Active(now time.Time) bool {
 	if o.Status != StatusActive {
 		return false

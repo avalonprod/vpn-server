@@ -77,6 +77,7 @@ func (r Remnawave) Enabled() bool { return r.URL != "" }
 
 type Billing struct {
 	Interval time.Duration
+	Trial    time.Duration
 }
 
 type NowPayments struct {
@@ -221,6 +222,7 @@ func Load() (*Config, error) {
 		ProbeToken:       strings.TrimSpace(env("PROBE_TOKEN", "")),
 		Billing: Billing{
 			Interval: envDuration("BILLING_INTERVAL", time.Hour, fail),
+			Trial:    envDuration("TRIAL_PERIOD", 72*time.Hour, fail),
 		},
 		NowPayments: NowPayments{
 			URL:          strings.TrimRight(env("NOWPAYMENTS_URL", "https://api.nowpayments.io/v1"), "/"),

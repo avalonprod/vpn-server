@@ -860,7 +860,9 @@ func (s *Store) ClaimDirty(ctx context.Context) (*User, error) {
 }
 
 func (s *Store) MarkDirty(ctx context.Context, id string, now time.Time) error {
-	return s.patch(ctx, id, bson.M{"$set": bson.M{"dirty": true, "dirty_at": now}})
+	return s.patch(ctx, id, bson.M{"$set": bson.M{
+		"dirty": true, "dirty_at": now, "updated_at": now,
+	}})
 }
 
 func (s *Store) MarkDirtyAll(ctx context.Context, ids []string, now time.Time) error {
@@ -879,7 +881,7 @@ func (s *Store) MarkDirtyAll(ctx context.Context, ids []string, now time.Time) e
 
 	if _, err := s.users.UpdateMany(ctx,
 		bson.M{"_id": bson.M{"$in": parsed}},
-		bson.M{"$set": bson.M{"dirty": true, "dirty_at": now}}); err != nil {
+		bson.M{"$set": bson.M{"dirty": true, "dirty_at": now, "updated_at": now}}); err != nil {
 		return fmt.Errorf("user: mark dirty: %w", err)
 	}
 	return nil

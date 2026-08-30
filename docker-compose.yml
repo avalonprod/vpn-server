@@ -34,6 +34,7 @@ services:
       VERIFICATION_RESEND_COOLDOWN: ${VERIFICATION_RESEND_COOLDOWN:-2m}
       PASSWORD_RESET_TTL: ${PASSWORD_RESET_TTL:-30m}
       BILLING_INTERVAL: ${BILLING_INTERVAL:-1h}
+      TRIAL_PERIOD: ${TRIAL_PERIOD:-72h}
       # --- Приём криптовалюты (NOWPayments, только USDT TRC20) ---
       # Пустой ключ выключает приём оплаты: счета выставляются, но платить нечем.
       NOWPAYMENTS_API_KEY: ${NOWPAYMENTS_API_KEY:-}

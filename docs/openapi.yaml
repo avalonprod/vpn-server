@@ -553,7 +553,13 @@ paths:
           content:
             text/html:
               schema: { type: string }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "403":
+          description: >
+            Либо доступ организации кончился (`reason: subscription_expired`),
+            либо сотрудник заблокирован или удалён — тогда причина не называется.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404": { $ref: "#/components/responses/NotFound" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
         "503": { $ref: "#/components/responses/SubscriptionNotReady" }
@@ -615,7 +621,13 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Connection" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "403":
+          description: >
+            Либо доступ организации кончился (`reason: subscription_expired`),
+            либо сотрудник заблокирован или удалён — тогда причина не называется.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "503": { $ref: "#/components/responses/IntegrationDisabled" }
 
   /api/v1/me/sessions:
@@ -1768,6 +1780,22 @@ components:
       schema: { type: string, example: 6a6e485f826620294c3d52ca }
 
   responses:
+    SubscriptionExpired:
+      description: >
+        Оплаченный период организации кончился — VPN выключен у всех.
+        Панель при этом работает: вход и биллинг доступны.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Error"
+              - type: object
+                properties:
+                  reason: { type: string, enum: [subscription_expired] }
+          example:
+            error: "this organization's subscription has ended: renew it to turn the VPN back on"
+            reason: subscription_expired
+
     PaymentRequired:
       description: >
         Организация ни разу не оплачивала подписку, поэтому панель ей закрыта.
@@ -1993,6 +2021,16 @@ components:
             `PUT /billing/auto-renew`, и только когда карта уже привязана.
             Удаление последней карты выключает флаг.
         cancel_at_period_end: { type: boolean }
+        trialing:
+          type: boolean
+          description: Идёт ли сейчас бесплатный пробный период.
+        trial_ends_at:
+          type: string
+          format: date-time
+          description: >
+            Когда кончается (или кончился) пробный период. Поля нет — тариф ещё
+            не выбирали. Отметка ставится один раз и повторным выбором тарифа
+            не возобновляется.
         current_period_start: { type: string, format: date-time }
         current_period_end: { type: string, format: date-time }
         access_until:
@@ -2035,7 +2073,12 @@ components:
       properties:
         id: { type: string }
         provider: { type: string, example: nowpayments }
-        status: { type: string, enum: [succeeded, failed] }
+        status:
+          type: string
+          enum: [succeeded, refunded]
+          description: >
+            `refunded` — запись возврата. Сумма у неё положительная, но при подсчёте
+            уплаченного её надо **вычитать**, а не прибавлять: сервер считает так же.
         amount_cents: { type: integer, example: 4900 }
         currency: { type: string, example: USD }
         paid_at: { type: string, format: date-time }
@@ -2248,6 +2291,15 @@ components:
           description: |
             Люди, которых сверка пыталась завести и не смогла. Причина —
             в `sync_error`. Отметка снимается при первом успешном проходе.
+        access_active:
+          type: boolean
+          description: >
+            Действует ли доступ организации сейчас. `false` означает, что VPN
+            выключен у всех правомерно — подписка кончилась.
+        access_until:
+          type: string
+          format: date-time
+          description: До какого момента действует доступ организации.
         entitlement_synced:
           type: boolean
           description: |

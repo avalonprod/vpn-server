@@ -24,6 +24,7 @@ type subscriptionDoc struct {
 	AutoRenew      bool          `bson:"auto_renew"`
 
 	CancelAtPeriodEnd  bool       `bson:"cancel_at_period_end"`
+	TrialEndsAt        *time.Time `bson:"trial_ends_at,omitempty"`
 	CurrentPeriodStart *time.Time `bson:"current_period_start,omitempty"`
 	CurrentPeriodEnd   *time.Time `bson:"current_period_end,omitempty"`
 	AccessUntil        *time.Time `bson:"access_until,omitempty"`
@@ -48,6 +49,9 @@ func (d subscriptionDoc) toModel() *Subscription {
 	}
 	if d.CurrentPeriodStart != nil {
 		sub.CurrentPeriodStart = *d.CurrentPeriodStart
+	}
+	if d.TrialEndsAt != nil {
+		sub.TrialEndsAt = *d.TrialEndsAt
 	}
 	if d.CurrentPeriodEnd != nil {
 		sub.CurrentPeriodEnd = *d.CurrentPeriodEnd
@@ -340,6 +344,29 @@ func (s *Store) SetAutoRenew(ctx context.Context, orgID string, enabled bool, no
 	return d.toModel(), nil
 }
 
+func (s *Store) StartTrial(ctx context.Context, subID string, seats int,
+	trialEnd, now time.Time) (bool, error) {
+
+	parsed, err := storage.ObjectID(subID)
+	if err != nil {
+		return false, err
+	}
+
+	res, err := s.subscriptions.UpdateOne(ctx,
+		bson.M{"_id": parsed, "trial_ends_at": bson.M{"$exists": false}},
+		bson.M{"$set": bson.M{
+			"status":        string(StatusActive),
+			"seats":         seats,
+			"trial_ends_at": trialEnd,
+			"access_until":  trialEnd,
+			"updated_at":    now,
+		}})
+	if err != nil {
+		return false, fmt.Errorf("billing: start trial: %w", err)
+	}
+	return res.ModifiedCount > 0, nil
+}
+
 func (s *Store) Activate(ctx context.Context, subID, planID string, seats int,
 	periodStart, periodEnd, accessUntil, now time.Time) (bool, error) {
 
@@ -453,6 +480,24 @@ func (s *Store) transition(ctx context.Context, filter bson.M, update mongo.Pipe
 		}
 		moved = append(moved, *d.toModel())
 	}
+}
+
+func (s *Store) ListProjectable(ctx context.Context, after string, limit int) ([]Subscription, error) {
+	filter := bson.M{"access_until": bson.M{"$exists": true}}
+	if after != "" {
+		parsed, err := storage.ObjectID(after)
+		if err != nil {
+			return nil, err
+		}
+		filter["_id"] = bson.M{"$gt": parsed}
+	}
+
+	cur, err := s.subscriptions.Find(ctx, filter,
+		options.Find().SetSort(bson.D{{Key: "_id", Value: 1}}).SetLimit(int64(limit)))
+	if err != nil {
+		return nil, fmt.Errorf("billing: list projectable: %w", err)
+	}
+	return decodeSubscriptions(ctx, cur)
 }
 
 func (s *Store) ListRenewable(ctx context.Context, horizon time.Time) ([]Subscription, error) {
@@ -575,11 +620,17 @@ func (s *Store) RepriceInvoice(ctx context.Context, id string, cents int64,
 
 	res, err := s.invoices.UpdateOne(ctx,
 		bson.M{"_id": parsed, "status": string(InvoiceOpen), "applied_at": nil},
-		bson.M{"$set": bson.M{"amount_cents": cents, "currency": currency, "repriced_at": now}})
+		mongo.Pipeline{{{Key: "$set", Value: bson.M{
+			"previous_amount_cents": "$amount_cents",
+			"previous_currency":     "$currency",
+			"amount_cents":          cents,
+			"currency":              currency,
+			"repriced_at":           now,
+		}}}})
 	if err != nil {
 		return false, fmt.Errorf("billing: reprice invoice: %w", err)
 	}
-	return res.ModifiedCount > 0, nil
+	return res.MatchedCount > 0, nil
 }
 
 func (s *Store) MarkInvoicePaid(ctx context.Context, id string, now time.Time) (bool, error) {
@@ -611,7 +662,7 @@ func (s *Store) MarkInvoiceApplied(ctx context.Context, id string, now time.Time
 	return nil
 }
 
-func (s *Store) VoidOpenInvoices(ctx context.Context, subID string, now time.Time) ([]string, error) {
+func (s *Store) VoidOpenInvoices(ctx context.Context, subID string) ([]string, error) {
 	parsed, err := storage.ObjectID(subID)
 	if err != nil {
 		return nil, err
@@ -656,7 +707,7 @@ func (s *Store) ListOpenInvoices(ctx context.Context, limit int) ([]Invoice, err
 func (s *Store) ListVoidInvoices(ctx context.Context, limit int) ([]Invoice, error) {
 	cur, err := s.invoices.Find(ctx,
 		bson.M{"status": string(InvoiceVoid)},
-		options.Find().SetLimit(int64(limit)))
+		options.Find().SetSort(bson.D{{Key: "_id", Value: -1}}).SetLimit(int64(limit)))
 	if err != nil {
 		return nil, fmt.Errorf("billing: list void invoices: %w", err)
 	}
@@ -681,7 +732,7 @@ func (s *Store) EverPaidInvoice(ctx context.Context, orgID string) (bool, error)
 func (s *Store) ListPaidInvoices(ctx context.Context, limit int) ([]Invoice, error) {
 	cur, err := s.invoices.Find(ctx,
 		bson.M{"status": string(InvoicePaid)},
-		options.Find().SetLimit(int64(limit)))
+		options.Find().SetSort(bson.D{{Key: "_id", Value: -1}}).SetLimit(int64(limit)))
 	if err != nil {
 		return nil, fmt.Errorf("billing: list paid invoices: %w", err)
 	}
@@ -691,7 +742,7 @@ func (s *Store) ListPaidInvoices(ctx context.Context, limit int) ([]Invoice, err
 func (s *Store) ListUnappliedInvoices(ctx context.Context, limit int) ([]Invoice, error) {
 	cur, err := s.invoices.Find(ctx,
 		bson.M{"status": string(InvoicePaid), "applied_at": bson.M{"$exists": false}},
-		options.Find().SetLimit(int64(limit)))
+		options.Find().SetSort(bson.D{{Key: "_id", Value: 1}}).SetLimit(int64(limit)))
 	if err != nil {
 		return nil, fmt.Errorf("billing: list unapplied invoices: %w", err)
 	}
@@ -761,6 +812,23 @@ func (s *Store) UpsertPayment(ctx context.Context, p *Payment) (bool, error) {
 		return false, fmt.Errorf("billing: create payment: %w", err)
 	}
 
+	var existing paymentDoc
+	err = s.payments.FindOne(ctx, bson.M{
+		"provider":            p.Provider,
+		"provider_payment_id": p.ProviderPaymentID,
+	}).Decode(&existing)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("billing: read payment: %w", err)
+	}
+	if existing.InvoiceID != invoiceID {
+		return false, fmt.Errorf("billing: payment %s/%s belongs to invoice %s, not %s: %w",
+			p.Provider, p.ProviderPaymentID, existing.InvoiceID.Hex(), p.InvoiceID,
+			ErrPaymentOnAnotherInvoice)
+	}
+
 	res, err := s.payments.UpdateOne(ctx,
 		bson.M{
 			"provider":            p.Provider,
@@ -808,9 +876,15 @@ func (s *Store) PaidTotal(ctx context.Context, invoiceID string) (int64, error) 
 
 	var total int64
 	for i := range payments {
-		if payments[i].Status == PaymentSucceeded {
+		switch payments[i].Status {
+		case PaymentSucceeded:
 			total += payments[i].AmountCents
+		case PaymentRefunded:
+			total -= payments[i].AmountCents
 		}
+	}
+	if total < 0 {
+		total = 0
 	}
 	return total, nil
 }

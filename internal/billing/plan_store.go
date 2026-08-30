@@ -43,11 +43,30 @@ func (s *Store) Plan(ctx context.Context, id string) (Plan, error) {
 }
 
 func (s *Store) PlanIDsInUse(ctx context.Context) ([]string, error) {
-	values, err := s.subscriptions.Distinct(ctx, "plan_id", bson.M{
-		"status": bson.M{"$in": bson.A{
-			string(StatusPending), string(StatusActive), string(StatusPastDue),
-		}},
-	}).Raw()
+	live := bson.M{"status": bson.M{"$in": bson.A{
+		string(StatusPending), string(StatusActive), string(StatusPastDue),
+	}}}
+
+	var ids []string
+	seen := map[string]bool{}
+	for _, field := range []string{"plan_id", "next_plan_id"} {
+		found, err := s.distinctPlanIDs(ctx, field, live)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range found {
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+func (s *Store) distinctPlanIDs(ctx context.Context, field string, filter bson.M) ([]string, error) {
+	values, err := s.subscriptions.Distinct(ctx, field, filter).Raw()
 	if err != nil {
 		return nil, fmt.Errorf("billing: plans in use: %w", err)
 	}
@@ -59,7 +78,7 @@ func (s *Store) PlanIDsInUse(ctx context.Context) ([]string, error) {
 
 	ids := make([]string, 0, len(elements))
 	for _, value := range elements {
-		if id, ok := value.StringValueOK(); ok && id != "" {
+		if id, ok := value.StringValueOK(); ok {
 			ids = append(ids, id)
 		}
 	}

@@ -302,21 +302,22 @@ func (s *Store) EntitlementSynced(ctx context.Context, id string) (bool, error) 
 	return count == 0, nil
 }
 
-func (s *Store) MarkEntitlementSynced(ctx context.Context, id string, ent Entitlement) error {
+func (s *Store) MarkEntitlementSynced(ctx context.Context, id string, ent Entitlement) (bool, error) {
 	parsed, err := storage.ObjectID(id)
 	if err != nil {
-		return err
+		return false, err
 	}
 
-	if _, err := s.col.UpdateOne(ctx,
+	res, err := s.col.UpdateOne(ctx,
 		bson.M{"_id": parsed, "$expr": bson.M{"$and": entitlementMatches(ent)}},
 		bson.M{"$set": bson.M{"synced_entitlement": entitlement{
 			Enabled:      ent.Enabled,
 			TrafficLimit: ent.TrafficLimit,
-		}}}); err != nil {
-		return fmt.Errorf("organization: mark entitlement synced: %w", err)
+		}}})
+	if err != nil {
+		return false, fmt.Errorf("organization: mark entitlement synced: %w", err)
 	}
-	return nil
+	return res.MatchedCount > 0, nil
 }
 
 func (s *Store) ListActive(ctx context.Context) ([]Organization, error) {

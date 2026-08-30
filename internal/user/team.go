@@ -431,7 +431,11 @@ func (s *Service) accessibleFor(ctx context.Context, target *User) (*organizatio
 	if err != nil {
 		return nil, notFoundOr(err)
 	}
-	if !org.Active(time.Now().UTC()) {
+	now := time.Now().UTC()
+	if org.Expired(now) {
+		return nil, apperr.ErrAccessExpired
+	}
+	if !org.Active(now) {
 		return nil, apperr.ErrForbidden
 	}
 	if !target.Provisioned() {

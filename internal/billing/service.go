@@ -25,6 +25,7 @@ const (
 )
 
 type Config struct {
+	Trial           time.Duration
 	CallbackURL     string
 	ThreeDSURL      string
 	CardCurrency    string
@@ -40,6 +41,8 @@ type Service struct {
 	cards    cardpay.Provider
 	vault    *cardpay.Vault
 	cfg      Config
+
+	projectionCursor string
 }
 
 func NewService(store *Store, orgs *organization.Store, activityLog *activity.Service,
@@ -168,8 +171,22 @@ func (s *Service) Subscribe(ctx context.Context, orgID string, actor activity.Ac
 		return nil, nil, err
 	}
 
+	periodStart := now
+	trial, err := s.startTrial(ctx, sub, plan, now)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !trial.IsZero() {
+		periodStart = trial
+		sub, err = s.store.GetSubscriptionByID(ctx, sub.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
 	invoice, err := s.issueInvoice(ctx, sub, plan, inp.PaymentMethod,
-		now, addPeriod(now, plan.Interval), now.Add(initialDueWindow))
+		periodStart, addPeriod(periodStart, plan.Interval),
+		periodStart.Add(initialDueWindow))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -181,10 +198,35 @@ func (s *Service) Subscribe(ctx context.Context, orgID string, actor activity.Ac
 	return sub, invoice, nil
 }
 
+func (s *Service) startTrial(ctx context.Context, sub *Subscription, plan Plan,
+	now time.Time) (time.Time, error) {
+
+	if s.cfg.Trial <= 0 || sub.TrialUsed() {
+		return time.Time{}, nil
+	}
+
+	trialEnd := now.Add(s.cfg.Trial)
+	started, err := s.store.StartTrial(ctx, sub.ID, plan.Seats, trialEnd, now)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !started {
+		return time.Time{}, nil
+	}
+
+	if err := s.syncOrganization(ctx, sub.ID); err != nil {
+		return time.Time{}, err
+	}
+
+	slog.Info("trial started", "organization_id", sub.OrganizationID,
+		"subscription_id", sub.ID, "plan", plan.ID, "seats", plan.Seats, "trial_ends_at", trialEnd)
+	return trialEnd, nil
+}
+
 func (s *Service) subscriptionForRestart(ctx context.Context, orgID string, now time.Time) (*Subscription, error) {
 	sub, err := s.store.GetSubscription(ctx, orgID)
 	if err == nil {
-		if sub.Status == StatusActive || sub.Status == StatusPastDue {
+		if sub.Status.Live() {
 			return nil, apperr.ErrAlreadySubscribed
 		}
 		return sub, nil
@@ -316,7 +358,7 @@ func (s *Service) replaceOpenInvoice(ctx context.Context, subID string, now time
 }
 
 func (s *Service) voidInvoices(ctx context.Context, subID string, now time.Time) error {
-	voided, err := s.store.VoidOpenInvoices(ctx, subID, now)
+	voided, err := s.store.VoidOpenInvoices(ctx, subID)
 	if err != nil {
 		return err
 	}
@@ -483,7 +525,7 @@ func (s *Service) EverActivated(ctx context.Context, orgID string) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	if !sub.CurrentPeriodEnd.IsZero() || sub.Entitled(nowUTC()) {
+	if !sub.CurrentPeriodEnd.IsZero() || sub.TrialUsed() || sub.Entitled(nowUTC()) {
 		return true, nil
 	}
 	return s.store.EverPaidInvoice(ctx, orgID)
@@ -562,6 +604,39 @@ func (s *Service) ApplyPayment(ctx context.Context, ev PaymentEvent) error {
 	return s.settle(ctx, invoice.ID)
 }
 
+func (s *Service) recordRefund(ctx context.Context, provider, refundID, invoiceID,
+	orgID, currency string, cents int64) error {
+
+	if cents <= 0 || invoiceID == "" || refundID == "" {
+		return nil
+	}
+
+	now := nowUTC()
+	recorded, err := s.store.UpsertPayment(ctx, &Payment{
+		ID:                storage.NewID(),
+		InvoiceID:         invoiceID,
+		OrganizationID:    orgID,
+		Provider:          provider,
+		ProviderPaymentID: refundID,
+		Status:            PaymentRefunded,
+		AmountCents:       cents,
+		Currency:          currency,
+		CreatedAt:         now,
+		PaidAt:            &now,
+	})
+	if err != nil {
+		return err
+	}
+	if recorded {
+		slog.Error("money was refunded, the paid time is not taken away: decide by hand",
+			"invoice_id", invoiceID, "organization_id", orgID,
+			"refund_id", refundID, "amount_cents", cents, "currency", currency)
+	} else {
+		slog.Info("refund already recorded", "invoice_id", invoiceID, "refund_id", refundID)
+	}
+	return nil
+}
+
 func (s *Service) settle(ctx context.Context, invoiceID string) error {
 	invoice, err := s.store.GetInvoice(ctx, invoiceID)
 	if err != nil {
@@ -589,12 +664,6 @@ func (s *Service) settle(ctx context.Context, invoiceID string) error {
 		}
 		if paid {
 			slog.Info("invoice paid", "invoice_id", invoice.ID, "amount_cents", invoice.AmountCents)
-			if err := s.store.DeactivateCharges(ctx, []string{invoice.ID}, now); err != nil {
-				return err
-			}
-			if err := s.store.DeactivateCardCharges(ctx, []string{invoice.ID}, now); err != nil {
-				return err
-			}
 		}
 
 		invoice, err = s.store.GetInvoice(ctx, invoice.ID)
@@ -619,6 +688,13 @@ func (s *Service) settle(ctx context.Context, invoiceID string) error {
 
 	if invoice.Status != InvoicePaid {
 		return nil
+	}
+
+	if err := s.store.DeactivateCharges(ctx, []string{invoice.ID}, now); err != nil {
+		return err
+	}
+	if err := s.store.DeactivateCardCharges(ctx, []string{invoice.ID}, now); err != nil {
+		return err
 	}
 
 	total, err := s.store.PaidTotal(ctx, invoice.ID)
@@ -738,7 +814,8 @@ func (s *Service) invoiceForMethod(ctx context.Context, invoice *Invoice,
 
 	slog.Info("invoice repriced for another payment method",
 		"invoice_id", invoice.ID, "method", method,
-		"was", invoice.Currency, "now", currency, "amount_cents", cents)
+		"was_amount_cents", invoice.AmountCents, "was_currency", invoice.Currency,
+		"amount_cents", cents, "currency", currency)
 
 	fresh := *invoice
 	fresh.AmountCents = cents

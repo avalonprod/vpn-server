@@ -173,6 +173,7 @@ func Run() error {
 
 	billingService := billing.NewService(billingStore, organizations, activityService,
 		crypto, cards, vault, billing.Config{
+			Trial:           cfg.Billing.Trial,
 			CallbackURL:     cfg.PublicURL + api.CallbackPath,
 			ThreeDSURL:      cfg.PublicURL + api.ThreeDSPath,
 			CardCurrency:    cfg.CloudPayments.Currency,

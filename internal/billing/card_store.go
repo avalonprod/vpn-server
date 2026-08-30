@@ -485,6 +485,24 @@ type CardChargeUpdate struct {
 	Now           time.Time
 }
 
+func (s *Store) MarkCardChargeForReview(ctx context.Context, id, reason string, now time.Time) error {
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return err
+	}
+
+	if _, err := s.cardCharges.UpdateOne(ctx, bson.M{"_id": parsed}, bson.M{"$set": bson.M{
+		"needs_review":  true,
+		"review_reason": reason,
+		"active":        false,
+		"updated_at":    now,
+		"checked_at":    now,
+	}}); err != nil {
+		return fmt.Errorf("billing: mark card charge for review: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) SaveCardChargeUpdate(ctx context.Context, id string, upd CardChargeUpdate) error {
 	parsed, err := storage.ObjectID(id)
 	if err != nil {
@@ -571,20 +589,34 @@ func (s *Store) DeactivateCardCharges(ctx context.Context, invoiceIDs []string, 
 	return nil
 }
 
-func (s *Store) ListPollableCardCharges(ctx context.Context, bornAfter time.Time, limit int) ([]CardCharge, error) {
-	settled := bson.A{}
+func finalCardStatuses() bson.A {
+	final := bson.A{}
 	for _, status := range []cardpay.Status{
 		cardpay.StatusCompleted, cardpay.StatusCancelled, cardpay.StatusDeclined,
 	} {
-		settled = append(settled, string(status))
+		final = append(final, string(status))
 	}
+	return final
+}
 
+func cardCreditedNothing() bson.M {
+	return bson.M{
+		"status":        string(cardpay.StatusCompleted),
+		"invoice_id":    bson.M{"$type": "objectId"},
+		"applied_cents": bson.M{"$not": bson.M{"$gt": int64(0)}},
+	}
+}
+
+func (s *Store) ListPollableCardCharges(ctx context.Context, bornAfter time.Time, limit int) ([]CardCharge, error) {
 	cur, err := s.cardCharges.Find(ctx,
 		bson.M{
 			"transaction_id": bson.M{"$gt": int64(0)},
-			"status":         bson.M{"$nin": settled},
 			"needs_review":   bson.M{"$ne": true},
 			"created_at":     bson.M{"$gt": bornAfter},
+			"$or": bson.A{
+				bson.M{"status": bson.M{"$nin": finalCardStatuses()}},
+				cardCreditedNothing(),
+			},
 		},
 		options.Find().SetSort(bson.D{{Key: "checked_at", Value: 1}}).SetLimit(int64(limit)))
 	if err != nil {
@@ -658,19 +690,13 @@ func (s *Store) UnsettledCardCharges(ctx context.Context, invoiceID string) (int
 		return 0, err
 	}
 
-	final := bson.A{}
-	for _, status := range []cardpay.Status{
-		cardpay.StatusCompleted, cardpay.StatusCancelled, cardpay.StatusDeclined,
-	} {
-		final = append(final, string(status))
-	}
-
 	count, err := s.cardCharges.CountDocuments(ctx, bson.M{
 		"invoice_id": parsed,
 		"$or": bson.A{
 			bson.M{"active": true},
 			bson.M{"needs_review": true},
-			bson.M{"status": bson.M{"$nin": final}},
+			bson.M{"status": bson.M{"$nin": finalCardStatuses()}},
+			cardCreditedNothing(),
 		},
 	})
 	if err != nil {

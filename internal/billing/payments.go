@@ -337,9 +337,11 @@ func (s *Service) ApplyChargeUpdate(ctx context.Context, update *cryptopay.Charg
 		return nil
 	}
 	if update.Status == cryptopay.StatusRefunded && charge.AppliedCents > 0 {
-		slog.Error("crypto payment was refunded after it had been credited, the subscription is still on",
-			"charge_id", charge.ID, "invoice_id", charge.InvoiceID,
-			"organization_id", charge.OrganizationID, "credited_cents", charge.AppliedCents)
+		refundID := "refund-" + charge.ProviderPaymentID
+		if err := s.recordRefund(ctx, ProviderNowPayments, refundID, charge.InvoiceID,
+			charge.OrganizationID, charge.PriceCurrency, charge.AppliedCents); err != nil {
+			return err
+		}
 	}
 	return s.creditCharge(ctx, charge, update)
 }
@@ -366,12 +368,25 @@ func (s *Service) creditCharge(ctx context.Context, charge *Charge, update *cryp
 		AmountCents:       credit,
 		Currency:          charge.PriceCurrency,
 	}); err != nil {
-		return err
+		return s.parkForeignPayment(ctx, charge.ID, charge.InvoiceID, err)
 	}
 
 	slog.Info("crypto payment credited", "charge_id", charge.ID, "invoice_id", charge.InvoiceID,
 		"status", update.Status, "credited_cents", credit, "actually_paid", update.ActuallyPaid)
 	return s.store.SetChargeApplied(ctx, charge.ID, credit)
+}
+
+func (s *Service) parkForeignPayment(ctx context.Context, chargeID, invoiceID string, cause error) error {
+	if !errors.Is(cause, ErrPaymentOnAnotherInvoice) {
+		return cause
+	}
+
+	slog.Error("the provider reports a payment we already know under another invoice, "+
+		"nothing was credited: sort it out by hand",
+		"charge_id", chargeID, "invoice_id", invoiceID, "error", cause)
+
+	return s.store.MarkChargeForReview(ctx, chargeID,
+		"this payment is already known under another invoice", nowUTC())
 }
 
 func (s *Service) settleReviewedCharges(ctx context.Context) error {

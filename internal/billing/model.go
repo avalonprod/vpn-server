@@ -1,6 +1,9 @@
 package billing
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
 type PaymentMethod string
 
@@ -61,6 +64,14 @@ const (
 	StatusExpired  SubscriptionStatus = "expired"
 )
 
+func (s SubscriptionStatus) Live() bool { return s == StatusActive || s == StatusPastDue }
+
+func (s *Subscription) TrialUsed() bool { return !s.TrialEndsAt.IsZero() }
+
+func (s *Subscription) Trialing(now time.Time) bool {
+	return s.CurrentPeriodEnd.IsZero() && now.Before(s.TrialEndsAt)
+}
+
 type Subscription struct {
 	ID             string
 	OrganizationID string
@@ -72,6 +83,7 @@ type Subscription struct {
 	AutoRenew      bool
 
 	CancelAtPeriodEnd  bool
+	TrialEndsAt        time.Time
 	CurrentPeriodStart time.Time
 	CurrentPeriodEnd   time.Time
 	AccessUntil        time.Time
@@ -81,7 +93,7 @@ type Subscription struct {
 }
 
 func (s *Subscription) Entitled(now time.Time) bool {
-	if s.Status != StatusActive && s.Status != StatusPastDue {
+	if !s.Status.Live() {
 		return false
 	}
 	return now.Before(s.AccessUntil)
@@ -114,10 +126,23 @@ type Invoice struct {
 	AppliedAt *time.Time
 }
 
+func (i *Invoice) PaidButNotApplied(now time.Time, grace time.Duration) bool {
+	if i.Status != InvoicePaid || i.AppliedAt != nil {
+		return false
+	}
+	if i.PaidAt == nil {
+		return true
+	}
+	return now.Sub(*i.PaidAt) > grace
+}
+
+var ErrPaymentOnAnotherInvoice = errors.New("billing: payment belongs to another invoice")
+
 type PaymentStatus string
 
 const (
 	PaymentSucceeded PaymentStatus = "succeeded"
+	PaymentRefunded  PaymentStatus = "refunded"
 )
 
 type Payment struct {
@@ -142,6 +167,8 @@ type SubscriptionResponse struct {
 	Status             SubscriptionStatus `json:"status"`
 	AutoRenew          bool               `json:"auto_renew"`
 	CancelAtPeriodEnd  bool               `json:"cancel_at_period_end"`
+	Trialing           bool               `json:"trialing"`
+	TrialEndsAt        *time.Time         `json:"trial_ends_at,omitempty"`
 	CurrentPeriodStart *time.Time         `json:"current_period_start,omitempty"`
 	CurrentPeriodEnd   *time.Time         `json:"current_period_end,omitempty"`
 	AccessUntil        *time.Time         `json:"access_until,omitempty"`
@@ -157,7 +184,12 @@ func (s *Subscription) Response() SubscriptionResponse {
 		Status:            s.Status,
 		AutoRenew:         s.AutoRenew,
 		CancelAtPeriodEnd: s.CancelAtPeriodEnd,
+		Trialing:          s.Trialing(time.Now().UTC()),
 		CreatedAt:         s.CreatedAt,
+	}
+	if s.TrialUsed() {
+		ends := s.TrialEndsAt
+		res.TrialEndsAt = &ends
 	}
 	if !s.CurrentPeriodStart.IsZero() {
 		start, end, access := s.CurrentPeriodStart, s.CurrentPeriodEnd, s.AccessUntil

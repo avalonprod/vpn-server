@@ -42,6 +42,7 @@ services:
       PASSWORD_RESET_TTL: ${PASSWORD_RESET_TTL:-30m}
       # Явный список источников обязателен: в проде значения по умолчанию нет.
       BILLING_INTERVAL: ${BILLING_INTERVAL:-1h}
+      TRIAL_PERIOD: ${TRIAL_PERIOD:-72h}
       # --- Приём криптовалюты (NOWPayments, только USDT TRC20) ---
       # Пустой ключ выключает приём оплаты: счета выставляются, но платить нечем.
       NOWPAYMENTS_API_KEY: ${NOWPAYMENTS_API_KEY:-}

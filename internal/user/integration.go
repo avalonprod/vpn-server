@@ -20,7 +20,9 @@ type IntegrationStatus struct {
 	MembersFailed      int64 `json:"members_failed"`
 	WelcomePending     int64 `json:"welcome_pending"`
 
-	EntitlementSynced bool `json:"entitlement_synced"`
+	EntitlementSynced bool       `json:"entitlement_synced"`
+	AccessActive      bool       `json:"access_active"`
+	AccessUntil       *time.Time `json:"access_until,omitempty"`
 
 	SyncError string `json:"sync_error,omitempty"`
 
@@ -28,14 +30,17 @@ type IntegrationStatus struct {
 }
 
 func (s *Service) IntegrationStatus(ctx context.Context, orgID string) (IntegrationStatus, error) {
-	if _, err := s.organizations.GetByID(ctx, orgID); err != nil {
+	org, err := s.organizations.GetByID(ctx, orgID)
+	if err != nil {
 		return IntegrationStatus{}, notFoundOr(err)
 	}
 
 	status := IntegrationStatus{
-		Enabled:     s.provider != nil,
-		Squad:       s.cfg.Squad,
-		InboundTags: []string{},
+		Enabled:      s.provider != nil,
+		Squad:        s.cfg.Squad,
+		InboundTags:  []string{},
+		AccessActive: org.Active(time.Now().UTC()),
+		AccessUntil:  org.ExpiresAt,
 	}
 
 	total, provisioned, err := s.store.CountProvisioned(ctx, orgID)
@@ -104,6 +109,8 @@ func hintFor(s IntegrationStatus) string {
 		return "сквад из REMNAWAVE_SQUAD не найден в панели: " + s.Error
 	case len(s.InboundTags) == 0:
 		return "в панели нет ни одного инбаунда: заведите их в профилях конфигурации Remnawave"
+	case !s.AccessActive:
+		return "доступ организации кончился: VPN выключен у всех до продления подписки"
 	case s.MembersFailed > 0:
 		return "сверка не может завести часть людей в панели: " + s.SyncError
 	case !s.EntitlementSynced:

@@ -295,7 +295,14 @@ func (s *Service) creditCardTransaction(ctx context.Context, charge *CardCharge,
 		AmountCents:       charge.AmountCents,
 		Currency:          charge.Currency,
 	}); err != nil {
-		return err
+		if !errors.Is(err, ErrPaymentOnAnotherInvoice) {
+			return err
+		}
+		slog.Error("the provider reports a card payment we already know under another invoice, "+
+			"nothing was credited: sort it out by hand",
+			"charge_id", charge.ID, "invoice_id", charge.InvoiceID, "error", err)
+		return s.store.MarkCardChargeForReview(ctx, charge.ID,
+			"this payment is already known under another invoice", now)
 	}
 
 	slog.Info("card payment credited", "charge_id", charge.ID, "invoice_id", charge.InvoiceID,
@@ -548,6 +555,23 @@ func (s *Service) refundNotification(ctx context.Context, note *cardpay.Notifica
 	}
 	if err != nil {
 		return err
+	}
+
+	if charge.AppliedCents > 0 {
+		cents, err := centsOf(note.Amount)
+		if err != nil {
+			slog.Error("a refund arrived with an amount we cannot read, nothing was subtracted",
+				"charge_id", charge.ID, "amount", note.Amount, "error", err)
+		} else {
+			if cents > charge.AppliedCents {
+				cents = charge.AppliedCents
+			}
+			refundID := "refund-" + strconv.FormatInt(note.TransactionID, 10)
+			if err := s.recordRefund(ctx, ProviderCloudPayments, refundID, charge.InvoiceID,
+				charge.OrganizationID, charge.Currency, cents); err != nil {
+				return err
+			}
+		}
 	}
 
 	slog.Error("card payment was refunded, the subscription is still on: decide by hand",
@@ -873,7 +897,7 @@ func (s *Service) autoRenew(ctx context.Context, invoice *Invoice) error {
 	switch {
 	case sub.CancelAtPeriodEnd:
 		return nil
-	case sub.Status != StatusActive && sub.Status != StatusPastDue:
+	case !sub.Status.Live():
 		return nil
 	case !invoice.PeriodStart.Equal(sub.CurrentPeriodEnd):
 		return nil

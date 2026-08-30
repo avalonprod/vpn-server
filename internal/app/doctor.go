@@ -193,7 +193,7 @@ func Doctor(ctx context.Context, out io.Writer) error {
 
 	p("")
 	p("=== Деньги без услуги ===")
-	reportStrandedMoney(ctx, p, billing.NewStore(db))
+	reportStrandedMoney(ctx, p, billing.NewStore(db), cfg.Billing.Interval)
 
 	p("")
 	p("=== Организации и сотрудники ===")
@@ -235,6 +235,7 @@ func Doctor(ctx context.Context, out io.Writer) error {
 		p("  %s (%s)", org.Name, org.Slug)
 		p("    статус            %s", org.Status)
 		p("    подписка          %s", subscriptionLine(ctx, subscriptions, org.ID))
+		p("    доступ до         %s", expiryOf(org))
 		p("    места             %d/%d", org.SeatsUsed, org.SeatsLimit)
 		p("    люди              %d, заведено в панели %d", total, provisioned)
 		if failed > 0 {
@@ -283,6 +284,9 @@ func diagnose(org *organization.Organization, provider vpn.Provider,
 		return "интеграция выключена, доступ не выдаётся"
 	case org.Status != organization.StatusActive:
 		return "организация не активна: все её пользователи выключены"
+	case !org.Active(time.Now().UTC()):
+		return fmt.Sprintf("доступ организации кончился %s: VPN выключен у всех до продления",
+			expiryOf(org))
 	case total == 0:
 		return "людей нет"
 	case failed > 0:
@@ -531,14 +535,38 @@ func reportPlansBelowMinimum(ctx context.Context, p func(string, ...any),
 	}
 }
 
-func reportStrandedMoney(ctx context.Context, p func(string, ...any), store *billing.Store) {
-	invoices, err := store.ListVoidInvoices(ctx, 500)
+func reportStrandedMoney(ctx context.Context, p func(string, ...any),
+	store *billing.Store, interval time.Duration) {
+
+	const limit = 500
+
+	if interval <= 0 {
+		interval = time.Hour
+	}
+	grace := 2 * interval
+	now := time.Now().UTC()
+	stranded := 0
+
+	unapplied, err := store.ListUnappliedInvoices(ctx, limit)
 	if err != nil {
 		p("  ОШИБКА: %v", err)
 		return
 	}
+	for i := range unapplied {
+		if !unapplied[i].PaidButNotApplied(now, grace) {
+			continue
+		}
+		stranded++
+		p("  ОПЛАЧЕН, НО НЕ ПРИМЕНЁН счёт %s (организация %s): %d центов %s получено, "+
+			"подписка не активирована — смотрите раздел «Тарифы» и лог биллинга",
+			unapplied[i].ID, unapplied[i].OrganizationID,
+			unapplied[i].AmountCents, unapplied[i].Currency)
+	}
+	if len(unapplied) == limit {
+		p("  неприменённых счетов больше %d — смотрели только самые старые", limit)
+	}
 
-	overpaid, err := store.ListPaidInvoices(ctx, 500)
+	overpaid, err := store.ListPaidInvoices(ctx, limit)
 	if err != nil {
 		p("  ОШИБКА: %v", err)
 		return
@@ -549,13 +577,22 @@ func reportStrandedMoney(ctx context.Context, p func(string, ...any), store *bil
 			p("  ОШИБКА: %v", err)
 			return
 		}
-		if paid > overpaid[i].AmountCents {
-			p("  ПЕРЕПЛАТА по счёту %s (%s): получено %d центов вместо %d — нужен возврат",
-				overpaid[i].ID, overpaid[i].OrganizationID, paid, overpaid[i].AmountCents)
+		if paid <= overpaid[i].AmountCents {
+			continue
 		}
+		stranded++
+		p("  ПЕРЕПЛАТА по счёту %s (%s): получено %d центов вместо %d — нужен возврат",
+			overpaid[i].ID, overpaid[i].OrganizationID, paid, overpaid[i].AmountCents)
+	}
+	if len(overpaid) == limit {
+		p("  оплаченных счетов больше %d — смотрели только самые свежие", limit)
 	}
 
-	stranded := 0
+	invoices, err := store.ListVoidInvoices(ctx, limit)
+	if err != nil {
+		p("  ОШИБКА: %v", err)
+		return
+	}
 	for i := range invoices {
 		paid, err := store.PaidTotal(ctx, invoices[i].ID)
 		if err != nil {
@@ -569,6 +606,10 @@ func reportStrandedMoney(ctx context.Context, p func(string, ...any), store *bil
 		p("  счёт %s: получено %d центов по погашенному счёту — нужен возврат (организация %s)",
 			invoices[i].ID, paid, invoices[i].OrganizationID)
 	}
+	if len(invoices) == limit {
+		p("  погашенных счетов больше %d — смотрели только самые свежие", limit)
+	}
+
 	if stranded == 0 {
 		p("  нет: все полученные деньги учтены")
 	}
@@ -581,6 +622,11 @@ func subscriptionLine(ctx context.Context, store *billing.Store, orgID string) s
 	}
 
 	line := fmt.Sprintf("%s %s, метод %s", sub.PlanID, sub.Status, sub.PaymentMethod)
+	if sub.Trialing(time.Now().UTC()) {
+		line += fmt.Sprintf(", ПРОБНЫЙ до %s", sub.TrialEndsAt.Format("2006-01-02 15:04"))
+	} else if sub.TrialUsed() && sub.CurrentPeriodEnd.IsZero() {
+		line += ", пробный кончился, ни одной оплаты не было"
+	}
 	if !sub.AccessUntil.IsZero() {
 		line += fmt.Sprintf(", доступ до %s", sub.AccessUntil.Format("2006-01-02 15:04"))
 	}
@@ -626,4 +672,11 @@ func planPrices(plan *billing.Plan) string {
 		return "цен нет"
 	}
 	return strings.Join(parts, ", ")
+}
+
+func expiryOf(org *organization.Organization) string {
+	if org.ExpiresAt == nil {
+		return "БЕССРОЧНО (expires_at не задан — подписка организацию не ограничивает)"
+	}
+	return org.ExpiresAt.Format("2006-01-02 15:04")
 }

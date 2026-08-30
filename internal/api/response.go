@@ -78,6 +78,11 @@ func writeError(w http.ResponseWriter, err error) {
 		})
 	case errors.Is(err, apperr.ErrAlreadySubscribed):
 		writeJSON(w, http.StatusConflict, errorResponse{Error: apperr.ErrAlreadySubscribed.Error()})
+	case errors.Is(err, apperr.ErrAccessExpired):
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"error":  apperr.ErrAccessExpired.Error(),
+			"reason": "subscription_expired",
+		})
 	case errors.Is(err, apperr.ErrForbidden):
 		writeJSON(w, http.StatusForbidden, errorResponse{Error: apperr.ErrForbidden.Error()})
 	case errors.Is(err, apperr.ErrEmailNotVerified):

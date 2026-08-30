@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/storage"
 )
 
@@ -48,6 +49,15 @@ func (s *Service) RunOnce(ctx context.Context) error {
 	if err := s.applyUnappliedInvoices(ctx); err != nil {
 		failures = append(failures, err)
 	}
+	if err := s.finishCancellations(ctx); err != nil {
+		failures = append(failures, err)
+	}
+	if err := s.markOverdue(ctx); err != nil {
+		failures = append(failures, err)
+	}
+	if err := s.expireOverdue(ctx); err != nil {
+		failures = append(failures, err)
+	}
 	if err := s.voidStaleInvoices(ctx); err != nil {
 		failures = append(failures, err)
 	}
@@ -57,13 +67,7 @@ func (s *Service) RunOnce(ctx context.Context) error {
 	if err := s.chargeAutoRenewals(ctx); err != nil {
 		failures = append(failures, err)
 	}
-	if err := s.finishCancellations(ctx); err != nil {
-		failures = append(failures, err)
-	}
-	if err := s.markOverdue(ctx); err != nil {
-		failures = append(failures, err)
-	}
-	if err := s.expireOverdue(ctx); err != nil {
+	if err := s.resyncOrganizations(ctx); err != nil {
 		failures = append(failures, err)
 	}
 	return errors.Join(failures...)
@@ -217,6 +221,57 @@ func (s *Service) finishCancellations(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
+func (s *Service) resyncOrganizations(ctx context.Context) error {
+	subs, err := s.store.ListProjectable(ctx, s.projectionCursor, repairBatch)
+	if err != nil {
+		return err
+	}
+	if len(subs) < repairBatch {
+		s.projectionCursor = ""
+	} else {
+		s.projectionCursor = subs[len(subs)-1].ID
+	}
+
+	var failures []error
+	for i := range subs {
+		sub := &subs[i]
+
+		org, err := s.orgs.GetByID(ctx, sub.OrganizationID)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("subscription %s: %w", sub.ID, err))
+			continue
+		}
+		seats, err := s.seatsFor(ctx, sub.PlanID, sub.Seats)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("subscription %s: %w", sub.ID, err))
+			continue
+		}
+		if projectionMatches(org, sub, seats) {
+			continue
+		}
+
+		slog.Warn("organization access does not match its subscription, resending",
+			"organization_id", sub.OrganizationID, "subscription_id", sub.ID,
+			"organization_expires_at", org.ExpiresAt, "subscription_access_until", sub.AccessUntil,
+			"organization_seats", org.SeatsLimit, "subscription_seats", seats)
+
+		if err := s.syncOrganization(ctx, sub.ID); err != nil {
+			failures = append(failures, fmt.Errorf("subscription %s: %w", sub.ID, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func projectionMatches(org *organization.Organization, sub *Subscription, seats int) bool {
+	if sub.AccessUntil.IsZero() {
+		return true
+	}
+	if org.ExpiresAt == nil || !org.ExpiresAt.Equal(sub.AccessUntil) {
+		return false
+	}
+	return org.SeatsLimit == seats
+}
+
 func (s *Service) markOverdue(ctx context.Context) error {
 	moved, err := s.store.MarkPastDue(ctx, nowUTC())
 	if err != nil {
@@ -236,6 +291,11 @@ func (s *Service) expireOverdue(ctx context.Context) error {
 
 	var failures []error
 	for i := range moved {
+		if moved[i].CurrentPeriodEnd.IsZero() {
+			slog.Info("trial is over, the invoice is left standing so it can still be paid",
+				"organization_id", moved[i].OrganizationID, "subscription_id", moved[i].ID)
+			continue
+		}
 		if err := s.abandonInvoices(ctx, moved[i].ID, nowUTC()); err != nil {
 			failures = append(failures, err)
 		}

@@ -229,8 +229,12 @@ func TestLostClaimIsRecoveredByStalePass(t *testing.T) {
 	if err := r.users.MarkOrganizationDirty(ctx, r.org.ID, time.Now().UTC()); err != nil {
 		t.Fatalf("mark dirty: %v", err)
 	}
-	if err := r.orgs.MarkEntitlementSynced(ctx, r.org.ID, entitlementOf(t, r)); err != nil {
+	stamped, err := r.orgs.MarkEntitlementSynced(ctx, r.org.ID, entitlementOf(t, r))
+	if err != nil {
 		t.Fatalf("mark synced: %v", err)
+	}
+	if !stamped {
+		t.Fatal("снимок обязан записаться: права между выборкой и записью не менялись")
 	}
 	if _, err := r.users.ClaimDirty(ctx); err != nil {
 		t.Fatalf("claim: %v", err)
@@ -287,8 +291,13 @@ func TestEntitlementSyncIgnoresValueChangedMeanwhile(t *testing.T) {
 		10, time.Now().UTC().Add(-time.Hour), time.Now().UTC()); err != nil {
 		t.Fatalf("set entitlement: %v", err)
 	}
-	if err := r.orgs.MarkEntitlementSynced(ctx, r.org.ID, stale); err != nil {
+	stamped, err := r.orgs.MarkEntitlementSynced(ctx, r.org.ID, stale)
+	if err != nil {
 		t.Fatalf("mark synced: %v", err)
+	}
+	if stamped {
+		t.Fatal("права изменились между выборкой и записью — снимок писать нельзя, " +
+			"и об этом обязан сказать возвращаемый признак")
 	}
 
 	if err := r.reconciler.RunOnce(ctx); err != nil {
