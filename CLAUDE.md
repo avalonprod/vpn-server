@@ -315,6 +315,23 @@ MongoDB означают, что позиция потеряна безвозв�
 `CheckCatalog` печатает ERROR по каждому тарифу, на который есть подписки,
 но которого нет в каталоге, а проход возвращает ошибку.
 
+**Заявка на тариф «30+» — запись в базе, а не письмо и не подписка.**
+`POST /billing/plan-request` кладёт документ в `plan_requests` со статусом
+`new`; тела у запроса нет намеренно — человек ничего не пишет, он выбирает
+«30+» и нажимает «Отправить». Название организации, `team_size` из анкеты
+и контакты владельца копируются в заявку значением: она читается сама по себе,
+как запись журнала, и переживает удаление того, кто её отправил.
+
+Повтор держит **частичный уникальный индекс** `organization_id` при
+`status: new`, а не проверка в коде: одна кнопка, нажатая дважды или из двух
+вкладок сразу, обязана дать одну заявку. Ветка `ErrDuplicate` не ошибка,
+а нормальный исход гонки — она перечитывает открытую заявку и возвращает её
+с кодом 200; 201 отдаётся только когда запись действительно создана. Ручек
+чтения, правки и удаления заявок нет по той же причине, что и у журнала:
+разбирает их человек в MongoDB, ставя `status: done`, после чего клиент
+может попросить снова. Открытая заявка видна клиенту в `GET /billing`
+(`plan_request`) и оператору в `api -doctor`.
+
 **Оплата счёта — единственное событие, которое активирует и продлевает
 подписку.** Хендлеры и будущие вебхуки не трогают `subscriptions` напрямую:
 всё сходится в `billing.Service.ApplyPayment` → `settle`. Не добавляйте второй
@@ -1266,9 +1283,9 @@ JavaScript, поэтому экранируется `template.JSEscapeString`. �
 опций индекса не роняет приложение на проде.
 
 Коллекции: `users`, `sessions`, `organizations`, `verifications`, `invites`,
-`password_resets`, `servers`, `plans`, `subscriptions`, `invoices`, `payments`,
-`charges`, `cards`, `card_charges`, `activity_logs`, `usage_samples`,
-`sync_state`.
+`password_resets`, `servers`, `plans`, `plan_requests`, `subscriptions`,
+`invoices`, `payments`, `charges`, `cards`, `card_charges`, `activity_logs`,
+`usage_samples`, `sync_state`.
 TTL стоит на `sessions`, `verifications`, `invites`, `password_resets`
 (по `expires_at`), на `activity_logs` (по `created_at`) и на `usage_samples`
 (time series, `USAGE_SAMPLE_TTL`).

@@ -1048,6 +1048,49 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
 
+  /api/v1/billing/plan-request:
+    post:
+      tags: [billing]
+      summary: Заявка на индивидуальный тариф
+      description: |
+        **Только владелец.** Кнопка «Отправить» под вариантом «30+»: команда
+        больше самого крупного тарифа в каталоге, и цену для неё называет
+        человек. Тела у запроса нет — сообщения владелец не пишет, отправлен
+        сам факт обращения. Заявка ложится в коллекцию `plan_requests`
+        со статусом `new`, вместе с названием организации, размером команды
+        из анкеты регистрации и контактами владельца — по ним с ним
+        и связываются.
+
+        Пока заявку не разобрали, ручка идемпотентна: повторное нажатие
+        возвращает ту же заявку с кодом 200, а не заводит вторую. Новая
+        заявка создаётся, когда прежнюю закрыли (`status: done`).
+        Разбирает оператор в MongoDB — ручек чтения и правки заявок нет
+        намеренно, как и у журнала.
+
+        Та же заявка видна в `GET /billing` в поле `plan_request`, так что
+        после перезагрузки страницы кнопку можно показать уже нажатой.
+      responses:
+        "200":
+          description: Заявка уже была отправлена и ещё не разобрана
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plan_request: { $ref: "#/components/schemas/PlanRequest" }
+        "201":
+          description: Заявка принята
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plan_request: { $ref: "#/components/schemas/PlanRequest" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
   /api/v1/billing/plan:
     put:
       tags: [billing]
@@ -2138,6 +2181,7 @@ components:
           description: Действует ли доступ по подписке прямо сейчас.
         subscription: { $ref: "#/components/schemas/Subscription" }
         plan: { $ref: "#/components/schemas/Plan" }
+        plan_request: { $ref: "#/components/schemas/PlanRequest" }
         open_invoice: { $ref: "#/components/schemas/Invoice" }
         payment: { $ref: "#/components/schemas/CryptoPayment" }
         card_payment: { $ref: "#/components/schemas/CardPayment" }
@@ -2171,6 +2215,24 @@ components:
                   фронтенд передаёт в `checkout.js`. Значение публичное
                   по замыслу; отдаётся здесь, чтобы включение карт не требовало
                   пересборки фронтенда.
+
+    PlanRequest:
+      type: object
+      description: |
+        Заявка на индивидуальный тариф. Отдаётся только пока она открыта:
+        когда оператор её закрыл, поле `plan_request` в `GET /billing` снова
+        пустое, а кнопка «Отправить» снова доступна. Контакты и название
+        организации наружу не уходят — они уже известны тому, кто их прислал.
+      properties:
+        id: { type: string }
+        status:
+          type: string
+          enum: [new]
+          description: У открытой заявки всегда `new`.
+        created_at:
+          type: string
+          format: date-time
+          description: Когда заявку отправили.
 
     Card:
       type: object

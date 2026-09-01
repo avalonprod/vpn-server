@@ -48,17 +48,27 @@ func (a *API) getBilling(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	planRequest, err := a.billing.OpenPlanRequest(r.Context(), account.OrganizationID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+
 	res := map[string]any{
 		"required":        true,
 		"activated":       activated,
 		"entitled":        false,
 		"subscription":    nil,
 		"plan":            nil,
+		"plan_request":    nil,
 		"open_invoice":    nil,
 		"payment":         nil,
 		"card_payment":    nil,
 		"payment_methods": a.billing.Methods(),
 		"cards":           cardResponses(cards),
+	}
+	if planRequest != nil {
+		res["plan_request"] = planRequest.Response()
 	}
 	if sub != nil {
 		res["entitled"] = sub.Entitled(time.Now().UTC())
@@ -196,6 +206,35 @@ func (a *API) getInvoicePayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (a *API) requestPlan(w http.ResponseWriter, r *http.Request) {
+	account, ok := a.billingOwner(w, r)
+	if !ok {
+		return
+	}
+	if err := decodeOptionalJSON(r, &struct{}{}); err != nil {
+		writeError(w, err)
+		return
+	}
+
+	request, created, err := a.billing.RequestPlan(r.Context(), account.OrganizationID,
+		billing.Requester{
+			ID:      account.ID,
+			Name:    account.Name,
+			Email:   account.Email,
+			Contact: account.Contact,
+		})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, map[string]any{"plan_request": request.Response()})
 }
 
 func (a *API) createSubscription(w http.ResponseWriter, r *http.Request) {

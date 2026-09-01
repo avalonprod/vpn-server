@@ -184,6 +184,10 @@ func Doctor(ctx context.Context, out io.Writer) error {
 	reportPlans(ctx, p, billing.NewStore(db))
 
 	p("")
+	p("=== Заявки на тариф ===")
+	reportPlanRequests(ctx, p, billing.NewStore(db))
+
+	p("")
 	p("=== Криптоплатежи ===")
 	reportCrypto(ctx, p, cfg, billing.NewStore(db))
 
@@ -506,6 +510,36 @@ func reportPlans(ctx context.Context, p func(string, ...any), store *billing.Sto
 			p("  ТАРИФА %s НЕТ В КАТАЛОГЕ, а подписки на него есть:", id)
 			p("      счета продления по ним не выставляются")
 		}
+	}
+}
+
+func reportPlanRequests(ctx context.Context, p func(string, ...any), store *billing.Store) {
+	const limit = 200
+
+	requests, err := store.ListOpenPlanRequests(ctx, limit)
+	if err != nil {
+		p("  ОШИБКА: %v", err)
+		return
+	}
+	if len(requests) == 0 {
+		p("  неразобранных заявок нет")
+		return
+	}
+
+	for i := range requests {
+		request := &requests[i]
+
+		p("  %-24s команда %-6d %s назад", request.OrganizationName, request.TeamSize,
+			time.Since(request.CreatedAt).Truncate(time.Second))
+		p("      кто просит       %s <%s>", request.Requester.Name, request.Requester.Email)
+		if request.Requester.Contact != "" {
+			p("      контакт          %s", request.Requester.Contact)
+		}
+		p("      закрыть          db.plan_requests.updateOne({_id: ObjectId(%q)}, "+
+			"{$set: {status: %q}})", request.ID, string(billing.PlanRequestDone))
+	}
+	if len(requests) == limit {
+		p("  заявок больше %d — показаны самые старые", limit)
 	}
 }
 

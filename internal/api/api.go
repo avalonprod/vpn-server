@@ -149,6 +149,7 @@ func (a *API) Router() http.Handler {
 				r.Post("/invoices/{id}/payment",
 					a.limit("billing-payment", limitBilling, a.createInvoicePayment))
 				r.Post("/subscription", a.limit("billing", limitBilling, a.createSubscription))
+				r.Post("/plan-request", a.limit("billing", limitBilling, a.requestPlan))
 				r.Put("/plan", a.limit("billing", limitBilling, a.changePlan))
 				r.Post("/cancel", a.limit("billing", limitBilling, a.cancelSubscription))
 				r.Post("/resume", a.limit("billing", limitBilling, a.resumeSubscription))

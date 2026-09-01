@@ -258,11 +258,7 @@ func TestArchivedPlanIsHiddenButKeepsRenewing(t *testing.T) {
 		}
 	}
 
-	sub, _, err := r.service.Overview(ctx, r.org.ID)
-	if err != nil {
-		t.Fatalf("состояние: %v", err)
-	}
-	r.shift(t, "current_period_end", sub.CurrentPeriodEnd.Add(-30*24*time.Hour))
+	r.shift(t, "current_period_end", time.Now().UTC().Add(-time.Hour))
 
 	if err := r.service.RunOnce(ctx); err != nil {
 		t.Fatalf("проход: %v", err)
@@ -332,7 +328,7 @@ func TestDeletedPlanKeepsSeatsAndIsLoud(t *testing.T) {
 		t.Fatalf("мест в подписке %d, ждали 20: они записаны при активации", sub.Seats)
 	}
 
-	r.shift(t, "current_period_end", sub.CurrentPeriodEnd.Add(-30*24*time.Hour))
+	r.shift(t, "current_period_end", time.Now().UTC().Add(-time.Hour))
 	if err := r.service.RunOnce(ctx); err == nil {
 		t.Fatal("пропавший тариф обязан кричать: счёт продления выставить не из чего")
 	}

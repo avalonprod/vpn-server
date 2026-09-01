@@ -127,6 +127,7 @@ func TestOnlyExpectedRoutesExist(t *testing.T) {
 		"PUT /api/v1/billing/cards/{id}/default":      true,
 
 		"POST /api/v1/billing/subscription": true,
+		"POST /api/v1/billing/plan-request": true,
 		"PUT /api/v1/billing/plan":          true,
 		"POST /api/v1/billing/cancel":       true,
 		"POST /api/v1/billing/resume":       true,
@@ -178,6 +179,7 @@ func TestProtectedRoutesRequireToken(t *testing.T) {
 		{http.MethodGet, "/api/v1/plans"},
 		{http.MethodGet, "/api/v1/billing"},
 		{http.MethodPost, "/api/v1/billing/subscription"},
+		{http.MethodPost, "/api/v1/billing/plan-request"},
 		{http.MethodPost, "/api/v1/billing/cancel"},
 		{http.MethodGet, "/api/v1/billing/cards"},
 		{http.MethodPost, "/api/v1/billing/cards"},

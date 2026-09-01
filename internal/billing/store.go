@@ -131,6 +131,7 @@ func (d paymentDoc) toModel() *Payment {
 
 type Store struct {
 	plans         *mongo.Collection
+	planRequests  *mongo.Collection
 	subscriptions *mongo.Collection
 	invoices      *mongo.Collection
 	payments      *mongo.Collection
@@ -142,6 +143,7 @@ type Store struct {
 func NewStore(db *mongo.Database) *Store {
 	return &Store{
 		plans:         db.Collection("plans"),
+		planRequests:  db.Collection("plan_requests"),
 		subscriptions: db.Collection("subscriptions"),
 		invoices:      db.Collection("invoices"),
 		payments:      db.Collection("payments"),
@@ -183,6 +185,9 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		return err
 	}
 
+	if err := s.ensurePlanRequestIndexes(ctx); err != nil {
+		return err
+	}
 	if err := s.ensureChargeIndexes(ctx); err != nil {
 		return err
 	}
