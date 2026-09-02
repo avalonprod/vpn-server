@@ -1,4 +1,4 @@
-.PHONY: run build test lint mongo up down db-clean logs prod-up prod-down prod-logs docker-build
+.PHONY: run build test lint mongo up down db-clean logs prod-deploy prod-rollback prod-status prod-down prod-logs docker-build
 
 run:
 	go run ./cmd/api
@@ -34,14 +34,23 @@ logs:
 
 # --- продакшен: только API, база внешняя ---
 
-prod-up:
-	docker compose -f docker-compose.prod.yml up -d --build
+# Бесшовный выкат: новая версия поднимается вторым слотом, старая работает,
+# пока новая не ответит на пробу. Прежней цели prod-up здесь нет намеренно:
+# `up -d --build` останавливал старый контейнер на время сборки и старта.
+prod-deploy:
+	./deploy/deploy.sh
+
+prod-rollback:
+	./deploy/deploy.sh vpn-server:previous
+
+prod-status:
+	./deploy/deploy.sh --status
 
 prod-down:
-	docker compose -f docker-compose.prod.yml down
+	./deploy/deploy.sh --down
 
 prod-logs:
-	docker compose -f docker-compose.prod.yml logs -f api
+	./deploy/deploy.sh --logs
 
 docker-build:
 	docker build -t vpn-server:latest .

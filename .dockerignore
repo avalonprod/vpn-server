@@ -8,3 +8,5 @@ Makefile
 docker-compose.yml
 Dockerfile
 .dockerignore
+deploy/
+docker-compose.prod.yml

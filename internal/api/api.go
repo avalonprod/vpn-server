@@ -94,7 +94,7 @@ func (a *API) Router() http.Handler {
 	r.Use(a.limitBody)
 	r.Use(middleware.Timeout(a.cfg.RequestTimeout))
 
-	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
+	r.Get(healthPath, func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	if a.cfg.ExposeDocs {
