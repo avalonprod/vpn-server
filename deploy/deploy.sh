@@ -5,8 +5,8 @@ cd "$(dirname "$0")/.."
 
 COMPOSE=(docker compose)
 FILE=docker-compose.prod.yml
-BLUE_PORT=${BLUE_PORT:-8081}
-GREEN_PORT=${GREEN_PORT:-8082}
+BLUE_PORT=${BLUE_PORT:-18081}
+GREEN_PORT=${GREEN_PORT:-18082}
 HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-180}
 CADDY_DETECT=${CADDY_DETECT:-8}
 STOP_TIMEOUT=${STOP_TIMEOUT:-60}
@@ -37,6 +37,16 @@ slot_running() {
 	cid=$(container_of "$1")
 	[ -n "$cid" ] || return 1
 	[ "$(docker inspect -f '{{.State.Running}}' "$cid" 2>/dev/null || echo false)" = true ]
+}
+
+port_busy() {
+	if command -v lsof >/dev/null 2>&1; then
+		lsof -iTCP:"$1" -sTCP:LISTEN -n -P >/dev/null 2>&1
+	elif command -v ss >/dev/null 2>&1; then
+		ss -ltnH "sport = :$1" 2>/dev/null | grep -q .
+	else
+		return 1
+	fi
 }
 
 probe() {
@@ -138,6 +148,12 @@ done
 
 if [ -z "$previous" ]; then
 	echo "==> ни один слот не запущен: это первый выкат, простой неизбежен"
+fi
+
+if ! slot_running "$target" && port_busy "$(port_of "$target")"; then
+	echo "порт $(port_of "$target") занят другим процессом: освободите его или задайте" >&2
+	echo "другие порты через BLUE_PORT и GREEN_PORT, не забыв про апстримы в Caddyfile" >&2
+	exit 1
 fi
 
 echo "==> слот $target (:$(port_of "$target")) поднимается на $image"

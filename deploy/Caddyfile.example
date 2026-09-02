@@ -6,10 +6,10 @@
 # поднявшийся. Поэтому `caddy reload` при выкате не нужен вовсе, а конфиг
 # остаётся неизменным между версиями.
 
-api.example.com {
+api.contact-proxy.com {
 	encode zstd gzip
 
-	reverse_proxy 127.0.0.1:8081 127.0.0.1:8082 {
+	reverse_proxy 127.0.0.1:18081 127.0.0.1:18082 {
 		lb_policy round_robin
 
 		# Отказ в соединении на закрывающемся слоте — не ошибка клиента:

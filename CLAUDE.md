@@ -41,7 +41,7 @@ make prod-down     # погасить оба слота
 `make prod-up` больше нет — вместо неё `make prod-deploy` (`deploy/deploy.sh`).
 
 **Слотов два, и живы они по очереди.** Один и тот же `docker-compose.prod.yml`
-поднимается двумя проектами compose — `vpn-blue` на 8081 и `vpn-green` на 8082.
+поднимается двумя проектами compose — `vpn-blue` на 18081 и `vpn-green` на 18082.
 Скрипт поднимает свободный слот, ждёт готовности, даёт Caddy заметить новый
 апстрим и только потом гасит прежний. Второго сервиса в compose-файле нет
 намеренно: `TestComposePassesEveryConfigVar` ищет переменные регуляркой по
