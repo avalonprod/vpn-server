@@ -32,7 +32,7 @@ func TestPaidSubscriptionTurnsPanelAccessOn(t *testing.T) {
 	seedPlans(t, db)
 
 	service := billing.NewService(store, orgs, activity.NewService(logs),
-		cryptopay.NewFake(testIPNSecret), nil, nil, billing.Config{})
+		cryptopay.NewFake(testIPNSecret), nil, nil, nil, billing.Config{})
 
 	now := time.Now().UTC()
 	org := &organization.Organization{

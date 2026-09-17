@@ -19,3 +19,6 @@ var Subscription string
 
 //go:embed connect.html
 var Connect string
+
+//go:embed plan_request.html
+var PlanRequest string

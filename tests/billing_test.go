@@ -49,7 +49,7 @@ func newBillingRig(t *testing.T) *billingRig {
 
 	crypto := cryptopay.NewFake(testIPNSecret)
 	service := billing.NewService(store, orgs, activity.NewService(logs), crypto, nil, nil,
-		billing.Config{CallbackURL: "https://vpn.example.com" + api.CallbackPath})
+		nil, billing.Config{CallbackURL: "https://vpn.example.com" + api.CallbackPath})
 
 	seedPlans(t, db)
 

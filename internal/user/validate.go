@@ -3,8 +3,10 @@ package user
 import (
 	"net/mail"
 	"strings"
+	"unicode"
 
 	"github.com/spaceszone/vpn-server/internal/apperr"
+	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/pkg/hasher"
 )
 
@@ -80,3 +82,33 @@ func validateContact(value string) (string, error) {
 }
 
 func isControl(r rune) bool { return r < 0x20 || r == 0x7f }
+
+func cleanUTM(in UTMReq) *organization.UTM {
+	utm := organization.UTM{
+		Source:   cleanUTMValue(in.Source),
+		Medium:   cleanUTMValue(in.Medium),
+		Campaign: cleanUTMValue(in.Campaign),
+		Term:     cleanUTMValue(in.Term),
+		Content:  cleanUTMValue(in.Content),
+	}
+	if utm == (organization.UTM{}) {
+		return nil
+	}
+	return &utm
+}
+
+func cleanUTMValue(value string) string {
+	visible := strings.Map(dropInvisible, value)
+	runes := []rune(strings.TrimSpace(visible))
+	if len(runes) > maxUTMLength {
+		runes = runes[:maxUTMLength]
+	}
+	return strings.TrimSpace(string(runes))
+}
+
+func dropInvisible(r rune) rune {
+	if unicode.Is(unicode.Cc, r) || unicode.Is(unicode.Cf, r) {
+		return -1
+	}
+	return r
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spaceszone/vpn-server/internal/activity"
@@ -14,6 +15,7 @@ import (
 	"github.com/spaceszone/vpn-server/internal/cryptopay"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/storage"
+	"github.com/spaceszone/vpn-server/pkg/mailer"
 )
 
 const (
@@ -21,8 +23,13 @@ const (
 	renewalLead        = 72 * time.Hour
 	repairBatch        = 500
 	detachedTimeout    = 10 * time.Second
+	notifyTimeout      = time.Minute
 	defaultVerifyCents = 100
 )
+
+type Mailer interface {
+	Send(ctx context.Context, msg mailer.Message) error
+}
 
 type Config struct {
 	Trial           time.Duration
@@ -31,6 +38,7 @@ type Config struct {
 	CardCurrency    string
 	CardPublicID    string
 	CardVerifyCents int64
+	PlanRequestTo   []string
 }
 
 type Service struct {
@@ -40,13 +48,17 @@ type Service struct {
 	crypto   cryptopay.Provider
 	cards    cardpay.Provider
 	vault    *cardpay.Vault
+	mailer   Mailer
 	cfg      Config
+
+	background *sync.WaitGroup
 
 	projectionCursor string
 }
 
 func NewService(store *Store, orgs *organization.Store, activityLog *activity.Service,
-	crypto cryptopay.Provider, cards cardpay.Provider, vault *cardpay.Vault, cfg Config) *Service {
+	crypto cryptopay.Provider, cards cardpay.Provider, vault *cardpay.Vault,
+	mail Mailer, cfg Config) *Service {
 
 	if cfg.CardCurrency == "" {
 		cfg.CardCurrency = cardpay.DefaultCurrency
@@ -55,15 +67,19 @@ func NewService(store *Store, orgs *organization.Store, activityLog *activity.Se
 		cfg.CardVerifyCents = defaultVerifyCents
 	}
 	return &Service{
-		store:    store,
-		orgs:     orgs,
-		activity: activityLog,
-		crypto:   crypto,
-		cards:    cards,
-		vault:    vault,
-		cfg:      cfg,
+		store:      store,
+		orgs:       orgs,
+		activity:   activityLog,
+		crypto:     crypto,
+		cards:      cards,
+		vault:      vault,
+		mailer:     mail,
+		cfg:        cfg,
+		background: &sync.WaitGroup{},
 	}
 }
+
+func (s *Service) WaitBackground() { s.background.Wait() }
 
 func (s *Service) Plans(ctx context.Context) ([]Plan, error) {
 	plans, err := s.store.ListPlans(ctx)

@@ -185,7 +185,7 @@ func Doctor(ctx context.Context, out io.Writer) error {
 
 	p("")
 	p("=== Заявки на тариф ===")
-	reportPlanRequests(ctx, p, billing.NewStore(db))
+	reportPlanRequests(ctx, p, cfg, billing.NewStore(db))
 
 	p("")
 	p("=== Криптоплатежи ===")
@@ -513,8 +513,20 @@ func reportPlans(ctx context.Context, p func(string, ...any), store *billing.Sto
 	}
 }
 
-func reportPlanRequests(ctx context.Context, p func(string, ...any), store *billing.Store) {
+func reportPlanRequests(ctx context.Context, p func(string, ...any),
+	cfg *config.Config, store *billing.Store) {
+
 	const limit = 200
+
+	switch {
+	case len(cfg.PlanRequestTo) == 0:
+		p("  уведомления никуда не уходят: PLAN_REQUEST_EMAILS пуст, заявки видно только здесь")
+	case !cfg.Email.Enabled():
+		p("  уведомления не уходят: RESEND_API_KEY пуст, адреса %s",
+			strings.Join(cfg.PlanRequestTo, ", "))
+	default:
+		p("  уведомления уходят на %s", strings.Join(cfg.PlanRequestTo, ", "))
+	}
 
 	requests, err := store.ListOpenPlanRequests(ctx, limit)
 	if err != nil {
@@ -534,6 +546,11 @@ func reportPlanRequests(ctx context.Context, p func(string, ...any), store *bill
 		p("      кто просит       %s <%s>", request.Requester.Name, request.Requester.Email)
 		if request.Requester.Contact != "" {
 			p("      контакт          %s", request.Requester.Contact)
+		}
+		if request.NotifiedAt != nil {
+			p("      уведомление      отправлено %s", request.NotifiedAt.Format(time.RFC3339))
+		} else if len(cfg.PlanRequestTo) > 0 {
+			p("      уведомление      НЕ ОТПРАВЛЕНО, следующий проход биллинга повторит")
 		}
 		p("      закрыть          db.plan_requests.updateOne({_id: ObjectId(%q)}, "+
 			"{$set: {status: %q}})", request.ID, string(billing.PlanRequestDone))

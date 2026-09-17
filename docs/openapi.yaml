@@ -2606,6 +2606,29 @@ components:
           type: boolean
           description: Согласие с условиями, обязательно `true`.
           example: true
+        utm:
+          $ref: "#/components/schemas/RegisterUTM"
+
+    RegisterUTM:
+      type: object
+      additionalProperties: false
+      description: >
+        UTM-метки, с которыми человек пришёл на сайт: панель берёт их из
+        адреса страницы (`utm_source` → `source` и так далее) и присылает
+        при регистрации. Необязательно. Сохраняются на организации как
+        источник привлечения клиента и в ответах API не возвращаются.
+        Форма проверяется строго, как и всё тело: лишний ключ или значение
+        не-строка — 400. Сами строки чистятся, а не отклоняются: пробелы
+        по краям обрезаются, управляющие и невидимые символы удаляются,
+        длина режется до 200 символов (это обрезка при сохранении, а не
+        предел запроса — строка длиннее не отклоняется); что после чистки
+        пусто — не сохраняется. Регистрация из-за меток не падает.
+      properties:
+        source: { type: string, example: yandex }
+        medium: { type: string, example: cpc }
+        campaign: { type: string, example: spring_b2b }
+        term: { type: string, example: proxy для бизнеса }
+        content: { type: string, example: banner_1 }
 
     VerifyEmailRequest:
       type: object

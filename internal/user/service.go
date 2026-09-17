@@ -24,6 +24,7 @@ const (
 	emailSendTimeout = 30 * time.Second
 	maxTeamSize      = 100000
 	maxContactLength = 200
+	maxUTMLength     = 200
 	codeDigits       = 6
 	codeAttempts     = 8
 	maxCodeAttempts  = 5
@@ -190,6 +191,7 @@ func (s *Service) SignUp(ctx context.Context, inp SignUpUserReq) (VerificationSt
 		SeatsLimit: 1,
 		ExpiresAt:  &now,
 		SeatsUsed:  1,
+		UTM:        cleanUTM(inp.UTM),
 		CreatedAt:  now,
 		UpdatedAt:  now,
 	}

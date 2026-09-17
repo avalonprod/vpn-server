@@ -24,6 +24,7 @@ type PlanRequest struct {
 	Requester        Requester
 	Status           PlanRequestStatus
 	CreatedAt        time.Time
+	NotifiedAt       *time.Time
 }
 
 type PlanRequestResponse struct {

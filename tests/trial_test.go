@@ -52,7 +52,7 @@ func newTrialRig(t *testing.T) *trialRig {
 		user.Config{VerificationTTL: time.Minute, ResendCooldown: time.Minute,
 			FrontendURL: "http://localhost:3000"})
 	billingService := billing.NewService(store, orgs, logService,
-		cryptopay.NewFake(testIPNSecret), nil, nil, billing.Config{Trial: trialPeriod})
+		cryptopay.NewFake(testIPNSecret), nil, nil, nil, billing.Config{Trial: trialPeriod})
 
 	seedPlans(t, db)
 

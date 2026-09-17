@@ -2,7 +2,11 @@ package tests
 
 import (
 	"context"
+	"errors"
+	"regexp"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +16,7 @@ import (
 	"github.com/spaceszone/vpn-server/internal/billing"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/storage"
+	"github.com/spaceszone/vpn-server/pkg/mailer"
 )
 
 func requesterOf(r *billingRig) billing.Requester {
@@ -257,5 +262,185 @@ func TestNothingIsSentUntilTheButtonIsPressed(t *testing.T) {
 	}
 	if open != nil {
 		t.Fatalf("заявок никто не отправлял, а ручка вернула %v", open)
+	}
+}
+
+type planRequestBox struct {
+	mu      sync.Mutex
+	sent    []mailer.Message
+	failing atomic.Bool
+}
+
+func (b *planRequestBox) Send(_ context.Context, msg mailer.Message) error {
+	if b.failing.Load() {
+		return errors.New("resend: 502 bad gateway")
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sent = append(b.sent, msg)
+	return nil
+}
+
+func (b *planRequestBox) letters() []mailer.Message {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]mailer.Message(nil), b.sent...)
+}
+
+func (r *billingRig) notifying(box billing.Mailer, to ...string) *billing.Service {
+	return billing.NewService(r.store, r.orgs,
+		activity.NewService(activity.NewStore(r.db, time.Hour)),
+		r.crypto, nil, nil, box, billing.Config{PlanRequestTo: to})
+}
+
+func (r *billingRig) notifiedAt(t *testing.T, orgID string) any {
+	t.Helper()
+
+	docs := r.planRequestDocs(t, orgID)
+	if len(docs) != 1 {
+		t.Fatalf("заявок %d, ждали одну", len(docs))
+	}
+	return docs[0]["notified_at"]
+}
+
+var teamSizeInLetter = regexp.MustCompile(`>\s*45\s*<`)
+
+func TestPlanRequestIsEmailedToEveryAddress(t *testing.T) {
+	r := newBillingRig(t)
+	ctx := context.Background()
+
+	box := &planRequestBox{}
+	service := r.notifying(box, "sales@acme.com", "boss@acme.com")
+
+	org := r.organizationWithTeam(t, "<b>bigco</b>", 45)
+	who := billing.Requester{
+		ID: org.OwnerID, Name: "Роман", Email: "own@bigco.com", Contact: "@roman",
+	}
+
+	if _, _, err := service.RequestPlan(ctx, org.ID, who); err != nil {
+		t.Fatalf("заявка: %v", err)
+	}
+	service.WaitBackground()
+
+	letters := box.letters()
+	if len(letters) != 2 {
+		t.Fatalf("писем %d, ждали по одному на каждый адрес из PLAN_REQUEST_EMAILS", len(letters))
+	}
+
+	addressed := map[string]bool{}
+	for _, letter := range letters {
+		addressed[letter.To] = true
+
+		if !strings.Contains(letter.Subject, "bigco") {
+			t.Fatalf("в теме нет организации: %q", letter.Subject)
+		}
+		if !strings.Contains(letter.HTML, "own@bigco.com") {
+			t.Fatal("в письме нет почты того, кто просит: перезвонить будет некому")
+		}
+		if !strings.Contains(letter.HTML, "@roman") {
+			t.Fatal("в письме нет контакта из анкеты")
+		}
+		if !teamSizeInLetter.MatchString(letter.HTML) {
+			t.Fatal("в письме нет размера команды")
+		}
+		if strings.Contains(letter.HTML, "<b>bigco</b>") {
+			t.Fatal("имя организации попало в письмо неэкранированным")
+		}
+	}
+	if !addressed["sales@acme.com"] || !addressed["boss@acme.com"] {
+		t.Fatalf("письма ушли не туда: %v", addressed)
+	}
+	if letters[0].IdempotencyKey == letters[1].IdempotencyKey {
+		t.Fatal("ключ идемпотентности одинаковый: Resend подавил бы письмо второму адресату")
+	}
+	if r.notifiedAt(t, org.ID) == nil {
+		t.Fatal("после отправки на заявке обязана стоять отметка notified_at")
+	}
+}
+
+func TestFailedNotificationIsSentByTheNextBillingPass(t *testing.T) {
+	r := newBillingRig(t)
+	ctx := context.Background()
+
+	box := &planRequestBox{}
+	box.failing.Store(true)
+	service := r.notifying(box, "sales@acme.com")
+
+	org := r.organizationWithTeam(t, "bigco", 45)
+	if _, created, err := service.RequestPlan(ctx, org.ID, requesterOf(r)); err != nil || !created {
+		t.Fatalf("отказ почты не должен ломать заявку: created=%v err=%v", created, err)
+	}
+	service.WaitBackground()
+
+	if len(box.letters()) != 0 {
+		t.Fatal("почта отвечала ошибкой, писем быть не может")
+	}
+	if r.notifiedAt(t, org.ID) != nil {
+		t.Fatal("неотправленное письмо не должно помечаться отправленным")
+	}
+
+	box.failing.Store(false)
+	if err := service.RunOnce(ctx); err != nil {
+		t.Fatalf("проход биллинга: %v", err)
+	}
+
+	if len(box.letters()) != 1 {
+		t.Fatalf("писем %d, проход обязан дослать уведомление", len(box.letters()))
+	}
+	if r.notifiedAt(t, org.ID) == nil {
+		t.Fatal("после досылки обязана стоять отметка notified_at")
+	}
+}
+
+func TestNotifiedPlanRequestIsNotEmailedAgain(t *testing.T) {
+	r := newBillingRig(t)
+	ctx := context.Background()
+
+	box := &planRequestBox{}
+	service := r.notifying(box, "sales@acme.com")
+
+	org := r.organizationWithTeam(t, "bigco", 45)
+	if _, _, err := service.RequestPlan(ctx, org.ID, requesterOf(r)); err != nil {
+		t.Fatalf("заявка: %v", err)
+	}
+	service.WaitBackground()
+
+	if _, created, err := service.RequestPlan(ctx, org.ID, requesterOf(r)); err != nil || created {
+		t.Fatalf("повторное нажатие не создаёт заявку: created=%v err=%v", created, err)
+	}
+	service.WaitBackground()
+
+	if err := service.RunOnce(ctx); err != nil {
+		t.Fatalf("проход биллинга: %v", err)
+	}
+
+	if len(box.letters()) != 1 {
+		t.Fatalf("писем %d, ждали одно: ни повтор кнопки, ни проход не шлют второе", len(box.letters()))
+	}
+}
+
+func TestWithoutAddressesNothingIsEmailedAndNothingIsMarked(t *testing.T) {
+	r := newBillingRig(t)
+	ctx := context.Background()
+
+	box := &planRequestBox{}
+	service := r.notifying(box)
+
+	org := r.organizationWithTeam(t, "bigco", 45)
+	if _, _, err := service.RequestPlan(ctx, org.ID, requesterOf(r)); err != nil {
+		t.Fatalf("заявка: %v", err)
+	}
+	service.WaitBackground()
+
+	if err := service.RunOnce(ctx); err != nil {
+		t.Fatalf("проход биллинга: %v", err)
+	}
+
+	if len(box.letters()) != 0 {
+		t.Fatal("PLAN_REQUEST_EMAILS пуст, писать некуда")
+	}
+	if r.notifiedAt(t, org.ID) != nil {
+		t.Fatal("без адресов заявка не должна считаться отправленной: адреса могут появиться позже")
 	}
 }

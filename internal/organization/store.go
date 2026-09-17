@@ -23,8 +23,43 @@ type doc struct {
 	SeatsUsed         int           `bson:"seats_used"`
 	TrafficLimitBytes int64         `bson:"traffic_limit_bytes"`
 	ExpiresAt         *time.Time    `bson:"expires_at,omitempty"`
+	UTM               *utmDoc       `bson:"utm,omitempty"`
 	CreatedAt         time.Time     `bson:"created_at"`
 	UpdatedAt         time.Time     `bson:"updated_at"`
+}
+
+type utmDoc struct {
+	Source   string `bson:"source,omitempty"`
+	Medium   string `bson:"medium,omitempty"`
+	Campaign string `bson:"campaign,omitempty"`
+	Term     string `bson:"term,omitempty"`
+	Content  string `bson:"content,omitempty"`
+}
+
+func utmDocOf(u *UTM) *utmDoc {
+	if u == nil {
+		return nil
+	}
+	return &utmDoc{
+		Source:   u.Source,
+		Medium:   u.Medium,
+		Campaign: u.Campaign,
+		Term:     u.Term,
+		Content:  u.Content,
+	}
+}
+
+func (d *utmDoc) toModel() *UTM {
+	if d == nil {
+		return nil
+	}
+	return &UTM{
+		Source:   d.Source,
+		Medium:   d.Medium,
+		Campaign: d.Campaign,
+		Term:     d.Term,
+		Content:  d.Content,
+	}
 }
 
 func (d doc) toModel() *Organization {
@@ -39,6 +74,7 @@ func (d doc) toModel() *Organization {
 		SeatsUsed:         d.SeatsUsed,
 		TrafficLimitBytes: d.TrafficLimitBytes,
 		ExpiresAt:         d.ExpiresAt,
+		UTM:               d.UTM.toModel(),
 		CreatedAt:         d.CreatedAt,
 		UpdatedAt:         d.UpdatedAt,
 	}
@@ -87,6 +123,7 @@ func (s *Store) Create(ctx context.Context, org *Organization) error {
 		SeatsUsed:         org.SeatsUsed,
 		TrafficLimitBytes: org.TrafficLimitBytes,
 		ExpiresAt:         org.ExpiresAt,
+		UTM:               utmDocOf(org.UTM),
 		CreatedAt:         org.CreatedAt,
 		UpdatedAt:         org.UpdatedAt,
 	}); err != nil {

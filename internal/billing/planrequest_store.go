@@ -23,6 +23,7 @@ type planRequestDoc struct {
 	UserContact      string        `bson:"user_contact,omitempty"`
 	Status           string        `bson:"status"`
 	CreatedAt        time.Time     `bson:"created_at"`
+	NotifiedAt       *time.Time    `bson:"notified_at,omitempty"`
 }
 
 func (d planRequestDoc) toModel() *PlanRequest {
@@ -37,8 +38,9 @@ func (d planRequestDoc) toModel() *PlanRequest {
 			Email:   d.UserEmail,
 			Contact: d.UserContact,
 		},
-		Status:    PlanRequestStatus(d.Status),
-		CreatedAt: d.CreatedAt,
+		Status:     PlanRequestStatus(d.Status),
+		CreatedAt:  d.CreatedAt,
+		NotifiedAt: d.NotifiedAt,
 	}
 }
 
@@ -105,9 +107,34 @@ func (s *Store) OpenPlanRequest(ctx context.Context, orgID string) (*PlanRequest
 	return d.toModel(), nil
 }
 
+func (s *Store) ListUnnotifiedPlanRequests(ctx context.Context, limit int) ([]PlanRequest, error) {
+	return s.planRequestsBy(ctx, bson.M{
+		"status":      string(PlanRequestNew),
+		"notified_at": bson.M{"$exists": false},
+	}, limit)
+}
+
+func (s *Store) MarkPlanRequestNotified(ctx context.Context, id string, at time.Time) error {
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return err
+	}
+
+	_, err = s.planRequests.UpdateOne(ctx,
+		bson.M{"_id": parsed},
+		bson.M{"$set": bson.M{"notified_at": at}})
+	if err != nil {
+		return fmt.Errorf("billing: mark plan request notified: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) ListOpenPlanRequests(ctx context.Context, limit int) ([]PlanRequest, error) {
-	cur, err := s.planRequests.Find(ctx,
-		bson.M{"status": string(PlanRequestNew)},
+	return s.planRequestsBy(ctx, bson.M{"status": string(PlanRequestNew)}, limit)
+}
+
+func (s *Store) planRequestsBy(ctx context.Context, filter bson.M, limit int) ([]PlanRequest, error) {
+	cur, err := s.planRequests.Find(ctx, filter,
 		options.Find().
 			SetSort(bson.D{{Key: "created_at", Value: 1}, {Key: "_id", Value: 1}}).
 			SetLimit(int64(limit)))

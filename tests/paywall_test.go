@@ -61,7 +61,7 @@ func newPaywallRig(t *testing.T) *paywallRig {
 		user.Config{VerificationTTL: time.Minute, ResendCooldown: time.Minute,
 			FrontendURL: "http://localhost:3000"})
 	billingService := billing.NewService(store, orgs, logService,
-		cryptopay.NewFake(testIPNSecret), nil, nil, billing.Config{})
+		cryptopay.NewFake(testIPNSecret), nil, nil, nil, billing.Config{})
 
 	seedPlans(t, db)
 

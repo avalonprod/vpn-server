@@ -3,12 +3,15 @@ package tests
 import (
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/spaceszone/vpn-server/internal/config"
 )
 
-var envReadByCode = regexp.MustCompile(`env(?:List|Int|Bool|Duration)?\("([A-Z][A-Z0-9_]+)"`)
+var envReadByCode = regexp.MustCompile(`env(?:List|Int|Bool|Duration|Emails|Prefixes)?\("([A-Z][A-Z0-9_]+)"`)
 
 var envInCompose = regexp.MustCompile(`(?m)^      ([A-Z][A-Z0-9_]+):`)
 
@@ -90,5 +93,28 @@ func TestEnvExampleDocumentsEveryConfigVar(t *testing.T) {
 
 	if len(missing) > 0 {
 		t.Errorf(".env.example не описывает переменные:\n  %s", strings.Join(missing, "\n  "))
+	}
+}
+
+func TestBrokenNotificationAddressStopsTheStart(t *testing.T) {
+	t.Setenv("PLAN_REQUEST_EMAILS", "sales@acme.com, не адрес")
+
+	if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "PLAN_REQUEST_EMAILS") {
+		t.Fatalf("опечатка в адресе обязана ронять старт, получили: %v", err)
+	}
+}
+
+func TestNotificationAddressesAreListedOnce(t *testing.T) {
+	t.Setenv("JWT_SECRET", "secret-long-enough-for-tests")
+	t.Setenv("PLAN_REQUEST_EMAILS", " sales@acme.com ,SALES@acme.com, boss@acme.com ")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("конфиг: %v", err)
+	}
+
+	want := []string{"sales@acme.com", "boss@acme.com"}
+	if !slices.Equal(cfg.PlanRequestTo, want) {
+		t.Fatalf("адреса разобраны как %v, ждали %v", cfg.PlanRequestTo, want)
 	}
 }

@@ -37,7 +37,7 @@ func newCardRig(t *testing.T) *cardRig {
 
 	service := billing.NewService(base.store, base.orgs,
 		activity.NewService(activity.NewStore(base.db, time.Hour)),
-		base.crypto, cards, vault, billing.Config{
+		base.crypto, cards, vault, nil, billing.Config{
 			ThreeDSURL:      "https://vpn.example.com/api/v1/billing/3ds",
 			CardCurrency:    "RUB",
 			CardVerifyCents: 100,

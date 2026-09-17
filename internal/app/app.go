@@ -172,13 +172,14 @@ func Run() error {
 	}
 
 	billingService := billing.NewService(billingStore, organizations, activityService,
-		crypto, cards, vault, billing.Config{
+		crypto, cards, vault, mail, billing.Config{
 			Trial:           cfg.Billing.Trial,
 			CallbackURL:     cfg.PublicURL + api.CallbackPath,
 			ThreeDSURL:      cfg.PublicURL + api.ThreeDSPath,
 			CardCurrency:    cfg.CloudPayments.Currency,
 			CardPublicID:    cfg.CloudPayments.PublicID,
 			CardVerifyCents: int64(cfg.CloudPayments.VerifyCents),
+			PlanRequestTo:   cfg.PlanRequestTo,
 		})
 
 	catalogCtx, cancelCatalog := context.WithTimeout(ctx, cfg.Mongo.Timeout)
@@ -296,6 +297,7 @@ func Run() error {
 		stopWorkers()
 		workers.Wait()
 		waitFor(userService.WaitBackground, shutdownTimeout)
+		waitFor(billingService.WaitBackground, shutdownTimeout)
 	}()
 
 	errCh := make(chan error, 1)

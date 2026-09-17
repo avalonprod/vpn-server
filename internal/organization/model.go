@@ -24,8 +24,18 @@ type Organization struct {
 	TrafficLimitBytes int64      `json:"traffic_limit_bytes"`
 	ExpiresAt         *time.Time `json:"expires_at,omitempty"`
 
+	UTM *UTM `json:"-"`
+
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type UTM struct {
+	Source   string
+	Medium   string
+	Campaign string
+	Term     string
+	Content  string
 }
 
 type Entitlement struct {

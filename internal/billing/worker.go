@@ -70,6 +70,9 @@ func (s *Service) RunOnce(ctx context.Context) error {
 	if err := s.resyncOrganizations(ctx); err != nil {
 		failures = append(failures, err)
 	}
+	if err := s.notifyPlanRequests(ctx); err != nil {
+		failures = append(failures, err)
+	}
 	return errors.Join(failures...)
 }
 

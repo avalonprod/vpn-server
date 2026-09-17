@@ -146,6 +146,15 @@ type SignUpUserReq struct {
 	Password        string `json:"password"`
 	PasswordConfirm string `json:"password_confirm"`
 	AcceptedTerms   bool   `json:"accepted_terms"`
+	UTM             UTMReq `json:"utm"`
+}
+
+type UTMReq struct {
+	Source   string `json:"source"`
+	Medium   string `json:"medium"`
+	Campaign string `json:"campaign"`
+	Term     string `json:"term"`
+	Content  string `json:"content"`
 }
 
 type Invite struct {

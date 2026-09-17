@@ -32,7 +32,7 @@ func testRouter() http.Handler {
 
 	activityLog := activity.NewService(nil)
 	users := user.NewService(nil, nil, nil, activityLog, nil, nil, tokens, user.Config{})
-	billingService := billing.NewService(nil, nil, activityLog, nil, nil, nil, billing.Config{})
+	billingService := billing.NewService(nil, nil, activityLog, nil, nil, nil, nil, billing.Config{})
 	return api.New(users, server.NewService(nil), billingService, api.Config{
 		ExposeDocs: true,
 	}).Router()
@@ -241,6 +241,9 @@ func TestRegisterValidation(t *testing.T) {
 		{"контакта нет", `{"name":"R","company_name":"Acme","team_size":5,"email":"a@b.com","password":"supersecret","password_confirm":"supersecret","accepted_terms":true}`},
 		{"контакт из одних пробелов", `{"name":"R","company_name":"Acme","team_size":5,"contact":"   ","email":"a@b.com","password":"supersecret","password_confirm":"supersecret","accepted_terms":true}`},
 		{"лишнее поле", `{"name":"R","company_name":"Acme","team_size":5,"contact":"@roman","email":"a@b.com","password":"supersecret","password_confirm":"supersecret","accepted_terms":true,"server_codes":["almaty"]}`},
+		{"лишнее поле внутри utm", `{"name":"R","company_name":"Acme","team_size":5,"contact":"@roman","email":"a@b.com","password":"supersecret","password_confirm":"supersecret","accepted_terms":true,"utm":{"source":"yandex","extra":"x"}}`},
+		{"utm не объект", `{"name":"R","company_name":"Acme","team_size":5,"contact":"@roman","email":"a@b.com","password":"supersecret","password_confirm":"supersecret","accepted_terms":true,"utm":"yandex"}`},
+		{"число внутри utm", `{"name":"R","company_name":"Acme","team_size":5,"contact":"@roman","email":"a@b.com","password":"supersecret","password_confirm":"supersecret","accepted_terms":true,"utm":{"source":1}}`},
 		{"не json", `hello`},
 	}
 

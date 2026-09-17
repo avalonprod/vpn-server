@@ -99,7 +99,7 @@ func (r *billingRig) withoutCrypto(t *testing.T) *billing.Service {
 	t.Helper()
 
 	return billing.NewService(r.store, r.orgs,
-		activity.NewService(activity.NewStore(r.db, time.Hour)), nil, nil, nil, billing.Config{})
+		activity.NewService(activity.NewStore(r.db, time.Hour)), nil, nil, nil, nil, billing.Config{})
 }
 
 func TestPaidCryptoInvoiceTurnsTheSubscriptionOn(t *testing.T) {

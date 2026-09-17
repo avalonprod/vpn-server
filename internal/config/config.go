@@ -139,6 +139,7 @@ type Config struct {
 	PublicURL        string
 	FrontendURL      string
 	SupportEmail     string
+	PlanRequestTo    []string
 	VerificationTTL  time.Duration
 	InviteTTL        time.Duration
 	PasswordResetTTL time.Duration
@@ -213,6 +214,7 @@ func Load() (*Config, error) {
 		PublicURL:        strings.TrimRight(env("APP_PUBLIC_URL", "http://localhost:8080"), "/"),
 		FrontendURL:      strings.TrimRight(env("FRONTEND_URL", "http://localhost:3000"), "/"),
 		SupportEmail:     normalizeEmail(env("SUPPORT_EMAIL", "")),
+		PlanRequestTo:    envEmails("PLAN_REQUEST_EMAILS", fail),
 		VerificationTTL:  envDuration("VERIFICATION_TTL", 2*time.Minute, fail),
 		InviteTTL:        envDuration("INVITE_TTL", 72*time.Hour, fail),
 		PasswordResetTTL: envDuration("PASSWORD_RESET_TTL", 30*time.Minute, fail),
@@ -430,6 +432,26 @@ func envList(key string, def []string) []string {
 var privateNetworks = []string{
 	"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
 	"169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10",
+}
+
+func envEmails(key string, fail *loadError) []string {
+	values := envList(key, nil)
+
+	seen := make(map[string]bool, len(values))
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if _, err := mail.ParseAddress(value); err != nil {
+			fail.add("%s: %q is not an email address", key, value)
+			return nil
+		}
+		normalized := normalizeEmail(value)
+		if seen[normalized] {
+			continue
+		}
+		seen[normalized] = true
+		out = append(out, value)
+	}
+	return out
 }
 
 func envPrefixes(key string, def []string, fail *loadError) []string {
