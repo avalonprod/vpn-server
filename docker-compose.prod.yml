@@ -87,6 +87,9 @@ services:
       ACTIVITY_TTL: ${ACTIVITY_TTL:-4320h}
       HTTP_REQUEST_TIMEOUT: ${HTTP_REQUEST_TIMEOUT:-20s}
       SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_ADMIN_IDS: ${TELEGRAM_ADMIN_IDS:-}
+      TELEGRAM_LEAD_NOTIFICATIONS: ${TELEGRAM_LEAD_NOTIFICATIONS:-false}
       PLAN_REQUEST_EMAILS: ${PLAN_REQUEST_EMAILS:-}
       # --- Remnawave ---
       # Пустой адрес выключает интеграцию: сотрудники заводятся только в нашей

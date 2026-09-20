@@ -13,14 +13,17 @@ import (
 	"time"
 
 	"github.com/spaceszone/vpn-server/internal/activity"
+	"github.com/spaceszone/vpn-server/internal/admin"
 	"github.com/spaceszone/vpn-server/internal/api"
 	"github.com/spaceszone/vpn-server/internal/billing"
 	"github.com/spaceszone/vpn-server/internal/cardpay"
 	"github.com/spaceszone/vpn-server/internal/config"
 	"github.com/spaceszone/vpn-server/internal/cryptopay"
+	"github.com/spaceszone/vpn-server/internal/leadnotify"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/reconcile"
 	"github.com/spaceszone/vpn-server/internal/server"
+	"github.com/spaceszone/vpn-server/internal/telegram"
 	"github.com/spaceszone/vpn-server/internal/usage"
 	"github.com/spaceszone/vpn-server/internal/user"
 	"github.com/spaceszone/vpn-server/internal/vpn"
@@ -102,6 +105,31 @@ func Run() error {
 	} {
 		if err := store.EnsureIndexes(indexCtx); err != nil {
 			return err
+		}
+	}
+
+	var adminAuth *admin.Auth
+	var adminData *admin.Store
+	var leadRecipients []int64
+	if cfg.Telegram.Enabled() {
+		adminAuth = admin.NewAuth(db, cfg.Telegram.BotToken, cfg.Telegram.AdminIDs)
+		adminData = admin.NewStore(db, 3*cfg.Workers.HealthInterval)
+		for _, store := range []indexer{adminAuth, adminData} {
+			indexCtx, cancel := context.WithTimeout(ctx, cfg.Mongo.Timeout)
+			err := store.EnsureIndexes(indexCtx)
+			cancel()
+			if err != nil {
+				return err
+			}
+		}
+		if cfg.Telegram.LeadNotifications {
+			indexCtx, cancel := context.WithTimeout(ctx, cfg.Mongo.Timeout)
+			err := organizations.EnsureLeadNoticeIndex(indexCtx)
+			cancel()
+			if err != nil {
+				return err
+			}
+			leadRecipients = cfg.Telegram.AdminIDs
 		}
 	}
 
@@ -211,6 +239,7 @@ func Run() error {
 
 	userService := user.NewService(users, sessions, organizations,
 		activityService, provider, mail, tokens, user.Config{
+			LeadRecipients:   leadRecipients,
 			AccessTokenTTL:   cfg.JWT.AccessTokenTTL,
 			RefreshTokenTTL:  cfg.JWT.RefreshTTL,
 			VerificationTTL:  cfg.VerificationTTL,
@@ -238,6 +267,10 @@ func Run() error {
 		log.Info("worker started", "worker", name)
 	}
 
+	if cfg.Telegram.LeadNotifications {
+		notifier := leadnotify.New(organizations, adminData, telegram.NewClient(cfg.Telegram.BotToken, nil), cfg.Telegram.AdminIDs)
+		start("telegram-leads", notifier.Run)
+	}
 	start("seats-recount", userService.RunSeatsRecount)
 	start("billing", func(ctx context.Context) { billingService.Run(ctx, cfg.Billing.Interval) })
 
@@ -274,6 +307,8 @@ func Run() error {
 	}
 
 	handler := api.New(userService, serverService, billingService, api.Config{
+		AdminAuth:        adminAuth,
+		AdminData:        adminData,
 		AllowedOrigins:   cfg.HTTP.AllowedOrigins,
 		FrontendURL:      cfg.FrontendURL,
 		RequestTimeout:   cfg.HTTP.RequestTimeout,

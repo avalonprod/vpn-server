@@ -838,10 +838,24 @@ func (s *Store) ClearProvisioned(ctx context.Context, id string, now time.Time) 
 }
 
 func (s *Store) SetUsageCursor(ctx context.Context, id string, counter int64, now time.Time) error {
-	return s.patch(ctx, id, bson.M{"$set": bson.M{
-		"last_counter_bytes": counter,
-		"last_sampled_at":    now,
-	}})
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return err
+	}
+	observed := bson.M{"$gt": bson.A{counter, 0}}
+	changed := bson.M{"$and": bson.A{observed, bson.M{"$ne": bson.A{counter, bson.M{"$ifNull": bson.A{"$last_counter_bytes", 0}}}}}}
+	res, err := s.users.UpdateOne(ctx, bson.M{"_id": parsed}, mongo.Pipeline{{{Key: "$set", Value: bson.M{
+		"last_counter_bytes": counter, "last_sampled_at": now, "vpn_observed_at": now,
+		"first_vpn_activity_at": bson.M{"$cond": bson.A{observed, bson.M{"$ifNull": bson.A{"$first_vpn_activity_at", now}}, "$first_vpn_activity_at"}},
+		"last_vpn_activity_at":  bson.M{"$cond": bson.A{changed, now, "$last_vpn_activity_at"}},
+	}}}})
+	if err != nil {
+		return fmt.Errorf("user: set usage cursor: %w", err)
+	}
+	if res.MatchedCount == 0 {
+		return storage.ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) ClaimDirty(ctx context.Context) (*User, error) {

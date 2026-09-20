@@ -24,7 +24,8 @@ type Organization struct {
 	TrafficLimitBytes int64      `json:"traffic_limit_bytes"`
 	ExpiresAt         *time.Time `json:"expires_at,omitempty"`
 
-	UTM *UTM `json:"-"`
+	UTM            *UTM    `json:"-"`
+	LeadRecipients []int64 `json:"-"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

@@ -39,6 +39,7 @@ type Mailer interface {
 }
 
 type Config struct {
+	LeadRecipients   []int64
 	SubscriptionURL  string
 	PublicURL        string
 	Squad            string
@@ -182,18 +183,19 @@ func (s *Service) SignUp(ctx context.Context, inp SignUpUserReq) (VerificationSt
 	}
 
 	org := &organization.Organization{
-		ID:         orgID,
-		Name:       companyName,
-		Slug:       slug,
-		OwnerID:    owner.ID,
-		TeamSize:   inp.TeamSize,
-		Status:     organization.StatusActive,
-		SeatsLimit: 1,
-		ExpiresAt:  &now,
-		SeatsUsed:  1,
-		UTM:        cleanUTM(inp.UTM),
-		CreatedAt:  now,
-		UpdatedAt:  now,
+		ID:             orgID,
+		Name:           companyName,
+		Slug:           slug,
+		OwnerID:        owner.ID,
+		TeamSize:       inp.TeamSize,
+		Status:         organization.StatusActive,
+		SeatsLimit:     1,
+		ExpiresAt:      &now,
+		SeatsUsed:      1,
+		UTM:            cleanUTM(inp.UTM),
+		LeadRecipients: s.cfg.LeadRecipients,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 	}
 	if err := s.organizations.Create(ctx, org); err != nil {
 		s.rollbackOwner(ctx, owner.ID)

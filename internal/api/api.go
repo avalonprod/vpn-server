@@ -8,12 +8,15 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 
+	"github.com/spaceszone/vpn-server/internal/admin"
 	"github.com/spaceszone/vpn-server/internal/billing"
 	"github.com/spaceszone/vpn-server/internal/server"
 	"github.com/spaceszone/vpn-server/internal/user"
 )
 
 type Config struct {
+	AdminAuth        *admin.Auth
+	AdminData        *admin.Store
 	AllowedOrigins   []string
 	FrontendURL      string
 	RequestTimeout   time.Duration
@@ -106,6 +109,7 @@ func (a *API) Router() http.Handler {
 	r.Get("/connect/{token}", a.limit("connect-page", limitSubscription, a.connectPage))
 
 	r.Route("/api/v1", func(r chi.Router) {
+		a.adminRoutes(r)
 		r.Get("/connection/{token}", a.limit("connection", limitSubscription, a.connection))
 
 		r.Post("/webhooks/nowpayments", a.limit("callback", limitCallback, a.nowpaymentsCallback))

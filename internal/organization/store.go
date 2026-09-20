@@ -13,19 +13,20 @@ import (
 )
 
 type doc struct {
-	ID                bson.ObjectID `bson:"_id,omitempty"`
-	Name              string        `bson:"name"`
-	Slug              string        `bson:"slug"`
-	OwnerID           bson.ObjectID `bson:"owner_id"`
-	TeamSize          int           `bson:"team_size"`
-	Status            string        `bson:"status"`
-	SeatsLimit        int           `bson:"seats_limit"`
-	SeatsUsed         int           `bson:"seats_used"`
-	TrafficLimitBytes int64         `bson:"traffic_limit_bytes"`
-	ExpiresAt         *time.Time    `bson:"expires_at,omitempty"`
-	UTM               *utmDoc       `bson:"utm,omitempty"`
-	CreatedAt         time.Time     `bson:"created_at"`
-	UpdatedAt         time.Time     `bson:"updated_at"`
+	LeadNotice        *leadNoticeDoc `bson:"lead_notice,omitempty"`
+	ID                bson.ObjectID  `bson:"_id,omitempty"`
+	Name              string         `bson:"name"`
+	Slug              string         `bson:"slug"`
+	OwnerID           bson.ObjectID  `bson:"owner_id"`
+	TeamSize          int            `bson:"team_size"`
+	Status            string         `bson:"status"`
+	SeatsLimit        int            `bson:"seats_limit"`
+	SeatsUsed         int            `bson:"seats_used"`
+	TrafficLimitBytes int64          `bson:"traffic_limit_bytes"`
+	ExpiresAt         *time.Time     `bson:"expires_at,omitempty"`
+	UTM               *utmDoc        `bson:"utm,omitempty"`
+	CreatedAt         time.Time      `bson:"created_at"`
+	UpdatedAt         time.Time      `bson:"updated_at"`
 }
 
 type utmDoc struct {
@@ -124,6 +125,7 @@ func (s *Store) Create(ctx context.Context, org *Organization) error {
 		TrafficLimitBytes: org.TrafficLimitBytes,
 		ExpiresAt:         org.ExpiresAt,
 		UTM:               utmDocOf(org.UTM),
+		LeadNotice:        newLeadNotice(org.LeadRecipients, org.CreatedAt),
 		CreatedAt:         org.CreatedAt,
 		UpdatedAt:         org.UpdatedAt,
 	}); err != nil {

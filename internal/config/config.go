@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ const (
 )
 
 var cardCurrencies = map[string]bool{"RUB": true, "USD": true, "EUR": true, "GBP": true}
+var telegramBotTokenPattern = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]{30,}$`)
 
 type loadError struct {
 	problems []string
@@ -125,7 +127,16 @@ type Email struct {
 
 func (e Email) Enabled() bool { return e.APIKey != "" }
 
+type Telegram struct {
+	BotToken          string
+	AdminIDs          []int64
+	LeadNotifications bool
+}
+
+func (t Telegram) Enabled() bool { return t.BotToken != "" && len(t.AdminIDs) > 0 }
+
 type Config struct {
+	Telegram         Telegram
 	Env              string
 	HTTP             HTTP
 	Billing          Billing
@@ -164,6 +175,11 @@ func Load() (*Config, error) {
 
 	cfg := &Config{
 		Env: appEnv,
+		Telegram: Telegram{
+			BotToken:          env("TELEGRAM_BOT_TOKEN", ""),
+			AdminIDs:          telegramAdminIDs(envList("TELEGRAM_ADMIN_IDS", nil), fail),
+			LeadNotifications: envBool("TELEGRAM_LEAD_NOTIFICATIONS", false, fail),
+		},
 		HTTP: HTTP{
 			Addr:           env("HTTP_ADDR", ":8080"),
 			ReadTimeout:    envDuration("HTTP_READ_TIMEOUT", 10*time.Second, fail),
@@ -314,6 +330,7 @@ func (c *Config) validate(fail *loadError) {
 		}
 	}
 
+	c.validateTelegram(fail)
 	c.validateNowPayments(fail)
 	c.validateCloudPayments(fail)
 
@@ -512,4 +529,44 @@ func envDuration(key string, def time.Duration, fail *loadError) time.Duration {
 
 func normalizeEmail(value string) string {
 	return strings.ToLower(strings.TrimSpace(value))
+}
+
+func telegramAdminIDs(values []string, fail *loadError) []int64 {
+	ids := make([]int64, 0, len(values))
+	seen := map[int64]bool{}
+	for _, value := range values {
+		id, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || id <= 0 || id > 1<<52 {
+			fail.add("TELEGRAM_ADMIN_IDS must contain positive numeric Telegram user IDs")
+			continue
+		}
+		if !seen[id] {
+			ids = append(ids, id)
+			seen[id] = true
+		}
+	}
+	if len(ids) > 20 {
+		fail.add("TELEGRAM_ADMIN_IDS supports at most 20 administrators")
+	}
+	return ids
+}
+
+func (c *Config) validateTelegram(fail *loadError) {
+	t := c.Telegram
+	if t.BotToken != "" && !telegramBotTokenPattern.MatchString(t.BotToken) {
+		fail.add("TELEGRAM_BOT_TOKEN has an invalid format")
+	}
+	if (t.BotToken != "" || len(t.AdminIDs) > 0 || t.LeadNotifications) && !t.Enabled() {
+		fail.add("TELEGRAM_BOT_TOKEN and TELEGRAM_ADMIN_IDS must be configured together")
+	}
+	if t.Enabled() && c.IsProduction() {
+		if !strings.HasPrefix(c.PublicURL, "https://") {
+			fail.add("APP_PUBLIC_URL must be https for Telegram admin APIs in production")
+		}
+		for _, origin := range c.HTTP.AllowedOrigins {
+			if strings.Contains(origin, "*") {
+				fail.add("CORS_ALLOWED_ORIGINS must use explicit origins for Telegram admin APIs")
+			}
+		}
+	}
 }

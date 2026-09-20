@@ -33,6 +33,8 @@ servers:
     description: Текущий хост
 
 tags:
+  - name: platform-admin
+    description: Закрытый Telegram Mini App для администраторов установки
   - name: users
     description: Люди организации — администраторы и сотрудники одной ручкой
   - name: vpn
@@ -1805,14 +1807,203 @@ paths:
         "429": { $ref: "#/components/responses/TooManyRequests" }
         "503": { $ref: "#/components/responses/ProbesDisabled" }
 
+  /api/v1/admin/auth:
+    post:
+      tags: [platform-admin]
+      summary: Обмен Telegram initData на одноразовую админскую сессию
+      security: []
+      description: |
+        Передать исходную строку Telegram.WebApp.initData, а не initDataUnsafe.
+        HMAC-SHA256, возраст до 5 минут, допустимое опережение часов до 30 секунд.
+        Разрешены только числовые ID из TELEGRAM_ADMIN_IDS. initData одноразовые,
+        повтор в том числе после logout — 401. Сессия на 15 минут без refresh.
+        После истечения заново открыть Mini App. Хранить токен только в памяти.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [init_data]
+              properties:
+                init_data: { type: string, maxLength: 16384 }
+      responses:
+        '200':
+          description: Успех. Cache-Control private, no-store.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminAuth' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/admin/me:
+    get:
+      tags: [platform-admin]
+      summary: Текущая сессия администратора
+      security: [{ adminBearer: [] }]
+      responses:
+        '200':
+          description: Успех. Cache-Control private, no-store.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminSession' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/admin/logout:
+    post:
+      tags: [platform-admin]
+      summary: Отозвать текущую сессию администратора
+      security: [{ adminBearer: [] }]
+      responses:
+        '204':
+          description: Сессия отозвана, initData повторно использовать нельзя
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/admin/overview:
+    get:
+      tags: [platform-admin]
+      summary: Общая статистика установки
+      security: [{ adminBearer: [] }]
+      description: |
+        Снимок кешируется на 30 секунд, as_of — время начала расчёта.
+        Организации total исключает closed, users total исключает removed.
+        Прирост — все регистрации, включая впоследствии удалённые, за скользящие
+        7/30 суток; daily_* — UTC-дни внутри последних 30 суток, без пустых дней.
+        payments считает успешные записи платежей за скользящие 7/30 суток;
+        возвраты и незавершённые попытки в количество оплат не входят.
+        connected_users — пользователи, у которых когда-либо наблюдался
+        положительный счётчик VPN-трафика; это не число находящихся online.
+        paid_organizations — уникальные организации со счётом paid за всё время.
+        Доход по журналу payments: поступления минус отдельные записи возвратов,
+        отдельно по валютам, целые минимальные единицы. Это не прибыль и не MRR.
+        Пробные подписки не считаются оплаченными. active_paid — доступ сейчас
+        у подписки с оплаченным периодом, включая grace; trialing — только
+        без оплаченного периода. Денежные окна используют paid_at или created_at.
+      responses:
+        '200':
+          description: Успех. Cache-Control private, no-store.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminOverview' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/admin/organizations:
+    get:
+      tags: [platform-admin]
+      summary: Организации с количеством пользователей и карточкой лида
+      security: [{ adminBearer: [] }]
+      parameters:
+        - $ref: '#/components/parameters/AdminCursor'
+        - $ref: '#/components/parameters/AdminLimit'
+      responses:
+        '200':
+          description: Успех. Cache-Control private, no-store.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminOrganizationPage' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/admin/organizations/{id}:
+    get:
+      tags: [platform-admin]
+      summary: Карточка организации и владельца
+      security: [{ adminBearer: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ObjectID'
+      responses:
+        '200':
+          description: Успех. Cache-Control private, no-store.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminOrganization' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/admin/leads:
+    get:
+      tags: [platform-admin]
+      summary: "Новые лиды: организации от последних к первым"
+      security: [{ adminBearer: [] }]
+      parameters:
+        - $ref: '#/components/parameters/AdminCursor'
+        - $ref: '#/components/parameters/AdminLimit'
+      responses:
+        '200':
+          description: Успех. Cache-Control private, no-store.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminOrganizationPage' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/admin/servers:
+    get:
+      tags: [platform-admin]
+      summary: Все серверы, включая резерв и выведенные из эксплуатации
+      security: [{ adminBearer: [] }]
+      parameters:
+        - $ref: '#/components/parameters/AdminCursor'
+        - $ref: '#/components/parameters/AdminLimit'
+      responses:
+        '200':
+          description: Успех. Cache-Control private, no-store.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminServerPage' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
 components:
   securitySchemes:
+    adminBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: Только токен tga_ от POST /api/v1/admin/auth. Пользовательский JWT не подходит.
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
 
   parameters:
+    AdminCursor:
+      name: cursor
+      in: query
+      description: next_cursor из предыдущего ответа; пустое значение для первой страницы.
+      schema: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
+    AdminLimit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
     ObjectID:
       name: id
       in: path
@@ -1991,6 +2182,173 @@ components:
           example: { error: a user with this email already exists }
 
   schemas:
+    AdminSession:
+      type: object
+      required: [admin_id, expires_at]
+      properties:
+        admin_id: { type: integer, format: int64 }
+        expires_at: { type: string, format: date-time }
+    AdminAuth:
+      allOf:
+        - $ref: '#/components/schemas/AdminSession'
+        - type: object
+          required: [access_token, token_type]
+          properties:
+            access_token: { type: string }
+            token_type: { type: string, enum: [Bearer] }
+    AdminCounts:
+      type: object
+      required: [total, new_7_days, new_30_days]
+      properties:
+        total: { type: integer, format: int64 }
+        new_7_days: { type: integer, format: int64 }
+        new_30_days: { type: integer, format: int64 }
+    AdminDay:
+      type: object
+      required: [date, count]
+      properties:
+        date: { type: string, format: date }
+        count: { type: integer, format: int64 }
+    AdminRevenue:
+      type: object
+      required: [currency, received_cents, refunded_cents, net_cents, net_7_days_cents, net_30_days_cents]
+      properties:
+        currency: { type: string }
+        received_cents: { type: integer, format: int64 }
+        refunded_cents: { type: integer, format: int64 }
+        net_cents: { type: integer, format: int64 }
+        net_7_days_cents: { type: integer, format: int64 }
+        net_30_days_cents: { type: integer, format: int64 }
+    AdminOverview:
+      type: object
+      required: [as_of, cache_ttl_seconds, organizations, users, payments, connected_users, subscriptions, revenue, daily_organizations, daily_users, pending_notifications, failed_notifications]
+      properties:
+        as_of: { type: string, format: date-time }
+        cache_ttl_seconds: { type: integer, example: 30 }
+        organizations: { $ref: '#/components/schemas/AdminCounts' }
+        users: { $ref: '#/components/schemas/AdminCounts' }
+        payments:
+          type: object
+          required: [last_7_days, last_30_days]
+          properties:
+            last_7_days: { type: integer, format: int64 }
+            last_30_days: { type: integer, format: int64 }
+        connected_users:
+          type: integer
+          format: int64
+          description: Пользователи с когда-либо наблюдавшимся VPN-трафиком, кроме removed. Не текущий online.
+        subscriptions:
+          type: object
+          required: [paid_organizations, active_paid, trialing, past_due, expired, canceled]
+          properties:
+            paid_organizations: { type: integer, format: int64 }
+            active_paid: { type: integer, format: int64 }
+            trialing: { type: integer, format: int64 }
+            past_due: { type: integer, format: int64 }
+            expired: { type: integer, format: int64 }
+            canceled: { type: integer, format: int64 }
+        revenue:
+          type: array
+          items: { $ref: '#/components/schemas/AdminRevenue' }
+        daily_organizations:
+          type: array
+          items: { $ref: '#/components/schemas/AdminDay' }
+        daily_users:
+          type: array
+          items: { $ref: '#/components/schemas/AdminDay' }
+        pending_notifications: { type: integer, format: int64 }
+        failed_notifications: { type: integer, format: int64 }
+    AdminLeadOwner:
+      type: object
+      nullable: true
+      required: [id, name, email, contact, status, email_verified, provisioned, traffic_observed, vpn_connection_status, vpn_observed_at, last_sampled_at, first_vpn_activity_at, last_vpn_activity_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string }
+        contact:
+          type: string
+          description: Самостоятельно указанный контакт, в том числе Telegram. Не подтверждённый Telegram ID.
+        status: { type: string }
+        email_verified: { type: boolean }
+        provisioned: { type: boolean }
+        traffic_observed: { type: boolean }
+        vpn_connection_status:
+          type: string
+          enum: [unknown, no_traffic_observed, traffic_observed]
+          description: Наблюдение трафика, не текущий online. unknown также означает отсутствие успешных измерений.
+        last_sampled_at: { type: string, format: date-time, nullable: true }
+        vpn_observed_at: { type: string, format: date-time, nullable: true }
+        first_vpn_activity_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Первое наблюдение положительного счётчика после внедрения; не точное время первого соединения.
+        last_vpn_activity_at: { type: string, format: date-time, nullable: true }
+    AdminLeadSubscription:
+      type: object
+      nullable: true
+      required: [plan_id, plan_name, status, trial_ends_at, current_period_end, access_until]
+      properties:
+        plan_id: { type: string }
+        plan_name: { type: string }
+        status: { type: string }
+        trial_ends_at: { type: string, format: date-time, nullable: true }
+        current_period_end: { type: string, format: date-time, nullable: true }
+        access_until: { type: string, format: date-time, nullable: true }
+    AdminOrganization:
+      type: object
+      required: [id, name, status, created_at, team_size, seats_limit, users_count, access_active, utm, owner, subscription]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        status: { type: string }
+        created_at: { type: string, format: date-time }
+        team_size: { type: integer }
+        seats_limit: { type: integer }
+        users_count: { type: integer, format: int64 }
+        access_active: { type: boolean }
+        utm:
+          type: object
+          required: [source, medium, campaign, term, content]
+          properties:
+            source: { type: string }
+            medium: { type: string }
+            campaign: { type: string }
+            term: { type: string }
+            content: { type: string }
+        owner: { $ref: '#/components/schemas/AdminLeadOwner' }
+        subscription: { $ref: '#/components/schemas/AdminLeadSubscription' }
+    AdminOrganizationPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AdminOrganization' }
+        next_cursor: { type: string, description: Пустая строка означает последнюю страницу }
+    AdminServer:
+      type: object
+      required: [id, code, name, admin_status, health, checked_at, stale, status]
+      properties:
+        id: { type: string }
+        code: { type: string }
+        name: { type: string }
+        admin_status: { type: string }
+        health: { type: string }
+        checked_at: { type: string, format: date-time, nullable: true }
+        stale: { type: boolean, description: Наблюдение старше трёх HEALTH_INTERVAL либо отсутствует }
+        status: { type: string, enum: [available, unavailable, maintenance, degraded, unknown] }
+    AdminServerPage:
+      type: object
+      required: [as_of, items, next_cursor]
+      properties:
+        as_of: { type: string, format: date-time }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AdminServer' }
+        next_cursor: { type: string }
+
     Error:
       type: object
       properties:
@@ -2398,7 +2756,7 @@ components:
           description: |
             Адрес, который вставляют в клиент VPN. Из него страница рисует
             QR-код и его копирует кнопка.
-          example: https://sub.example.com/s/2f1a9c...
+          example: "https://sub.example.com/s/2f1a9c..."
         clients:
           type: array
           description: Куда скачать клиент. Рекомендованный на платформе идёт первым.
@@ -2409,7 +2767,7 @@ components:
                 type: string
                 enum: [ios, android, windows, macos, linux]
               name: { type: string, example: Happ }
-              url: { type: string, example: https://happ.su }
+              url: { type: string, example: "https://happ.su" }
               recommended: { type: boolean }
 
     User:
@@ -2764,4 +3122,3 @@ components:
 
 security:
   - bearerAuth: []
-

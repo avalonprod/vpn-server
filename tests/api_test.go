@@ -80,6 +80,15 @@ func TestEveryRouteIsDocumented(t *testing.T) {
 
 func TestOnlyExpectedRoutesExist(t *testing.T) {
 	expected := map[string]bool{
+		"POST /api/v1/admin/auth":              true,
+		"GET /api/v1/admin/me":                 true,
+		"POST /api/v1/admin/logout":            true,
+		"GET /api/v1/admin/overview":           true,
+		"GET /api/v1/admin/organizations":      true,
+		"GET /api/v1/admin/organizations/{id}": true,
+		"GET /api/v1/admin/leads":              true,
+		"GET /api/v1/admin/servers":            true,
+
 		"GET /health":                     true,
 		"GET /docs":                       true,
 		"GET /openapi.yaml":               true,
