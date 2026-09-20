@@ -32,13 +32,14 @@ type Mailer interface {
 }
 
 type Config struct {
-	Trial           time.Duration
-	CallbackURL     string
-	ThreeDSURL      string
-	CardCurrency    string
-	CardPublicID    string
-	CardVerifyCents int64
-	PlanRequestTo   []string
+	Trial                         time.Duration
+	CallbackURL                   string
+	ThreeDSURL                    string
+	CardCurrency                  string
+	CardPublicID                  string
+	CardVerifyCents               int64
+	PlanRequestTo                 []string
+	PlanRequestTelegramRecipients []int64
 }
 
 type Service struct {

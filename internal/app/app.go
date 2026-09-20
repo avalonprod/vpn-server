@@ -110,7 +110,7 @@ func Run() error {
 
 	var adminAuth *admin.Auth
 	var adminData *admin.Store
-	var leadRecipients []int64
+	var notificationRecipients []int64
 	if cfg.Telegram.Enabled() {
 		adminAuth = admin.NewAuth(db, cfg.Telegram.BotToken, cfg.Telegram.AdminIDs)
 		adminData = admin.NewStore(db, 3*cfg.Workers.HealthInterval)
@@ -125,11 +125,14 @@ func Run() error {
 		if cfg.Telegram.LeadNotifications {
 			indexCtx, cancel := context.WithTimeout(ctx, cfg.Mongo.Timeout)
 			err := organizations.EnsureLeadNoticeIndex(indexCtx)
+			if err == nil {
+				err = billingStore.EnsurePlanRequestNoticeIndex(indexCtx)
+			}
 			cancel()
 			if err != nil {
 				return err
 			}
-			leadRecipients = cfg.Telegram.AdminIDs
+			notificationRecipients = cfg.Telegram.AdminIDs
 		}
 	}
 
@@ -201,13 +204,14 @@ func Run() error {
 
 	billingService := billing.NewService(billingStore, organizations, activityService,
 		crypto, cards, vault, mail, billing.Config{
-			Trial:           cfg.Billing.Trial,
-			CallbackURL:     cfg.PublicURL + api.CallbackPath,
-			ThreeDSURL:      cfg.PublicURL + api.ThreeDSPath,
-			CardCurrency:    cfg.CloudPayments.Currency,
-			CardPublicID:    cfg.CloudPayments.PublicID,
-			CardVerifyCents: int64(cfg.CloudPayments.VerifyCents),
-			PlanRequestTo:   cfg.PlanRequestTo,
+			Trial:                         cfg.Billing.Trial,
+			CallbackURL:                   cfg.PublicURL + api.CallbackPath,
+			ThreeDSURL:                    cfg.PublicURL + api.ThreeDSPath,
+			CardCurrency:                  cfg.CloudPayments.Currency,
+			CardPublicID:                  cfg.CloudPayments.PublicID,
+			CardVerifyCents:               int64(cfg.CloudPayments.VerifyCents),
+			PlanRequestTo:                 cfg.PlanRequestTo,
+			PlanRequestTelegramRecipients: notificationRecipients,
 		})
 
 	catalogCtx, cancelCatalog := context.WithTimeout(ctx, cfg.Mongo.Timeout)
@@ -239,7 +243,7 @@ func Run() error {
 
 	userService := user.NewService(users, sessions, organizations,
 		activityService, provider, mail, tokens, user.Config{
-			LeadRecipients:   leadRecipients,
+			LeadRecipients:   notificationRecipients,
 			AccessTokenTTL:   cfg.JWT.AccessTokenTTL,
 			RefreshTokenTTL:  cfg.JWT.RefreshTTL,
 			VerificationTTL:  cfg.VerificationTTL,
@@ -268,8 +272,11 @@ func Run() error {
 	}
 
 	if cfg.Telegram.LeadNotifications {
-		notifier := leadnotify.New(organizations, adminData, telegram.NewClient(cfg.Telegram.BotToken, nil), cfg.Telegram.AdminIDs)
-		start("telegram-leads", notifier.Run)
+		telegramClient := telegram.NewClient(cfg.Telegram.BotToken, nil)
+		leadNotifier := leadnotify.New(organizations, adminData, telegramClient, cfg.Telegram.AdminIDs)
+		planRequestNotifier := leadnotify.NewPlanRequestWorker(billingStore, telegramClient, cfg.Telegram.AdminIDs)
+		start("telegram-leads", leadNotifier.Run)
+		start("telegram-plan-requests", planRequestNotifier.Run)
 	}
 	start("seats-recount", userService.RunSeatsRecount)
 	start("billing", func(ctx context.Context) { billingService.Run(ctx, cfg.Billing.Interval) })

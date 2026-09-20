@@ -217,7 +217,20 @@ func (s *Store) overview(ctx context.Context, now time.Time) (*Overview, error) 
 		return nil, err
 	}
 	out.FailedNotifications, err = s.db.Collection("organizations").CountDocuments(ctx, bson.M{"lead_notice.pending": true, "lead_notice.last_error": bson.M{"$gt": ""}})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	planRequestPending, err := s.db.Collection("plan_requests").CountDocuments(ctx, bson.M{"telegram_notice.pending": true})
+	if err != nil {
+		return nil, err
+	}
+	planRequestFailed, err := s.db.Collection("plan_requests").CountDocuments(ctx, bson.M{"telegram_notice.pending": true, "telegram_notice.last_error": bson.M{"$gt": ""}})
+	if err != nil {
+		return nil, err
+	}
+	out.PendingNotifications += planRequestPending
+	out.FailedNotifications += planRequestFailed
+	return out, nil
 }
 
 func pageFilter(cursor string, limit int) (bson.M, error) {

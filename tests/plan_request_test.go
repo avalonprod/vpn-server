@@ -13,9 +13,12 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/spaceszone/vpn-server/internal/activity"
+	"github.com/spaceszone/vpn-server/internal/admin"
 	"github.com/spaceszone/vpn-server/internal/billing"
+	"github.com/spaceszone/vpn-server/internal/leadnotify"
 	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/internal/storage"
+	"github.com/spaceszone/vpn-server/internal/telegram"
 	"github.com/spaceszone/vpn-server/pkg/mailer"
 )
 
@@ -442,5 +445,125 @@ func TestWithoutAddressesNothingIsEmailedAndNothingIsMarked(t *testing.T) {
 	}
 	if r.notifiedAt(t, org.ID) != nil {
 		t.Fatal("без адресов заявка не должна считаться отправленной: адреса могут появиться позже")
+	}
+}
+
+type planRequestTelegramSender struct {
+	mu     sync.Mutex
+	calls  map[int64]int
+	failID int64
+}
+
+func (s *planRequestTelegramSender) Send(_ context.Context, id int64, text string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls[id]++
+	if s.failID == id {
+		return &telegram.SendError{Code: 429, RetryAfter: time.Minute}
+	}
+	if !strings.Contains(text, "Запрос нового тарифа") {
+		return errors.New("wrong message")
+	}
+	return nil
+}
+
+func (s *planRequestTelegramSender) counts() map[int64]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	result := make(map[int64]int, len(s.calls))
+	for id, count := range s.calls {
+		result[id] = count
+	}
+	return result
+}
+
+func duePlanRequestNotices(t *testing.T, r *billingRig) {
+	t.Helper()
+	if _, err := r.db.Collection("plan_requests").UpdateMany(context.Background(),
+		bson.M{"telegram_notice.pending": true},
+		bson.M{"$set": bson.M{"telegram_notice.next_at": time.Now().Add(-time.Second)}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPlanRequestTelegramNotificationPersistsRetryAndRecipients(t *testing.T) {
+	r := newBillingRig(t)
+	ctx := context.Background()
+	if err := r.store.EnsurePlanRequestNoticeIndex(ctx); err != nil {
+		t.Fatal(err)
+	}
+	service := billing.NewService(r.store, r.orgs,
+		activity.NewService(activity.NewStore(r.db, time.Hour)),
+		r.crypto, nil, nil, nil,
+		billing.Config{PlanRequestTelegramRecipients: []int64{123, 456, 789}},
+	)
+	request, created, err := service.RequestPlan(ctx, r.org.ID, requesterOf(r))
+	if err != nil || !created {
+		t.Fatalf("request: created=%v err=%v", created, err)
+	}
+
+	sender := &planRequestTelegramSender{calls: map[int64]int{}, failID: 456}
+	worker := leadnotify.NewPlanRequestWorker(r.store, sender, []int64{123, 456})
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := worker.RunOnce(ctx); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if calls := sender.counts(); calls[123] != 1 || calls[456] != 1 || calls[789] != 0 {
+		t.Fatalf("duplicate or unapproved recipients: %v", calls)
+	}
+	overview, err := admin.NewStore(r.db, time.Minute).Overview(ctx)
+	if err != nil || overview.PendingNotifications != 1 || overview.FailedNotifications != 1 {
+		t.Fatalf("failure invisible: %+v %v", overview, err)
+	}
+
+	id, _ := bson.ObjectIDFromHex(request.ID)
+	var queued struct {
+		Notice struct {
+			Next time.Time `bson:"next_at"`
+		} `bson:"telegram_notice"`
+	}
+	if err := r.db.Collection("plan_requests").FindOne(ctx, bson.M{"_id": id}).Decode(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if time.Until(queued.Notice.Next) < 50*time.Second {
+		t.Fatal("Telegram retry_after not respected")
+	}
+
+	duePlanRequestNotices(t, r)
+	sender.failID = 0
+	restarted := leadnotify.NewPlanRequestWorker(r.store, sender, []int64{123, 456, 999})
+	if err := restarted.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if calls := sender.counts(); calls[123] != 1 || calls[456] != 2 || calls[789] != 0 || calls[999] != 0 {
+		t.Fatalf("delivered or added recipients notified: %v", calls)
+	}
+	count, err := r.db.Collection("plan_requests").CountDocuments(ctx, bson.M{"telegram_notice.pending": true})
+	if err != nil || count != 0 {
+		t.Fatalf("queue not completed: %d %v", count, err)
+	}
+}
+
+func TestDisabledPlanRequestTelegramNotificationsDoNotQueueHistory(t *testing.T) {
+	r := newBillingRig(t)
+	if _, _, err := r.service.RequestPlan(context.Background(), r.org.ID, requesterOf(r)); err != nil {
+		t.Fatal(err)
+	}
+	docs := r.planRequestDocs(t, r.org.ID)
+	if len(docs) != 1 {
+		t.Fatalf("plan requests: %d", len(docs))
+	}
+	if _, exists := docs[0]["telegram_notice"]; exists {
+		t.Fatal("disabled Telegram integration queued a historical notification")
 	}
 }

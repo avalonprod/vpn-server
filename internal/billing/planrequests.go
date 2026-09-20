@@ -48,7 +48,7 @@ func (s *Service) RequestPlan(ctx context.Context, orgID string,
 		CreatedAt:        nowUTC(),
 	}
 
-	err = s.store.CreatePlanRequest(ctx, request)
+	err = s.store.CreatePlanRequest(ctx, request, s.cfg.PlanRequestTelegramRecipients)
 	if errors.Is(err, storage.ErrDuplicate) {
 		return s.planRequestFromRace(ctx, orgID)
 	}

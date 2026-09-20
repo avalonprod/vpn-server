@@ -19,6 +19,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/spaceszone/vpn-server/internal/admin"
+	"github.com/spaceszone/vpn-server/internal/billing"
 	"github.com/spaceszone/vpn-server/internal/config"
 	"github.com/spaceszone/vpn-server/internal/leadnotify"
 	"github.com/spaceszone/vpn-server/internal/telegram"
@@ -132,16 +133,72 @@ func TestTelegramSendProtectsContentAndHandlesFailures(t *testing.T) {
 
 func TestTelegramLeadMessageIsBoundedAndHonest(t *testing.T) {
 	long := strings.Repeat("🚀", 300)
-	lead := &admin.Organization{ID: "lead-id", Name: long, CreatedAt: time.Now(), Owner: &admin.LeadOwner{Name: long, Email: long, Contact: long}, UTM: admin.UTM{Source: long, Medium: long, Campaign: long, Term: long, Content: long}}
+	lead := &admin.Organization{
+		ID:           "lead-id",
+		Name:         long,
+		CreatedAt:    time.Now(),
+		AccessActive: true,
+		Owner: &admin.LeadOwner{
+			Name:                long,
+			Email:               long,
+			Contact:             long,
+			EmailVerified:       true,
+			Provisioned:         true,
+			TrafficObserved:     true,
+			VPNConnectionStatus: "connected-marker",
+		},
+		Subscription: &admin.LeadSubscription{PlanID: "plan-marker", PlanName: "Plan marker", Status: "subscription-marker"},
+		UTM:          admin.UTM{Source: long, Medium: long, Campaign: long, Term: long, Content: long},
+	}
 	message := leadnotify.FormatLead(lead)
 	if len(utf16.Encode([]rune(message))) > 4096 {
 		t.Fatal("message exceeds Telegram limit")
 	}
-	if !strings.Contains(message, "ещё не выбран") || !strings.Contains(message, "нет данных о подключении") {
-		t.Fatal("unknown state presented as known")
+	for _, section := range []string{"🆕 Новый лид", "👤 Контакт", "🏢 Организация", "📣 Источник", "🆔 ID организации: lead-id"} {
+		if !strings.Contains(message, section) {
+			t.Fatalf("missing message section %q: %s", section, message)
+		}
+	}
+	for _, excluded := range []string{"Почта подтверждена", "VPN-доступ создан", "Доступ организации активен", "Подключение", "Подписка", "Тариф", "connected-marker", "plan-marker", "Plan marker", "subscription-marker"} {
+		if strings.Contains(message, excluded) {
+			t.Fatalf("registration-time message contains %q: %s", excluded, message)
+		}
 	}
 	lead.Owner.Name = "test\nНовый лид\u202e"
 	message = leadnotify.FormatLead(lead)
+	if strings.Contains(message, "test\n") || strings.Contains(message, "\u202e") {
+		t.Fatal("untrusted control characters retained")
+	}
+}
+
+func TestTelegramLeadMessageHandlesMissingUTM(t *testing.T) {
+	message := leadnotify.FormatLead(&admin.Organization{ID: "lead-id", CreatedAt: time.Date(2026, 9, 20, 12, 34, 0, 0, time.UTC)})
+	if !strings.Contains(message, "• UTM-метки не указаны") || !strings.Contains(message, "• Регистрация: 20.09.2026, 12:34 UTC") {
+		t.Fatalf("missing UTM or readable registration time: %s", message)
+	}
+}
+
+func TestTelegramPlanRequestMessageIsBoundedAndSafe(t *testing.T) {
+	long := strings.Repeat("🚀", 300)
+	request := &billing.PlanRequest{
+		ID:               "request-id",
+		OrganizationID:   "organization-id",
+		OrganizationName: long,
+		TeamSize:         45,
+		Requester:        billing.Requester{Name: long, Email: long, Contact: long},
+		CreatedAt:        time.Date(2026, 9, 20, 12, 34, 0, 0, time.UTC),
+	}
+	message := leadnotify.FormatPlanRequest(request)
+	if len(utf16.Encode([]rune(message))) > 4096 {
+		t.Fatal("message exceeds Telegram limit")
+	}
+	for _, value := range []string{"📋 Запрос нового тарифа", "👤 Контакт", "🏢 Организация", "• Размер команды: 45", "• Запрос создан: 20.09.2026, 12:34 UTC", "🆔 ID заявки: request-id", "🆔 ID организации: organization-id"} {
+		if !strings.Contains(message, value) {
+			t.Fatalf("missing message value %q: %s", value, message)
+		}
+	}
+	request.Requester.Name = "test\nНовый тариф\u202e"
+	message = leadnotify.FormatPlanRequest(request)
 	if strings.Contains(message, "test\n") || strings.Contains(message, "\u202e") {
 		t.Fatal("untrusted control characters retained")
 	}

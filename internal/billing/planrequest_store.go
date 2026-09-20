@@ -13,17 +13,18 @@ import (
 )
 
 type planRequestDoc struct {
-	ID               bson.ObjectID `bson:"_id"`
-	OrganizationID   bson.ObjectID `bson:"organization_id"`
-	OrganizationName string        `bson:"organization_name"`
-	TeamSize         int           `bson:"team_size,omitempty"`
-	UserID           bson.ObjectID `bson:"user_id"`
-	UserName         string        `bson:"user_name"`
-	UserEmail        string        `bson:"user_email"`
-	UserContact      string        `bson:"user_contact,omitempty"`
-	Status           string        `bson:"status"`
-	CreatedAt        time.Time     `bson:"created_at"`
-	NotifiedAt       *time.Time    `bson:"notified_at,omitempty"`
+	TelegramNotice   *planRequestNoticeDoc `bson:"telegram_notice,omitempty"`
+	ID               bson.ObjectID         `bson:"_id"`
+	OrganizationID   bson.ObjectID         `bson:"organization_id"`
+	OrganizationName string                `bson:"organization_name"`
+	TeamSize         int                   `bson:"team_size,omitempty"`
+	UserID           bson.ObjectID         `bson:"user_id"`
+	UserName         string                `bson:"user_name"`
+	UserEmail        string                `bson:"user_email"`
+	UserContact      string                `bson:"user_contact,omitempty"`
+	Status           string                `bson:"status"`
+	CreatedAt        time.Time             `bson:"created_at"`
+	NotifiedAt       *time.Time            `bson:"notified_at,omitempty"`
 }
 
 func (d planRequestDoc) toModel() *PlanRequest {
@@ -55,7 +56,7 @@ func (s *Store) ensurePlanRequestIndexes(ctx context.Context) error {
 	})
 }
 
-func (s *Store) CreatePlanRequest(ctx context.Context, req *PlanRequest) error {
+func (s *Store) CreatePlanRequest(ctx context.Context, req *PlanRequest, telegramRecipients []int64) error {
 	id, err := storage.ObjectID(req.ID)
 	if err != nil {
 		return err
@@ -80,6 +81,7 @@ func (s *Store) CreatePlanRequest(ctx context.Context, req *PlanRequest) error {
 		UserContact:      req.Requester.Contact,
 		Status:           string(req.Status),
 		CreatedAt:        req.CreatedAt,
+		TelegramNotice:   newPlanRequestNotice(telegramRecipients, req.CreatedAt),
 	})
 	if storage.IsDuplicate(err) {
 		return storage.ErrDuplicate

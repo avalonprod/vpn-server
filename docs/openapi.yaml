@@ -2256,8 +2256,14 @@ components:
         daily_users:
           type: array
           items: { $ref: '#/components/schemas/AdminDay' }
-        pending_notifications: { type: integer, format: int64 }
-        failed_notifications: { type: integer, format: int64 }
+        pending_notifications:
+          type: integer
+          format: int64
+          description: Ожидающие Telegram-уведомления о регистрациях и заявках на тариф.
+        failed_notifications:
+          type: integer
+          format: int64
+          description: Ожидающие Telegram-уведомления, последняя отправка которых завершилась ошибкой.
     AdminLeadOwner:
       type: object
       nullable: true

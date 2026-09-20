@@ -133,32 +133,34 @@ func display(value string) string {
 func FormatLead(lead *admin.Organization) string {
 	owner := lead.Owner
 	if owner == nil {
-		owner = &admin.LeadOwner{VPNConnectionStatus: "unknown"}
+		owner = &admin.LeadOwner{}
 	}
-	plan := "ещё не выбран"
-	subStatus := "нет подписки"
-	if lead.Subscription != nil {
-		plan = lead.Subscription.PlanName
-		if plan == "" {
-			plan = lead.Subscription.PlanID
+
+	var message strings.Builder
+	fmt.Fprintf(&message, "🆕 Новый лид\n\n👤 Контакт\n• Имя: %s\n• Email: %s\n• Telegram / контакт: %s\n\n", display(owner.Name), display(owner.Email), display(owner.Contact))
+	fmt.Fprintf(&message, "🏢 Организация\n• Название: %s\n• Размер команды: %d\n• Регистрация: %s UTC\n\n", display(lead.Name), lead.TeamSize, lead.CreatedAt.UTC().Format("02.01.2006, 15:04"))
+	message.WriteString("📣 Источник\n")
+	utmCount := 0
+	for _, field := range []struct {
+		name  string
+		value string
+	}{
+		{name: "Source", value: lead.UTM.Source},
+		{name: "Medium", value: lead.UTM.Medium},
+		{name: "Campaign", value: lead.UTM.Campaign},
+		{name: "Term", value: lead.UTM.Term},
+		{name: "Content", value: lead.UTM.Content},
+	} {
+		value := display(field.value)
+		if value == "—" {
+			continue
 		}
-		subStatus = lead.Subscription.Status
+		fmt.Fprintf(&message, "• %s: %s\n", field.name, value)
+		utmCount++
 	}
-	connection := "нет данных о подключении"
-	if owner.VPNConnectionStatus == "no_traffic_observed" {
-		connection = "трафик пока не зафиксирован"
+	if utmCount == 0 {
+		message.WriteString("• UTM-метки не указаны\n")
 	}
-	if owner.TrafficObserved {
-		connection = "VPN-трафик зафиксирован (не признак онлайн)"
-	}
-	yesNo := func(value bool) string {
-		if value {
-			return "да"
-		}
-		return "нет"
-	}
-	return fmt.Sprintf("Новый лид\nID: %s\nИмя: %s\nОрганизация: %s\nEmail: %s\nКонтакт / Telegram: %s\nРазмер команды: %d\nТариф: %s\nПодписка: %s\nРегистрация (UTC): %s\nПочта подтверждена: %s\nVPN-доступ создан: %s\nДоступ организации активен: %s\nПодключение: %s\nUTM source: %s\nUTM medium: %s\nUTM campaign: %s\nUTM term: %s\nUTM content: %s\nСостояние на момент отправки.",
-		display(lead.ID), display(owner.Name), display(lead.Name), display(owner.Email), display(owner.Contact), lead.TeamSize,
-		display(plan), display(subStatus), lead.CreatedAt.UTC().Format(time.RFC3339), yesNo(owner.EmailVerified), yesNo(owner.Provisioned), yesNo(lead.AccessActive), connection,
-		display(lead.UTM.Source), display(lead.UTM.Medium), display(lead.UTM.Campaign), display(lead.UTM.Term), display(lead.UTM.Content))
+	fmt.Fprintf(&message, "\n🆔 ID организации: %s", display(lead.ID))
+	return message.String()
 }
