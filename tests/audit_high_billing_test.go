@@ -216,7 +216,7 @@ func TestOperatorApprovalCreditsACryptoPaymentUnderReview(t *testing.T) {
 		t.Fatalf("счёт: %v", err)
 	}
 	if after.Status != billing.InvoicePaid {
-		t.Fatalf("оператор снял needs_review, как обещает CLAUDE.md, а деньги не зачислены: счёт %s",
+		t.Fatalf("оператор снял needs_review, как обещает AGENTS.md, а деньги не зачислены: счёт %s",
 			after.Status)
 	}
 }
