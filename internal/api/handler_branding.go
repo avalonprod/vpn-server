@@ -18,9 +18,13 @@ func (a *API) branding(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	brand, _, err := a.users.BrandingByDomain(r.Context(), domain)
+	brand, matched, err := a.users.BrandingByDomain(r.Context(), domain)
 	if err != nil {
 		writeError(w, err)
+		return
+	}
+	if !matched {
+		writeJSON(w, http.StatusOK, struct{}{})
 		return
 	}
 	writeJSON(w, http.StatusOK, brand)

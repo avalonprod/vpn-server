@@ -204,12 +204,15 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"user":         account.Response(),
 		"organization": org,
-		"branding":     a.users.BrandingFor(org),
 		"verification": a.users.VerificationStatus(r.Context(), account),
-	})
+	}
+	if brand := a.users.ConfiguredBrandingFor(org); brand != nil {
+		response["branding"] = brand
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {

@@ -15,8 +15,8 @@ type Connection struct {
 
 	SubscriptionURL string `json:"subscription_url"`
 
-	Clients  []Client         `json:"clients"`
-	Branding BrandingResponse `json:"branding"`
+	Clients  []Client          `json:"clients"`
+	Branding *BrandingResponse `json:"branding,omitempty"`
 }
 
 type Client struct {
@@ -70,7 +70,7 @@ func (s *Service) connectionFor(ctx context.Context, target *User) (Connection, 
 		OrganizationName: org.Name,
 		SubscriptionURL:  s.SubscriptionURL(target),
 		Clients:          clients,
-		Branding:         s.BrandingFor(org),
+		Branding:         s.ConfiguredBrandingFor(org),
 	}, nil
 }
 
@@ -86,8 +86,11 @@ func (s *Service) ConnectPage(ctx context.Context, token string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	return RenderConnectPage(ConnectPageData{
+	data := ConnectPageData{
 		SubscriptionURL: connection.SubscriptionURL,
-		Branding:        connection.Branding,
-	})
+	}
+	if connection.Branding != nil {
+		data.Branding = *connection.Branding
+	}
+	return RenderConnectPage(data)
 }

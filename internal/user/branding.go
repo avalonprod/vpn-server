@@ -52,6 +52,14 @@ func (s *Service) BrandingFor(org *organization.Organization) BrandingResponse {
 	return resolveBranding(org.Branding, result)
 }
 
+func (s *Service) ConfiguredBrandingFor(org *organization.Organization) *BrandingResponse {
+	if org == nil || org.Branding == nil {
+		return nil
+	}
+	brand := s.BrandingFor(org)
+	return &brand
+}
+
 func resolveBranding(b *organization.Branding, result BrandingResponse) BrandingResponse {
 	if domain, ok := organization.CanonicalBrandingDomain(b.Domain); ok {
 		result.PanelURL = "https://" + domain

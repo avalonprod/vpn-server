@@ -83,16 +83,21 @@ paths:
         не учитывается. При выборе по `Host` корректный порт и одна
         конечная точка отбрасываются.
 
-        Неизвестный домен, приостановленная или закрытая организация,
-        отсутствующий или некорректный объект `branding`, некорректный
-        `branding.domain` дают Contact с общим адресом панели.
-        Ошибка в `name`, `logo_url` или `theme` заменяет название, логотип
-        и все цвета стандартными значениями Contact. Корректный строковый
-        `branding.domain` при этом сохраняет собственный `panel_url`
-        и разрешение CORS: ошибка оформления не лишает входа.
-        Основной домен из `FRONTEND_URL` всегда использует Contact.
-        Истечение подписки само по себе бренд не отключает. Ошибка чтения
-        базы возвращает 500, а не бренд по умолчанию.
+        Без совпадения с собственным доменом действующей организации
+        возвращается 200 с пустым объектом `{}`: frontend сам выбирает
+        стандартное оформление. Это относится к неизвестному и основному
+        домену из `FRONTEND_URL`, приостановленной или закрытой организации,
+        отсутствующему либо `null` полю `branding`, а также случаям, когда
+        `branding` не является объектом либо не содержит корректного
+        строкового домена. При совпадении возвращается прямой объект
+        `Branding` без обёртки.
+
+        Ошибка в настроенных `name`, `logo_url` или `theme` заменяет название,
+        логотип и все цвета стандартными значениями Contact. Корректный
+        строковый `branding.domain` при этом сохраняет собственный
+        `panel_url` и разрешение CORS: ответ остаётся полным объектом,
+        ошибка оформления не лишает входа. Истечение подписки само по себе
+        бренд не отключает. Ошибка чтения базы возвращает 500, а не `{}`.
 
         Ответ не содержит идентификатора организации и данных её людей.
         Домен служит только оформлению: доступ к данным по-прежнему
@@ -107,7 +112,7 @@ paths:
           schema: { type: string, example: "https://vpn.acme.example" }
       responses:
         "200":
-          description: Эффективные настройки собственного бренда или Contact
+          description: Настройки найденного бренда либо пустой объект без совпадения по домену
           headers:
             Cache-Control:
               schema: { type: string, enum: [no-store] }
@@ -115,7 +120,28 @@ paths:
               schema: { type: string, example: Origin }
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Branding" }
+              schema:
+                oneOf:
+                  - type: object
+                    additionalProperties: false
+                    maxProperties: 0
+                  - $ref: "#/components/schemas/Branding"
+              examples:
+                unconfigured:
+                  summary: Основной или неизвестный домен
+                  value: {}
+                configured:
+                  summary: Настроенный домен организации
+                  value:
+                    name: Acme
+                    logo_url: https://cdn.acme.example/logo.svg
+                    theme:
+                      primary: '#2563eb'
+                      primary_foreground: '#ffffff'
+                      background: '#f8fafc'
+                      surface: '#ffffff'
+                      text: '#0f172a'
+                    panel_url: https://vpn.acme.example
         "400": { $ref: "#/components/responses/ValidationError" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
         "500":
@@ -535,9 +561,12 @@ paths:
       summary: Текущий пользователь
       description: |
         Всё, что нужно панели при входе: профиль, организация, эффективный
-        брендинг и состояние подтверждения почты. Брендинг выбирается по
-        организации аккаунта, независимо от домена запроса. Без настройки
-        оператора возвращается Contact.
+        брендинг при его настройке и состояние подтверждения почты.
+        Брендинг выбирается по организации аккаунта, независимо от домена
+        запроса. Если `organizations.branding` отсутствует или равен `null`,
+        ключ `branding` полностью опускается: frontend выбирает стандартные
+        стили сам. Настроенная, но невалидная запись возвращает безопасное
+        оформление Contact по правилам схемы `Branding`.
       responses:
         "200":
           description: Текущий пользователь
@@ -545,11 +574,18 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [user, organization, verification]
                 properties:
                   user: { $ref: "#/components/schemas/User" }
                   organization: { $ref: "#/components/schemas/Organization" }
                   verification: { $ref: "#/components/schemas/VerificationStatus" }
-                  branding: { $ref: "#/components/schemas/Branding" }
+                  branding:
+                    description: >
+                      Необязательное поле. Если `organizations.branding`
+                      отсутствует или равен `null`, ключ опускается;
+                      значения `null` и `{}` не возвращаются.
+                    allOf:
+                      - $ref: "#/components/schemas/Branding"
         "401": { $ref: "#/components/responses/Unauthorized" }
 
     patch:
@@ -670,6 +706,9 @@ paths:
 
         `branding` принадлежит организации сотрудника, найденного по токену.
         Домен запроса и бренд страницы входа его не меняют.
+        Если `organizations.branding` отсутствует или равен `null`, ключ
+        `branding` опускается; frontend сам выбирает стандартные стили.
+        Невалидная настроенная запись сохраняет безопасное оформление Contact.
 
         Пока сверка не завела доступ в панели, приходит 503 с `Retry-After`:
         состояние временное, страница может предложить обновиться.
@@ -707,8 +746,10 @@ paths:
         кто вошёл в панель. Доступна и владельцу, и администратору: VPN
         пользуются все роли.
 
-        `branding` выбирается по организации вошедшего аккаунта; без
-        настройки оператора возвращается Contact.
+        `branding` выбирается по организации вошедшего аккаунта. Если
+        `organizations.branding` отсутствует или равен `null`, ключ
+        `branding` опускается; frontend сам выбирает стандартные стили.
+        Невалидная настроенная запись сохраняет безопасное оформление Contact.
 
         Отвечает 503, пока сверка не завела доступ.
       responses:
@@ -2921,6 +2962,10 @@ components:
         идентификатор в этот объект не входят. Ошибка в названии, логотипе
         или теме заменяет все поля оформления значениями Contact, сохраняя
         собственный `panel_url` при корректном строковом домене.
+        В `/me` и JSON-ответах подключения поле `branding` с этой схемой
+        отсутствует, если `organizations.branding` не задан или равен `null`.
+        Пустой объект в базе считается заданной, но невалидной записью
+        и возвращает полный объект оформления Contact.
       properties:
         name:
           type: string
@@ -2947,10 +2992,17 @@ components:
 
     Connection:
       type: object
+      required: [name, organization_name, subscription_url, clients]
       properties:
         name: { type: string, example: Иван Иванов }
         organization_name: { type: string, example: Acme }
-        branding: { $ref: '#/components/schemas/Branding' }
+        branding:
+          description: >
+            Необязательное поле. Если `organizations.branding` отсутствует
+            или равен `null`, ключ опускается; значения `null` и `{}`
+            не возвращаются.
+          allOf:
+            - $ref: '#/components/schemas/Branding'
         subscription_url:
           type: string
           description: |

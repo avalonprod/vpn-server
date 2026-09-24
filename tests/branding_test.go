@@ -71,11 +71,11 @@ func TestBrandingHTTPResolvesOriginAndHostWithoutLeakingOrganization(t *testing.
 		{"TEAM.EXAMPLE.:443", "", "Команда Альфа"},
 		{"api.example", "https://team.example", "Команда Альфа"},
 		{"api.example", "https://TEAM.EXAMPLE:443", "Команда Альфа"},
-		{"api.example", "", "Contact"},
-		{"team.example", "https://unknown.example", "Contact"},
-		{"team.example", "http://team.example", "Contact"},
-		{"team.example", "https://team.example:444", "Contact"},
-		{"team.example", "https://team.example.evil.example", "Contact"},
+		{"api.example", "", ""},
+		{"team.example", "https://unknown.example", ""},
+		{"team.example", "http://team.example", ""},
+		{"team.example", "https://team.example:444", ""},
+		{"team.example", "https://team.example.evil.example", ""},
 	} {
 		t.Run(tc.host+tc.origin, func(t *testing.T) {
 			rec := brandingRequest(router, "GET", "/api/v1/branding", tc.host, tc.origin, "", "")
@@ -89,7 +89,10 @@ func TestBrandingHTTPResolvesOriginAndHostWithoutLeakingOrganization(t *testing.
 			if brand.Name != tc.name {
 				t.Fatalf("brand = %+v, want %s", brand, tc.name)
 			}
-			if tc.name != "Contact" && (brand.PanelURL != "https://team.example" ||
+			if tc.name == "" && strings.TrimSpace(rec.Body.String()) != "{}" {
+				t.Fatalf("unconfigured domain received default branding: %s", rec.Body.String())
+			}
+			if tc.name != "" && (brand.PanelURL != "https://team.example" ||
 				brand.Theme.Primary != "#123456" || brand.Theme.Background != "#ffffff") {
 				t.Fatalf("custom values and default colors: %+v", brand)
 			}
@@ -115,7 +118,7 @@ func TestBrandingHTTPResolvesOriginAndHostWithoutLeakingOrganization(t *testing.
 	req.Header.Set("Forwarded", "host=team.example;proto=https")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"name":"Contact"`) {
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != "{}" {
 		t.Fatalf("untrusted headers or query select a brand: %d %s", rec.Code, rec.Body.String())
 	}
 	req.Header.Add("Origin", "https://team.example")
@@ -227,6 +230,84 @@ func TestBrandingDoesNotChangeAuthenticatedOrganizationOrAllowConfigurationWrite
 	}
 }
 
+func TestBrandingJSONOmitsUnconfiguredBranding(t *testing.T) {
+	ctx := context.Background()
+	r := newPaywallRig(t)
+	r.signUp(t, "optional-brand@acme.com")
+	owner, err := r.users.GetByEmail(ctx, "optional-brand@acme.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.users.Update(ctx, owner.ID, bson.M{
+		"sub_token": "optional-brand-token", "rw_uuid": "optional-brand-user", "rw_short_uuid": "optional-brand-short",
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, invoice, err := r.billing.Subscribe(ctx, r.orgID, activity.Actor{},
+		billing.SubscribeReq{PlanID: "team-10", PaymentMethod: billing.MethodCrypto})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.billing.ApplyPayment(ctx, billing.PaymentEvent{
+		Provider: "test", ProviderPaymentID: "optional-brand-payment", InvoiceID: invoice.ID,
+		AmountCents: invoice.AmountCents, Currency: invoice.Currency,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	orgID, err := bson.ObjectIDFromHex(r.orgID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		set      bool
+		branding any
+		wantName string
+	}{
+		{"missing", false, nil, ""},
+		{"null", true, nil, ""},
+		{"custom", true, bson.M{"name": "Aurora VPN", "theme": bson.M{"primary": "#22D3EE"}}, "Aurora VPN"},
+		{"explicit_default", true, bson.M{"name": "Contact"}, "Contact"},
+		{"invalid", true, bson.M{"name": "Aurora VPN", "theme": bson.M{"primary": "invalid"}}, "Contact"},
+		{"malformed", true, "Aurora VPN", "Contact"},
+		{"removed", false, nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			update := bson.M{"$unset": bson.M{"branding": ""}}
+			if tc.set {
+				update = bson.M{"$set": bson.M{"branding": tc.branding}}
+			}
+			if _, err := r.db.Collection("organizations").UpdateOne(ctx, bson.M{"_id": orgID}, update); err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range []string{"/api/v1/me", "/api/v1/me/connection", "/api/v1/connection/optional-brand-token"} {
+				rec := brandingRequest(r.router, "GET", path, "foreign.example", "https://foreign.example", r.token, "")
+				if rec.Code != http.StatusOK {
+					t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+				}
+				var body map[string]json.RawMessage
+				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+					t.Fatal(err)
+				}
+				raw, present := body["branding"]
+				if present != (tc.wantName != "") {
+					t.Fatalf("%s: incorrect branding presence: %s", path, rec.Body.String())
+				}
+				if !present {
+					continue
+				}
+				var brand user.BrandingResponse
+				if err := json.Unmarshal(raw, &brand); err != nil {
+					t.Fatal(err)
+				}
+				if brand.Name != tc.wantName || brand.Theme.Background != "#ffffff" || brand.PanelURL != "http://localhost:3000" {
+					t.Fatalf("%s: configured branding changed: %+v", path, brand)
+				}
+			}
+		})
+	}
+}
+
 func TestBrandingSubscriptionUsesTokenOrganizationAndKeepsProviderBody(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, 10)
@@ -271,12 +352,15 @@ func TestBrandingSubscriptionUsesTokenOrganizationAndKeepsProviderBody(t *testin
 			t.Fatalf("subscription changed or wrong brand: %d %v %s, title=%s err=%v", rec.Code, rec.Header(), rec.Body.String(), decoded, err)
 		}
 		connection, err := svc.ConnectionByToken(ctx, member.SubToken)
-		fullName := name
-		if fullName == "" {
-			fullName = "Contact"
-		}
-		if err != nil || connection.OrganizationName != r.org.Name || connection.Branding.Name != fullName || connection.SubscriptionURL != "https://sub.example/s/branding-sub-token" {
+		if err != nil || connection.OrganizationName != r.org.Name || connection.SubscriptionURL != "https://sub.example/s/branding-sub-token" {
 			t.Fatalf("connection: %+v %v", connection, err)
+		}
+		if name == "" {
+			if connection.Branding != nil {
+				t.Fatalf("connection received unconfigured branding: %+v", connection.Branding)
+			}
+		} else if connection.Branding == nil || connection.Branding.Name != name {
+			t.Fatalf("connection lost configured branding: %+v", connection.Branding)
 		}
 	}
 	if err := r.orgs.SetEntitlement(ctx, r.org.ID, 10, time.Now().Add(-time.Hour), time.Now()); err != nil {
@@ -401,6 +485,11 @@ func TestBrandingDefaultAndReservedPanelDomain(t *testing.T) {
 	brand, custom, err := svc.BrandingByDomain(context.Background(), "main.example")
 	if err != nil || custom || brand.Name != "Contact" || brand.PanelURL != "https://main.example" {
 		t.Fatalf("primary panel changed by an organization: %+v %t %v", brand, custom, err)
+	}
+	router := api.New(svc, nil, nil, api.Config{}).Router()
+	rec := brandingRequest(router, "GET", "/api/v1/branding", "main.example", "", "", "")
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "{}" {
+		t.Fatalf("primary panel received default or tenant branding: %d %s", rec.Code, rec.Body.String())
 	}
 	if got := svc.BrandingFor(&organization.Organization{Status: organization.StatusSuspended, Branding: &organization.Branding{Name: "Other"}}); got.Name != "Contact" {
 		t.Fatalf("suspended organization branded: %+v", got)
