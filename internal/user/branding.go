@@ -26,9 +26,14 @@ type BrandThemeResponse struct {
 }
 
 func (s *Service) DefaultBranding() BrandingResponse {
+	result := defaultBranding()
+	result.PanelURL = strings.TrimRight(s.cfg.FrontendURL, "/")
+	return result
+}
+
+func defaultBranding() BrandingResponse {
 	return BrandingResponse{
-		Name:     "Contact",
-		PanelURL: strings.TrimRight(s.cfg.FrontendURL, "/"),
+		Name: "Contact",
 		Theme: BrandThemeResponse{
 			Primary:           "#171717",
 			PrimaryForeground: "#fafafa",
@@ -44,7 +49,10 @@ func (s *Service) BrandingFor(org *organization.Organization) BrandingResponse {
 	if org == nil || org.Status != organization.StatusActive || org.Branding == nil {
 		return result
 	}
-	b := org.Branding
+	return resolveBranding(org.Branding, result)
+}
+
+func resolveBranding(b *organization.Branding, result BrandingResponse) BrandingResponse {
 	if domain, ok := organization.CanonicalBrandingDomain(b.Domain); ok {
 		result.PanelURL = "https://" + domain
 	}

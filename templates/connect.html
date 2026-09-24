@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Подключение к VPN — Contact Business</title>
+    <title>Подключение к VPN — {{.Branding.Name}}{{if not .CustomBranding}} Business{{end}}</title>
     <style>
       :root {
         color-scheme: light;
@@ -34,6 +34,20 @@
           --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
         }
       }
+      {{if .CustomBranding}}
+      :root {
+        color-scheme: normal;
+        --bg: {{.Branding.Theme.Background}};
+        --surface: {{.Branding.Theme.Surface}};
+        --surface-2: var(--surface);
+        --border: {{.Branding.Theme.Text}}26;
+        --fg: {{.Branding.Theme.Text}};
+        --muted: {{.Branding.Theme.Text}}b3;
+        --primary: {{.Branding.Theme.Primary}};
+        --primary-fg: {{.Branding.Theme.PrimaryForeground}};
+        --success: var(--primary);
+      }
+      {{end}}
 
       * {
         box-sizing: border-box;
@@ -52,23 +66,22 @@
         display: flex;
         align-items: center;
         gap: 10px;
-        height: 56px;
-        padding: 0 20px;
+        min-height: 56px;
+        padding: 12px 20px;
         border-bottom: 1px solid var(--border);
         background: var(--surface);
       }
-      .logo-mark {
-        display: grid;
-        place-items: center;
+      .brand-logo {
         width: 32px;
         height: 32px;
-        border-radius: 8px;
-        background: var(--primary);
-        color: var(--primary-fg);
+        object-fit: contain;
+        flex: none;
       }
       .logo-name {
         font-weight: 600;
         letter-spacing: -0.01em;
+        min-width: 0;
+        overflow-wrap: anywhere;
       }
       .badge-business {
         font-size: 11px;
@@ -78,6 +91,7 @@
         background: var(--surface-2);
         border-radius: 6px;
         padding: 2px 8px;
+        flex: none;
       }
 
       main {
@@ -279,14 +293,13 @@
   </head>
   <body>
     <header>
-      <span class="logo-mark">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
-          <path d="m9 12 2 2 4-4" />
-        </svg>
-      </span>
-      <span class="logo-name">Contact</span>
+      {{if .Branding.LogoURL}}
+      <img class="brand-logo" src="{{.Branding.LogoURL}}" alt="" referrerpolicy="no-referrer" />
+      {{end}}
+      <span class="logo-name">{{.Branding.Name}}</span>
+      {{if not .CustomBranding}}
       <span class="badge-business">Business</span>
+      {{end}}
     </header>
 
     <main>
@@ -326,7 +339,7 @@
       </section>
     </main>
 
-    <footer>© <span id="year"></span> Contact Business</footer>
+    <footer>© <span id="year"></span> {{.Branding.Name}}{{if not .CustomBranding}} Business{{end}}</footer>
 
     <script>
       //---------------------------------------------------------------------

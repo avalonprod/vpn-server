@@ -86,5 +86,8 @@ func (s *Service) ConnectPage(ctx context.Context, token string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	return RenderConnectPage(ConnectPageData{SubscriptionURL: connection.SubscriptionURL})
+	return RenderConnectPage(ConnectPageData{
+		SubscriptionURL: connection.SubscriptionURL,
+		Branding:        connection.Branding,
+	})
 }

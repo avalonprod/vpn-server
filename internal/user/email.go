@@ -6,6 +6,7 @@ import (
 	"html"
 	"text/template"
 
+	"github.com/spaceszone/vpn-server/internal/organization"
 	"github.com/spaceszone/vpn-server/templates"
 )
 
@@ -109,14 +110,33 @@ func RenderPasswordChangedEmail(data PasswordChangedEmailData) (string, error) {
 
 type ConnectPageData struct {
 	SubscriptionURL string
+	Branding        BrandingResponse
+}
+
+type connectPageView struct {
+	SubscriptionURL string
+	Branding        BrandingResponse
+	CustomBranding  bool
 }
 
 var connectTemplate = template.Must(template.New("connect").Parse(templates.Connect))
 
 func RenderConnectPage(data ConnectPageData) (string, error) {
+	defaults := defaultBranding()
+	brand := resolveBranding(&organization.Branding{
+		Name:    data.Branding.Name,
+		LogoURL: data.Branding.LogoURL,
+		Theme:   organization.BrandTheme(data.Branding.Theme),
+	}, defaults)
+	custom := brand.Name != defaults.Name || brand.LogoURL != "" || brand.Theme != defaults.Theme
+	brand.Name = html.EscapeString(brand.Name)
+	brand.LogoURL = html.EscapeString(brand.LogoURL)
+
 	var buf bytes.Buffer
-	err := connectTemplate.Execute(&buf, ConnectPageData{
+	err := connectTemplate.Execute(&buf, connectPageView{
 		SubscriptionURL: template.JSEscapeString(data.SubscriptionURL),
+		Branding:        brand,
+		CustomBranding:  custom,
 	})
 	if err != nil {
 		return "", fmt.Errorf("service: render connect page: %w", err)
