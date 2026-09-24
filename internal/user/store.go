@@ -520,7 +520,15 @@ func (s *Store) ChangeRole(ctx context.Context, id string, role Role, status Sta
 }
 
 func (s *Store) Activate(ctx context.Context, id, name, passwordHash string, now time.Time) error {
-	return s.patch(ctx, id, bson.M{"$set": bson.M{
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return err
+	}
+	result, err := s.users.UpdateOne(ctx, bson.M{
+		"_id":    parsed,
+		"status": string(StatusInvited),
+		"role":   bson.M{"$in": bson.A{string(RoleAdmin), string(RoleOwner)}},
+	}, bson.M{"$set": bson.M{
 		"name":                name,
 		"password_hash":       passwordHash,
 		"password_changed_at": now,
@@ -531,6 +539,13 @@ func (s *Store) Activate(ctx context.Context, id, name, passwordHash string, now
 		"dirty":               true,
 		"dirty_at":            now,
 	}})
+	if err != nil {
+		return fmt.Errorf("user: activate invitation: %w", err)
+	}
+	if result.MatchedCount == 0 {
+		return storage.ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) CountAwaitingWelcome(ctx context.Context, orgID string) (int64, error) {
@@ -610,6 +625,24 @@ func (s *Store) DeleteInvite(ctx context.Context, id string) (*Invite, error) {
 		return nil, storage.Decoded(err, "delete invite")
 	}
 	return d.toModel(), nil
+}
+
+func (s *Store) ConsumeInvite(ctx context.Context, id, tokenHash string, now time.Time) error {
+	parsed, err := storage.ObjectID(id)
+	if err != nil {
+		return err
+	}
+	if tokenHash == "" {
+		return storage.ErrNotFound
+	}
+	if err := s.invites.FindOneAndDelete(ctx, bson.M{
+		"_id":        parsed,
+		"token_hash": tokenHash,
+		"expires_at": bson.M{"$gt": now},
+	}).Err(); err != nil {
+		return storage.Decoded(err, "consume invite")
+	}
+	return nil
 }
 
 func (s *Store) patch(ctx context.Context, id string, change bson.M) error {

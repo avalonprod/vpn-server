@@ -27,8 +27,9 @@ type User struct {
 }
 
 type Subscription struct {
-	Body        []byte
-	ContentType string
+	Body         []byte
+	ContentType  string
+	ProfileTitle string
 }
 
 type Node struct {

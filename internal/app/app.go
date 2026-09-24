@@ -207,6 +207,7 @@ func Run() error {
 			Trial:                         cfg.Billing.Trial,
 			CallbackURL:                   cfg.PublicURL + api.CallbackPath,
 			ThreeDSURL:                    cfg.PublicURL + api.ThreeDSPath,
+			ThreeDSReturnSecret:           cfg.JWT.Secret,
 			CardCurrency:                  cfg.CloudPayments.Currency,
 			CardPublicID:                  cfg.CloudPayments.PublicID,
 			CardVerifyCents:               int64(cfg.CloudPayments.VerifyCents),

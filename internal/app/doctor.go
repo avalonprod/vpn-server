@@ -238,6 +238,13 @@ func Doctor(ctx context.Context, out io.Writer) error {
 
 		p("  %s (%s)", org.Name, org.Slug)
 		p("    статус            %s", org.Status)
+		if org.Branding != nil {
+			if problems := org.Branding.Problems(); len(problems) != 0 {
+				p("    брендинг          ОШИБКА: %s; используется Contact", strings.Join(problems, "; "))
+			} else {
+				p("    брендинг          %s, домен: %s", org.Branding.Name, org.Branding.Domain)
+			}
+		}
 		p("    подписка          %s", subscriptionLine(ctx, subscriptions, org.ID))
 		p("    доступ до         %s", expiryOf(org))
 		p("    места             %d/%d", org.SeatsUsed, org.SeatsLimit)

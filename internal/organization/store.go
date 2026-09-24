@@ -3,6 +3,7 @@ package organization
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -25,6 +26,7 @@ type doc struct {
 	TrafficLimitBytes int64          `bson:"traffic_limit_bytes"`
 	ExpiresAt         *time.Time     `bson:"expires_at,omitempty"`
 	UTM               *utmDoc        `bson:"utm,omitempty"`
+	Branding          bson.RawValue  `bson:"branding,omitempty"`
 	CreatedAt         time.Time      `bson:"created_at"`
 	UpdatedAt         time.Time      `bson:"updated_at"`
 }
@@ -64,6 +66,10 @@ func (d *utmDoc) toModel() *UTM {
 }
 
 func (d doc) toModel() *Organization {
+	brand := brandingFrom(d.Branding)
+	if problems := brand.Problems(); len(problems) > 0 {
+		slog.Warn("invalid organization branding, using defaults", "organization_id", d.ID.Hex(), "problems", problems)
+	}
 	return &Organization{
 		ID:                d.ID.Hex(),
 		Name:              d.Name,
@@ -76,6 +82,7 @@ func (d doc) toModel() *Organization {
 		TrafficLimitBytes: d.TrafficLimitBytes,
 		ExpiresAt:         d.ExpiresAt,
 		UTM:               d.UTM.toModel(),
+		Branding:          brand,
 		CreatedAt:         d.CreatedAt,
 		UpdatedAt:         d.UpdatedAt,
 	}
@@ -100,6 +107,12 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 			Keys:    bson.D{{Key: "slug", Value: 1}},
 			Options: options.Index().SetUnique(true),
 		},
+		{
+			Keys: bson.D{{Key: "branding.domain", Value: 1}},
+			Options: options.Index().SetUnique(true).
+				SetPartialFilterExpression(bson.M{"branding.domain": bson.M{"$type": "string"}}).
+				SetCollation(brandingDomainCollation()),
+		},
 	})
 }
 
@@ -111,6 +124,10 @@ func (s *Store) Create(ctx context.Context, org *Organization) error {
 	ownerID, err := storage.ObjectID(org.OwnerID)
 	if err != nil {
 		return err
+	}
+	brand, err := brandingRawOf(org.Branding)
+	if err != nil {
+		return fmt.Errorf("organization: create branding: %w", err)
 	}
 
 	if _, err := s.col.InsertOne(ctx, doc{
@@ -125,6 +142,7 @@ func (s *Store) Create(ctx context.Context, org *Organization) error {
 		TrafficLimitBytes: org.TrafficLimitBytes,
 		ExpiresAt:         org.ExpiresAt,
 		UTM:               utmDocOf(org.UTM),
+		Branding:          brand,
 		LeadNotice:        newLeadNotice(org.LeadRecipients, org.CreatedAt),
 		CreatedAt:         org.CreatedAt,
 		UpdatedAt:         org.UpdatedAt,

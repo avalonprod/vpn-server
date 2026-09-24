@@ -64,6 +64,66 @@ paths:
                 properties:
                   status: { type: string, example: ok }
 
+  /api/v1/branding:
+    get:
+      tags: [meta]
+      summary: Бренд панели по домену
+      description: |
+        Публичные настройки оформления до входа в панель: название, логотип,
+        базовые цвета и адрес панели. Настраивает оператор в MongoDB;
+        регистрации и ручки изменения организации брендинг не принимают.
+
+        При наличии `Origin` домен определяется только из него, иначе — из
+        `Host`. `Origin` должен быть единственным корректным HTTP(S) origin
+        без пути, query и fragment; `null` и неверный формат дают 400.
+        `X-Forwarded-Host` и параметры query не выбирают организацию.
+        Для собственного бренда по `Origin` требуется HTTPS и точное
+        совпадение домена действующей организации без конечной точки;
+        допустим только отсутствующий порт или 443. Регистр домена
+        не учитывается. При выборе по `Host` корректный порт и одна
+        конечная точка отбрасываются.
+
+        Неизвестный домен, приостановленная или закрытая организация,
+        отсутствующий или некорректный объект `branding`, некорректный
+        `branding.domain` дают Contact с общим адресом панели.
+        Ошибка в `name`, `logo_url` или `theme` заменяет название, логотип
+        и все цвета стандартными значениями Contact. Корректный строковый
+        `branding.domain` при этом сохраняет собственный `panel_url`
+        и разрешение CORS: ошибка оформления не лишает входа.
+        Основной домен из `FRONTEND_URL` всегда использует Contact.
+        Истечение подписки само по себе бренд не отключает. Ошибка чтения
+        базы возвращает 500, а не бренд по умолчанию.
+
+        Ответ не содержит идентификатора организации и данных её людей.
+        Домен служит только оформлению: доступ к данным по-прежнему
+        определяется авторизацией. Ответ не кэшируется и содержит
+        `Cache-Control: no-store` и `Vary: Origin`.
+      security: []
+      parameters:
+        - name: Origin
+          in: header
+          required: false
+          description: Origin открытой панели; браузер устанавливает его сам.
+          schema: { type: string, example: "https://vpn.acme.example" }
+      responses:
+        "200":
+          description: Эффективные настройки собственного бренда или Contact
+          headers:
+            Cache-Control:
+              schema: { type: string, enum: [no-store] }
+            Vary:
+              schema: { type: string, example: Origin }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Branding" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500":
+          description: Не удалось прочитать настройки бренда
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /s/{token}:
     get:
       tags: [members]
@@ -79,6 +139,12 @@ paths:
         адреса нод, порты и SNI: они обязаны быть в конфиге, и модель Reality
         не строится на секретности адреса.
 
+        Заголовок `profile-title` задаёт название профиля для Happ: имя
+        эффективного бренда организации сотрудника, максимум первые 25
+        символов Unicode, в виде `base64:<имя в UTF-8 и base64>`. Без своего
+        бренда имя — Contact. Домен запроса имя не меняет. Содержимое
+        конфигурации и адрес подписки остаются прежними.
+
         Пока сверка не завела пользователя в панели, приходит 503 с
         `Retry-After`: состояние временное.
       security: []
@@ -90,6 +156,10 @@ paths:
       responses:
         "200":
           description: Конфигурация клиента
+          headers:
+            profile-title:
+              description: Название бренда для профиля Happ, максимум 25 символов до кодирования.
+              schema: { type: string, example: "base64:Q29udGFjdA==" }
           content:
             text/plain:
               schema: { type: string }
@@ -226,6 +296,10 @@ paths:
         Первый шаг восстановления доступа. На почту уходит ссылка на форму
         нового пароля; сама ссылка живёт `PASSWORD_RESET_TTL` (по умолчанию
         30 минут) и срабатывает один раз.
+
+        Ссылка ведёт на `<panel_url>?reset=<token>`: собственный домен
+        организации аккаунта из брендинга либо `FRONTEND_URL` по умолчанию.
+        Домен запроса адрес письма не меняет.
 
         Ответ всегда одинаковый — 200 с паузой до следующей попытки — и всегда
         занимает одинаковое время, независимо от того, есть ли такой аккаунт,
@@ -399,7 +473,9 @@ paths:
       summary: Данные приглашения для формы регистрации
       description: |
         Фронтенд вызывает с токеном из ссылки в письме, чтобы показать, в какую
-        команду приглашают и на какой адрес.
+        команду приглашают и на какой адрес. Ссылка в письме ведёт на
+        `<panel_url>?invite=<token>`: собственный домен организации из
+        брендинга либо `FRONTEND_URL` по умолчанию.
       security: []
       parameters:
         - name: token
@@ -419,19 +495,24 @@ paths:
       tags: [auth]
       summary: Принять приглашение
       description: |
-        Форма «имя и пароль», на которую ведёт ссылка из письма. Имя обязательно:
-        при создании приглашения его не указывают. Создаёт админа с правами
-        из приглашения, почта считается подтверждённой.
+        Активирует уже созданный аккаунт со статусом `invited` и ролью
+        `owner` или `admin`: устанавливает имя и пароль, подтверждает почту.
+        Email, роль и организация при этом не меняются.
 
-        Приглашение одноразовое, но списывается только после того, как аккаунт
-        действительно создан: ошибка в пароле и занятый email ссылку не сжигают —
-        по ней можно перейти снова.
+        Неверное имя, пароль или его подтверждение возвращают 400, не расходуя
+        токен. После проверки формы и подготовки хеша пароля токен атомарно
+        погашается до записи активации; срок повторно проверяется в момент
+        гашения. Активация разрешена только пока аккаунт остаётся `invited`
+        и имеет доступную для панели роль.
 
-        Один email — одна организация. Если аккаунт с этим адресом уже существует
-        в другой организации, придёт 409 и подсказка взять другой адрес;
-        приглашение при этом остаётся живым до истечения срока.
+        При одновременном принятии одной ссылки успешным может быть только
+        один запрос. Повтор, истёкшее или отозванное приглашение возвращают
+        одинаковый 400 `invite is invalid or expired`.
 
-        Токенов не выдаётся — после успеха фронтенд ведёт на форму логина.
+        Если после гашения токена запись активации не состоялась, повторить
+        запрос по этой ссылке нельзя: требуется новое приглашение.
+
+        Успех — 204 без токенов авторизации; фронтенд ведёт на форму входа.
       security: []
       requestBody:
         required: true
@@ -439,23 +520,24 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/AcceptInviteRequest" }
       responses:
-        "204": { description: Админ создан, можно входить }
+        "204": { description: Приглашённый аккаунт активирован, можно входить }
         "400": { $ref: "#/components/responses/InviteInvalid" }
-        "409":
-          description: Email уже занят другой организацией
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500":
+          description: Ошибка обработки; если токен уже погашен, потребуется новое приглашение
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
-              example:
-                error: this email already belongs to another organization, use a different email address
 
   /api/v1/me:
     get:
       tags: [auth]
       summary: Текущий пользователь
       description: |
-        Всё, что нужно панели при входе: профиль, организация, эффективные права
-        и состояние подтверждения почты.
+        Всё, что нужно панели при входе: профиль, организация, эффективный
+        брендинг и состояние подтверждения почты. Брендинг выбирается по
+        организации аккаунта, независимо от домена запроса. Без настройки
+        оператора возвращается Contact.
       responses:
         "200":
           description: Текущий пользователь
@@ -467,11 +549,7 @@ paths:
                   user: { $ref: "#/components/schemas/User" }
                   organization: { $ref: "#/components/schemas/Organization" }
                   verification: { $ref: "#/components/schemas/VerificationStatus" }
-                  subscription_url:
-                    type: string
-                    description: |
-                      Адрес своей подписки. Пуст, пока сверка не завела доступ
-                      в панели.
+                  branding: { $ref: "#/components/schemas/Branding" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
     patch:
@@ -579,6 +657,9 @@ paths:
         платформам — он приходит с сервера, чтобы добавление нового клиента
         не требовало выката фронтенда.
 
+        `branding` принадлежит организации сотрудника, найденного по токену.
+        Домен запроса и бренд страницы входа его не меняют.
+
         Пока сверка не завела доступ в панели, приходит 503 с `Retry-After`:
         состояние временное, страница может предложить обновиться.
       security: []
@@ -604,7 +685,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
-        "503": { $ref: "#/components/responses/IntegrationDisabled" }
+        "503": { $ref: "#/components/responses/SubscriptionNotReady" }
 
   /api/v1/me/connection:
     get:
@@ -615,6 +696,9 @@ paths:
         кто вошёл в панель. Доступна и владельцу, и администратору: VPN
         пользуются все роли.
 
+        `branding` выбирается по организации вошедшего аккаунта; без
+        настройки оператора возвращается Contact.
+
         Отвечает 503, пока сверка не завела доступ.
       responses:
         "200":
@@ -623,6 +707,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Connection" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "402": { $ref: "#/components/responses/PaymentRequired" }
         "403":
           description: >
             Либо доступ организации кончился (`reason: subscription_expired`),
@@ -630,7 +715,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
-        "503": { $ref: "#/components/responses/IntegrationDisabled" }
+        "503": { $ref: "#/components/responses/SubscriptionNotReady" }
 
   /api/v1/me/sessions:
     get:
@@ -1543,19 +1628,42 @@ paths:
         required: true
         schema: { type: string }
         description: Идентификатор попытки оплаты, он же приходит в `three_ds.term_url`.
+      - name: return_token
+        in: query
+        required: false
+        schema: { type: string }
+        description: |
+          Непрозрачная подпись из `three_ds.term_url`, связанная с этой
+          попыткой оплаты. Защищает только выбор собственного домена панели
+          для редиректа; не подтверждает платёж. Передаётся без изменений.
+          Отсутствующая, неверная, повторённая или взятая у другой попытки
+          подпись сохраняет обычную обработку платежа, но адресом возврата
+          становится `FRONTEND_URL`.
     post:
       tags: [billing]
       summary: Возврат плательщика после 3-D Secure
       description: |
         Сюда браузер плательщика попадает формой от банка — это адрес
-        из `three_ds.term_url`, а не ручка для фронтенда. Авторизации нет:
-        доказательством служит `PaRes`, который проверяет CloudPayments,
-        и идентификатор попытки в пути.
+        из `three_ds.term_url`, а не ручка для фронтенда. JWT не требуется.
+        Результат 3-D Secure проверяет CloudPayments по `PaRes`, а `id`
+        в пути связывает его с попыткой оплаты.
 
         Backend завершает платёж и отвечает **303** на
-        `FRONTEND_URL/billing?payment=success|declined|review|error`.
-        Фронтенду достаточно отрисовать страницу по этому параметру
+        `<panel_url>/billing?payment=success|declined|review|error`.
+        Собственный адрес из организации платежа используется только при
+        единственном правильном `return_token` из выданного `term_url`.
+        Домен запроса адрес возврата не определяет.
+
+        `return_token` подписан HMAC-SHA256 с ключом `JWT_SECRET` и связан
+        с назначением возврата и идентификатором попытки. Подпись защищает
+        только выбор адреса, не подтверждает оплату и не меняет проверку
+        `PaRes`. Без подписи, с неверной подписью, с подписью другой попытки,
+        при повторе параметра или отсутствии ключа возврат идёт на общий
+        `FRONTEND_URL`. Старые callbacks без подписи продолжают работать.
+
+        Фронтенду достаточно отрисовать страницу по параметру `payment`
         и перечитать `GET /billing`.
+      security: []
       requestBody:
         required: true
         content:
@@ -2673,16 +2781,24 @@ components:
       description: |
         Банк требует подтверждения. Отправьте плательщика формой `POST`
         на `acs_url` с полями `PaReq`, `MD` и `TermUrl` — ровно с такими
-        именами, регистр важен. После подтверждения браузер вернётся
+        именами, регистр важен. Значение `TermUrl` — весь `term_url`
+        без изменений, включая query с `return_token`: frontend не должен
+        собирать этот URL самостоятельно или удалять его параметры.
+        После подтверждения браузер вернётся
         на `term_url`, backend завершит платёж и отправит человека
-        на `FRONTEND_URL/billing?payment=success|declined|review|error`.
+        на `<panel_url>/billing?payment=success|declined|review|error`.
+        При правильной подписи адрес панели берётся из организации платежа.
+        Без неё или при ошибке подписи используется `FRONTEND_URL`.
+        Подпись влияет только на адрес возврата, а не на подтверждение оплаты.
       properties:
         acs_url: { type: string, example: "https://acs.bank.example/auth" }
         pa_req: { type: string }
         md: { type: string, example: "891463508" }
         term_url:
           type: string
-          example: "https://api.example.com/api/v1/billing/3ds/6707f0a1e2b3c4d5e6f70123"
+          format: uri
+          description: Непрозрачный адрес возврата; передайте целиком, сохранив query с `return_token`.
+          example: "https://api.example.com/api/v1/billing/3ds/6707f0a1e2b3c4d5e6f70123?return_token=RvtPQEZxmLvOLqJK8PSzqHq_yu6W1D3qfaFlveIy-4g"
         iframe_allowed:
           type: boolean
           description: Разрешает ли банк показывать свою страницу во фрейме (минимум 500×500).
@@ -2752,11 +2868,78 @@ components:
           example: "интеграция выключена: задайте REMNAWAVE_URL и REMNAWAVE_TOKEN и перезапустите сервис"
 
 
+    BrandingTheme:
+      type: object
+      additionalProperties: false
+      required: [primary, primary_foreground, background, surface, text]
+      description: Базовые цвета; каждое незаданное значение наследуется от темы Contact.
+      properties:
+        primary:
+          type: string
+          pattern: '^#[0-9a-fA-F]{6}$'
+          example: '#171717'
+          description: Основной цвет кнопок и акцентов.
+        primary_foreground:
+          type: string
+          pattern: '^#[0-9a-fA-F]{6}$'
+          example: '#fafafa'
+          description: Цвет текста поверх основного цвета.
+        background:
+          type: string
+          pattern: '^#[0-9a-fA-F]{6}$'
+          example: '#ffffff'
+          description: Фон страницы.
+        surface:
+          type: string
+          pattern: '^#[0-9a-fA-F]{6}$'
+          example: '#ffffff'
+          description: Фон карточек и панелей.
+        text:
+          type: string
+          pattern: '^#[0-9a-fA-F]{6}$'
+          example: '#0a0a0a'
+          description: Основной цвет текста.
+
+    Branding:
+      type: object
+      additionalProperties: false
+      required: [name, logo_url, theme, panel_url]
+      description: |
+        Эффективный бренд: проверенные настройки оператора с заполненными
+        значениями по умолчанию. Внутренняя конфигурация организации и её
+        идентификатор в этот объект не входят. Ошибка в названии, логотипе
+        или теме заменяет все поля оформления значениями Contact, сохраняя
+        собственный `panel_url` при корректном строковом домене.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: Contact
+          description: Название бренда без управляющих и невидимых символов.
+        logo_url:
+          type: string
+          maxLength: 2048
+          example: ''
+          description: |
+            Абсолютный HTTPS-адрес логотипа. Пустая строка означает встроенный
+            логотип Contact на фронтенде. Backend изображение не скачивает.
+        theme: { $ref: '#/components/schemas/BrandingTheme' }
+        panel_url:
+          type: string
+          format: uri
+          example: 'https://vpn.acme.example'
+          description: |
+            HTTPS-адрес собственного домена панели либо `FRONTEND_URL`,
+            если домен не назначен. Берётся из конфигурации, а не из запроса.
+            Корректный домен сохраняется при ошибках названия, логотипа и темы.
+
     Connection:
       type: object
       properties:
         name: { type: string, example: Иван Иванов }
         organization_name: { type: string, example: Acme }
+        branding: { $ref: '#/components/schemas/Branding' }
         subscription_url:
           type: string
           description: |

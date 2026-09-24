@@ -169,6 +169,10 @@ func (s *Service) forgotPassword(ctx context.Context, email string) (ForgotPassw
 }
 
 func (s *Service) startPasswordReset(ctx context.Context, account *User, now time.Time) error {
+	panelURL, err := s.PanelURL(ctx, account.OrganizationID)
+	if err != nil {
+		return err
+	}
 	token, err := secret.Token()
 	if err != nil {
 		return err
@@ -186,7 +190,7 @@ func (s *Service) startPasswordReset(ctx context.Context, account *User, now tim
 
 	body, err := RenderPasswordResetEmail(PasswordResetEmailData{
 		Login:        account.Email,
-		ResetURL:     strings.TrimRight(s.cfg.FrontendURL, "/") + "?reset=" + url.QueryEscape(token),
+		ResetURL:     panelURL + "?reset=" + url.QueryEscape(token),
 		ExpiresIn:    humanDuration(s.cfg.PasswordResetTTL),
 		SupportEmail: s.cfg.SupportEmail,
 	})

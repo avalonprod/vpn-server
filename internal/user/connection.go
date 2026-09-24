@@ -15,7 +15,8 @@ type Connection struct {
 
 	SubscriptionURL string `json:"subscription_url"`
 
-	Clients []Client `json:"clients"`
+	Clients  []Client         `json:"clients"`
+	Branding BrandingResponse `json:"branding"`
 }
 
 type Client struct {
@@ -69,6 +70,7 @@ func (s *Service) connectionFor(ctx context.Context, target *User) (Connection, 
 		OrganizationName: org.Name,
 		SubscriptionURL:  s.SubscriptionURL(target),
 		Clients:          clients,
+		Branding:         s.BrandingFor(org),
 	}, nil
 }
 

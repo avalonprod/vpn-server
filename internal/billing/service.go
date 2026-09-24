@@ -35,6 +35,7 @@ type Config struct {
 	Trial                         time.Duration
 	CallbackURL                   string
 	ThreeDSURL                    string
+	ThreeDSReturnSecret           string
 	CardCurrency                  string
 	CardPublicID                  string
 	CardVerifyCents               int64

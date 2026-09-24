@@ -6,7 +6,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
-	"github.com/go-chi/cors"
 
 	"github.com/spaceszone/vpn-server/internal/admin"
 	"github.com/spaceszone/vpn-server/internal/billing"
@@ -43,6 +42,7 @@ var (
 	limitBilling      = rateLimit{burst: 10, per: time.Minute}
 	limitCallback     = rateLimit{burst: 240, per: time.Minute}
 	limitThreeDS      = rateLimit{burst: 30, per: time.Minute}
+	limitBranding     = rateLimit{burst: 60, per: time.Second}
 )
 
 type API struct {
@@ -85,17 +85,9 @@ func (a *API) Router() http.Handler {
 	}
 	r.Use(requestLogger)
 	r.Use(recoverPanics)
-	r.Use(cors.Handler(cors.Options{
-		AllowedOrigins: a.cfg.AllowedOrigins,
-		AllowedMethods: []string{http.MethodGet, http.MethodPost, http.MethodPut,
-			http.MethodPatch, http.MethodDelete, http.MethodOptions},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
-		ExposedHeaders:   []string{"Retry-After"},
-		AllowCredentials: false,
-		MaxAge:           300,
-	}))
-	r.Use(a.limitBody)
 	r.Use(middleware.Timeout(a.cfg.RequestTimeout))
+	r.Use(a.cors)
+	r.Use(a.limitBody)
 
 	r.Get(healthPath, func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -110,6 +102,7 @@ func (a *API) Router() http.Handler {
 
 	r.Route("/api/v1", func(r chi.Router) {
 		a.adminRoutes(r)
+		r.Get("/branding", a.limit("branding", limitBranding, a.branding))
 		r.Get("/connection/{token}", a.limit("connection", limitSubscription, a.connection))
 
 		r.Post("/webhooks/nowpayments", a.limit("callback", limitCallback, a.nowpaymentsCallback))

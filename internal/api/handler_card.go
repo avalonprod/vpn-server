@@ -13,6 +13,7 @@ import (
 	"github.com/spaceszone/vpn-server/internal/apperr"
 	"github.com/spaceszone/vpn-server/internal/billing"
 	"github.com/spaceszone/vpn-server/internal/cardpay"
+	"github.com/spaceszone/vpn-server/internal/storage"
 )
 
 const (
@@ -78,7 +79,24 @@ func (a *API) complete3DS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) finish3DS(w http.ResponseWriter, r *http.Request, outcome string) {
-	target := a.cfg.FrontendURL + "/billing?payment=" + url.QueryEscape(outcome)
+	panelURL := a.cfg.FrontendURL
+	returnToken := ""
+	if tokens := r.URL.Query()["return_token"]; len(tokens) == 1 {
+		returnToken = tokens[0]
+	}
+	organizationID, err := a.billing.ThreeDSOrganization(r.Context(), chi.URLParam(r, "id"), returnToken)
+	if err == nil {
+		panelURL, err = a.users.PanelURL(r.Context(), organizationID)
+	}
+	if err != nil {
+		panelURL = a.cfg.FrontendURL
+		if !errors.Is(err, storage.ErrNotFound) && !errors.Is(err, storage.ErrInvalidID) {
+			slog.Error("resolve 3-d secure panel failed", "error", err)
+		}
+	}
+	target := panelURL + "/billing?payment=" + url.QueryEscape(outcome)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 

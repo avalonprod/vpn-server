@@ -92,6 +92,7 @@ func TestOnlyExpectedRoutesExist(t *testing.T) {
 		"GET /health":                     true,
 		"GET /docs":                       true,
 		"GET /openapi.yaml":               true,
+		"GET /api/v1/branding":            true,
 		"GET /s/{token}":                  true,
 		"GET /connect/{token}":            true,
 		"GET /api/v1/connection/{token}":  true,

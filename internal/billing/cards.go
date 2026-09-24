@@ -481,7 +481,7 @@ func (s *Service) ThreeDSResponse(charge *CardCharge, challenge *cardpay.Challen
 		AcsURL:        challenge.AcsURL,
 		PaReq:         challenge.PaReq,
 		MD:            fmt.Sprintf("%d", challenge.TransactionID),
-		TermURL:       s.cfg.ThreeDSURL + "/" + charge.ID,
+		TermURL:       s.threeDSReturnURL(charge.ID),
 		IFrameAllowed: challenge.IFrameAllowed,
 	}
 }

@@ -350,7 +350,7 @@ func (s *Service) AcceptInvite(ctx context.Context, inp AcceptInviteReq) error {
 	if err != nil {
 		return apperr.ErrInviteInvalid
 	}
-	if target.Status != StatusInvited {
+	if target.Status != StatusInvited || !target.Role.Staff() {
 		return apperr.ErrInviteInvalid
 	}
 
@@ -359,11 +359,18 @@ func (s *Service) AcceptInvite(ctx context.Context, inp AcceptInviteReq) error {
 		return err
 	}
 
-	if err := s.store.Activate(ctx, target.ID, name, passwordHash, now); err != nil {
-		return notFoundOr(err)
+	now = time.Now().UTC()
+	if err := s.store.ConsumeInvite(ctx, invite.ID, secret.Hash(inp.Token), now); err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return apperr.ErrInviteInvalid
+		}
+		return err
 	}
-	if _, err := s.store.DeleteInvite(ctx, invite.ID); err != nil {
-		slog.Error("consume invite failed", "invite", invite.ID, "error", err)
+	if err := s.store.Activate(ctx, target.ID, name, passwordHash, now); err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return apperr.ErrInviteInvalid
+		}
+		return err
 	}
 
 	target.Name = name
@@ -405,7 +412,8 @@ func (s *Service) Subscription(ctx context.Context, token, userAgent string) (vp
 		return vpn.Subscription{}, err
 	}
 
-	if _, err := s.accessibleFor(ctx, target); err != nil {
+	org, err := s.accessibleFor(ctx, target)
+	if err != nil {
 		return vpn.Subscription{}, err
 	}
 	if s.provider == nil {
@@ -419,6 +427,8 @@ func (s *Service) Subscription(ctx context.Context, token, userAgent string) (vp
 	if err != nil {
 		return vpn.Subscription{}, err
 	}
+	name := []rune(s.BrandingFor(org).Name)
+	sub.ProfileTitle = string(name[:min(len(name), 25)])
 	return sub, nil
 }
 
@@ -544,6 +554,10 @@ func (s *Service) releaseSeat(ctx context.Context, orgID string) {
 }
 
 func (s *Service) sendInvite(ctx context.Context, target, inviter *User, organizationName string) error {
+	panelURL, err := s.PanelURL(ctx, target.OrganizationID)
+	if err != nil {
+		return err
+	}
 	token, err := secret.Token()
 	if err != nil {
 		return err
@@ -567,7 +581,7 @@ func (s *Service) sendInvite(ctx context.Context, target, inviter *User, organiz
 	body, err := RenderInviteEmail(InviteEmailData{
 		InviterName:      inviter.Name,
 		OrganizationName: organizationName,
-		InviteURL:        strings.TrimRight(s.cfg.FrontendURL, "/") + "?invite=" + url.QueryEscape(token),
+		InviteURL:        panelURL + "?invite=" + url.QueryEscape(token),
 		ExpiresInHours:   int(s.cfg.InviteTTL.Hours()),
 		SupportEmail:     s.cfg.SupportEmail,
 	})
